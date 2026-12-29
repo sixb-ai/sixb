@@ -691,6 +691,7 @@ conversation.messages.map((message) => (
 | `role`, `status` | `user` or `assistant`; `pending` (sent, not saved), `streaming` or `complete` |
 | `author` | Who wrote a user message: `id`, `displayName`, and `isReader` for the person reading |
 | `parts` | `text`, `reasoning`, `file` and `tool`, in order. A tool part's `state` says which of `input`, `output` and `errorText` it holds, as for a tool view; draw it with `<AgentToolPart part={part} />` |
+| `artifacts` | What a reply's turn published: `artifactId`, `kind`, `title`, `version`, and `created` when the turn made it. Each is there as soon as it is stored |
 | `diagnostics` | Why a saved reply stopped short of finishing |
 | `unfinished` | A reply cut short as it streamed: `failed`, or `cancelled` when someone stopped it |
 

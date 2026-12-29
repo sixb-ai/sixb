@@ -34,7 +34,7 @@ export function PublishArtifactToolView({ tool }: { tool: NormalizedTool }) {
         ) : (
           <span className="min-w-0 truncate font-medium">{label}</span>
         )}
-        {published && published.open === undefined ? (
+        {published && published.revision === undefined ? (
           <span className="shrink-0 text-muted-foreground/60 tabular-nums">
             · {versionLabel(published.version)}
           </span>
@@ -48,10 +48,7 @@ export function PublishArtifactToolView({ tool }: { tool: NormalizedTool }) {
       {published && published.warnings.length > 0 ? (
         <ul className="space-y-0.5 pl-5 text-xs leading-relaxed text-muted-foreground/80">
           {published.warnings.map((warning, index) => (
-            <li key={index}>
-              {warning.part ? `${warning.part}: ` : ""}
-              {warning.message}
-            </li>
+            <li key={index}>{warning}</li>
           ))}
         </ul>
       ) : null}

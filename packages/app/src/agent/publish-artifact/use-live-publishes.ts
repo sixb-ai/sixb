@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react"
 import { artifactChanged } from "../../artifacts/queries"
 import { useArtifactPanel } from "../artifact-panel"
 import type { NormalizedPart } from "../parts"
-import { artifactsBeingWritten, turnArtifacts } from "./interpret"
+import { artifactsBeingWritten } from "./interpret"
+import type { PublishedArtifact } from "./printed"
 
 /** Runs whose first publish the panel already took, so a later one waits in a tab. */
 const openedRuns = new Set<string>()
@@ -22,6 +23,7 @@ const announcedWrites = new Set<string>()
  */
 export function useLivePublishes(live: {
   readonly runId: string | null
+  readonly artifacts: readonly PublishedArtifact[]
   readonly parts: readonly NormalizedPart[]
 }): void {
   const panel = useArtifactPanel()
@@ -29,9 +31,8 @@ export function useLivePublishes(live: {
   const seen = useRef(new Set<string>())
 
   useEffect(() => {
-    const published = turnArtifacts(live.parts)
     const reading = panel?.openKey != null
-    for (const artifact of published) {
+    for (const artifact of live.artifacts) {
       // An open version keeps its number as the turn writes it: each write is its revision.
       const key = `${artifact.artifactId}@${artifact.version}r${artifact.revision ?? ""}`
       if (!seen.current.has(key)) {
@@ -49,7 +50,7 @@ export function useLivePublishes(live: {
       else panel.announce(target)
       openedRuns.add(live.runId)
     }
-  }, [live.parts, live.runId, panel, queryClient])
+  }, [live.artifacts, live.runId, panel, queryClient])
 
   // The artifacts it is writing now, whose tabs say so.
   const setWriting = panel?.setWriting

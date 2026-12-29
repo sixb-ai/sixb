@@ -1,3 +1,4 @@
+import type { AgentPublishedArtifact } from "@sixb/client"
 import type { NormalizedPart, NormalizedTool } from "../../src/agent/parts"
 
 /** A bash call as the chat gets it: what the command printed, and how it ended. */
@@ -47,6 +48,12 @@ export function publishOutput(publish: Publish) {
     stdout: `${JSON.stringify({ ...published, warnings: [] })}\n`,
     stderr: `${JSON.stringify({ published })}\n`,
   }
+}
+
+/** What Sixb recorded of a publish: on the live stream, then with the saved reply. */
+export function recorded(publish: Publish): AgentPublishedArtifact {
+  const { id, title, version = 1, revision = 1, created = true } = publish
+  return { artifactId: id, kind: "document", title, version, revision, created }
 }
 
 /** A bash call that published a folder. */

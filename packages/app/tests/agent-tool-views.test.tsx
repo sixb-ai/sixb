@@ -4,19 +4,20 @@ import { act, fireEvent, render as mount } from "@testing-library/react"
 import { useState } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { type AgentToolView, defineAgentToolView } from "../src"
-import { BashToolView } from "../src/agent/bash/bash-tool-view"
+import { type BashTool, BashToolView } from "../src/agent/bash/bash-tool-view"
 import { coerceBashOutput } from "../src/agent/bash/interpret"
 import { EarlierConversationsView } from "../src/agent/bash/renderers"
 import { AssistantBody } from "../src/agent/components/message-parts"
 import { EditToolView, WriteToolView } from "../src/agent/file-edits/file-edit-tool-view"
 import type { NormalizedPart, NormalizedTool } from "../src/agent/parts"
+import type { PublishedArtifact } from "../src/agent/publish-artifact/printed"
 import { ReadToolView } from "../src/agent/read/read-tool-view"
 import { GlobToolView, GrepToolView } from "../src/agent/search/search-tool-view"
 import { ThreadNavigationContext } from "../src/agent/thread-navigation"
 import { agentToolViews } from "../src/agent/tool-views/define"
 import { AgentToolViewsProvider } from "../src/agent/tool-views/registry"
 import { installDom } from "./helpers/dom"
-import { publishRan } from "./helpers/published"
+import { publishOutput, ran, recorded } from "./helpers/published"
 
 installDom([
   "document",
@@ -52,13 +53,17 @@ function tool(value: NormalizedTool): NormalizedPart {
   return { kind: "tool", tool: value }
 }
 
-function renderBody(parts: readonly NormalizedPart[], views?: readonly AgentToolView[]) {
+function renderBody(
+  parts: readonly NormalizedPart[],
+  views?: readonly AgentToolView[],
+  artifacts?: readonly PublishedArtifact[]
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
   return mount(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <AgentToolViewsProvider views={views}>
-          <AssistantBody parts={parts} />
+          <AssistantBody parts={parts} artifacts={artifacts} />
         </AgentToolViewsProvider>
       </MemoryRouter>
     </QueryClientProvider>
@@ -174,14 +179,13 @@ describe("a project's tool in the chat", () => {
     const answer = defineAgentToolView("quote_shipping", { placement: "answer" }).render(
       (props) => <p data-testid="quote">{props.state}</p>
     )
-    const published = publishRan("review", { id: "art_review0001", title: "Q3 review" })
+    const published = [recorded({ id: "art_review0001", title: "Q3 review" })]
     const parts = [
       tool({ ...quote, state: "input-available", output: undefined }),
       { kind: "text", text: "Quoted it." } as const,
-      published,
       { kind: "text", text: "And published the review." } as const,
     ]
-    const view = renderBody(parts, [answer])
+    const view = renderBody(parts, [answer], published)
     const html = view.container.innerHTML
 
     // Live, while the tool still runs, and in call order after every text block.
@@ -277,6 +281,29 @@ describe("a project's tool in the chat", () => {
 })
 
 describe("a command in the chat", () => {
+  // Removal proof: drop StepNotes from BashToolView; the reader has to open the step to learn why.
+  test("a publish says why it was refused, or what it warns of, while its step stays closed", () => {
+    const step = (command: string, result: Parameters<typeof ran>[1]) =>
+      mount(<BashToolView tool={ran(command, result).tool as BashTool} />).container.textContent
+    const publish = "sixb artifacts publish review --title 'Q3 review'"
+    const error =
+      '{"error":{"code":"invalid_artifact","message":"[Sixb] document.md is missing."}}\n'
+
+    const refused = "Couldn't publish Q3 reviewdocument.md is missing."
+    expect(step(publish, { stderr: error, exitCode: 1 })).toBe(refused)
+    // Its pipe ended well.
+    expect(step(`${publish} 2>&1 | head -20`, { stdout: error })).toBe(refused)
+
+    const { stdout, stderr } = publishOutput({ id: "art_review0001", title: "Q3 review" })
+    const warned = JSON.stringify({
+      ...JSON.parse(stdout),
+      warnings: [{ code: "contrast", message: "Low contrast text.", part: "risks" }],
+    })
+    expect(step(publish, { stdout: `${warned}\n`, stderr })).toBe(
+      "Published Q3 reviewrisks: Low contrast text."
+    )
+  })
+
   // Removal proof: show description.detail alone on a failed command's line in BashToolView; the
   // line then says nothing of the timeout, and reads as any other failure.
   test("a timed-out command says how long it had, and keeps the model's notice to the model", () => {

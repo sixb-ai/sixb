@@ -5,7 +5,6 @@ import {
   normalizedParts,
   normalizedTool,
 } from "../conversation"
-import type { NormalizedPart } from "../parts"
 import { useLivePublishes } from "../publish-artifact/use-live-publishes"
 import { ProjectToolView, useAgentToolView } from "../tool-views/registry"
 import { AssistantBody, BuiltInToolRow, SavedOutputLink } from "./message-parts"
@@ -26,14 +25,21 @@ export function AgentMessageBody({ message }: AgentMessageBodyProps) {
 
   return (
     <>
-      {message.id === null ? <LivePublishes runId={message.runId} parts={parts} /> : null}
-      <AssistantBody parts={parts} live={message.status === "streaming"} runId={message.runId} />
+      {message.id === null ? (
+        <LivePublishes runId={message.runId} artifacts={message.artifacts} parts={parts} />
+      ) : null}
+      <AssistantBody
+        parts={parts}
+        artifacts={message.artifacts}
+        live={message.status === "streaming"}
+        runId={message.runId}
+      />
     </>
   )
 }
 
 // Apart from the body, so a reply keeps its body's state when its saved copy replaces the stream.
-function LivePublishes(live: { readonly runId: string | null; readonly parts: NormalizedPart[] }) {
+function LivePublishes(live: Parameters<typeof useLivePublishes>[0]) {
   useLivePublishes(live)
   return null
 }

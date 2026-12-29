@@ -1,7 +1,13 @@
 import { backgroundOutput } from "../background/interpret"
 import { artifactCommand, coerceBashOutput } from "../bash/interpret"
 import type { NormalizedPart, NormalizedTool } from "../parts"
-import { isArtifactKind, type PublishedArtifact, printedPublishes } from "./printed"
+import {
+  isArtifactKind,
+  type PrintedPublishes,
+  type PublishedArtifact,
+  printedPublishes,
+  readWarnings,
+} from "./printed"
 
 // The Agent publishes by running `sixb artifacts publish`. Earlier threads hold calls to the tools
 // it had for that: `publish_artifact`, which with an id wrote the artifact's current version,
@@ -15,7 +21,7 @@ function isPublishTool(toolName: string): boolean {
 
 /** What a call to an earlier publish tool published, as its row in the work tells it. */
 export interface PublishToolResult extends PublishedArtifact {
-  readonly warnings: readonly { readonly message: string; readonly part?: string }[]
+  readonly warnings: readonly string[]
 }
 
 export function publishToolResult(tool: NormalizedTool): PublishToolResult | null {
@@ -30,25 +36,14 @@ export function publishToolResult(tool: NormalizedTool): PublishToolResult | nul
   ) {
     return null
   }
-  const warnings = Array.isArray(output.warnings) ? output.warnings : []
   return {
     artifactId: output.artifactId,
     version: output.version,
     ...(typeof output.revision === "number" ? { revision: output.revision } : {}),
-    ...(typeof output.open === "boolean" ? { open: output.open } : {}),
     kind: output.kind,
     title: output.title,
     created: !isUpdate(tool),
-    warnings: warnings.flatMap((warning) =>
-      isRecord(warning) && typeof warning.message === "string"
-        ? [
-            {
-              message: warning.message,
-              ...(typeof warning.part === "string" ? { part: warning.part } : {}),
-            },
-          ]
-        : []
-    ),
+    warnings: Array.isArray(output.warnings) ? readWarnings(output.warnings) : [],
   }
 }
 
@@ -66,33 +61,22 @@ export function publishTitle(tool: NormalizedTool): string {
   return isRecord(tool.input) && typeof tool.input.title === "string" ? tool.input.title : ""
 }
 
-/** What one call published: itself, or by the commands it ran or waited for. */
-function publishedBy(tool: NormalizedTool): readonly PublishedArtifact[] {
-  if (isPublishTool(tool.toolName)) {
-    const published = publishToolResult(tool)
-    return published ? [published] : []
-  }
-  if (tool.state !== "output-available") return []
-
-  const ran = tool.toolName === "bash" ? coerceBashOutput(tool.output) : null
-  const printed = ran ? `${ran.stdout}\n${ran.stderr}\n` : ""
-  return printedPublishes(`${printed}${backgroundOutput(tool)}`)
-}
-
 /**
- * Each artifact a turn published, once, as the turn last wrote it, in the order the turn first
- * published them; `created` when the turn created it, whatever it wrote to it after.
+ * Each artifact a turn published with an earlier tool, once, as the turn last wrote it, in the order
+ * it first published them; `created` when the turn created it, whatever it wrote to it after. Such a
+ * turn's reply holds no record of them: see `AgentArtifactsPart`.
  */
-export function turnArtifacts(parts: readonly NormalizedPart[]): PublishedArtifact[] {
+export function toolArtifacts(parts: readonly NormalizedPart[]): PublishedArtifact[] {
   const byId = new Map<string, PublishedArtifact>()
   for (const part of parts) {
-    if (part.kind !== "tool") continue
-    for (const published of publishedBy(part.tool)) {
-      const earlier = byId.get(published.artifactId)
-      const latest = !earlier || writtenAfter(published, earlier) ? published : earlier
-      const created = earlier?.created === true || published.created
-      byId.set(published.artifactId, { ...latest, created })
-    }
+    const published = part.kind === "tool" ? publishToolResult(part.tool) : null
+    if (!published) continue
+
+    const { warnings: _warnings, ...artifact } = published
+    const earlier = byId.get(artifact.artifactId)
+    const latest = !earlier || writtenAfter(artifact, earlier) ? artifact : earlier
+    const created = earlier?.created === true || artifact.created
+    byId.set(artifact.artifactId, { ...latest, created })
   }
   return [...byId.values()]
 }
@@ -111,26 +95,37 @@ function writtenAfter(later: PublishedArtifact, earlier: PublishedArtifact): boo
  */
 export function unpublishedTitles(parts: readonly NormalizedPart[]): string[] {
   const refused = new Map<string, string>()
-  const folders = new Map<string, PublishedArtifact>()
+  const folders = new Map<string, string>()
   for (const part of parts) {
     if (part.kind !== "tool") continue
     const attempt = publishAttempt(part.tool)
-    const published = publishedBy(part.tool)
-    for (const { artifactId, title } of published) {
+    for (const { artifactId, title } of publishedBy(part.tool)) {
       refused.delete(artifactId)
       for (const [key, refusedTitle] of refused) if (refusedTitle === title) refused.delete(key)
+      if (attempt) folders.set(attempt.key, title)
     }
     if (!attempt) continue
 
-    const [first] = published
-    if (first) {
+    if (attempt.failed) {
+      refused.set(attempt.key, attempt.title || folders.get(attempt.key) || attempt.name)
+    } else {
       refused.delete(attempt.key)
-      folders.set(attempt.key, first)
-    } else if (attempt.failed) {
-      refused.set(attempt.key, attempt.title || folders.get(attempt.key)?.title || attempt.name)
     }
   }
   return [...new Set(refused.values())]
+}
+
+/** What one call says it published: itself, or the commands it ran or waited for. */
+function publishedBy(tool: NormalizedTool): readonly PublishedArtifact[] {
+  if (!isPublishTool(tool.toolName)) return printedBy(tool).published
+  const published = publishToolResult(tool)
+  return published ? [published] : []
+}
+
+function printedBy(tool: NormalizedTool): PrintedPublishes {
+  if (tool.state !== "output-available") return printedPublishes("")
+  const ran = tool.toolName === "bash" ? coerceBashOutput(tool.output) : null
+  return printedPublishes(`${ran ? `${ran.stdout}\n${ran.stderr}\n` : ""}${backgroundOutput(tool)}`)
 }
 
 interface PublishAttempt {
@@ -151,12 +146,15 @@ function publishAttempt(tool: NormalizedTool): PublishAttempt | null {
   }
   const command = artifactCommand(tool)
   if (command?.operation !== "publish") return null
+  // A pipe ends as its last command does: a refusal says so itself.
+  const { published, refusal } = printedBy(tool)
   const ran = tool.state === "output-available" ? coerceBashOutput(tool.output) : null
+  const ended = tool.state === "output-error" || ran?.ok === false || refusal !== undefined
   return {
     key: command.target,
     title: command.title,
     name: command.target,
-    failed: tool.state === "output-error" || ran?.ok === false,
+    failed: ended && published.length === 0,
   }
 }
 

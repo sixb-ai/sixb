@@ -931,6 +931,8 @@ export const en = {
     /** A publish, by the title it names (`title` may be empty). */
     publishing: (title: string) => `Publishing ${title || "an artifact"}`,
     published: (title: string) => `Published ${title || "an artifact"}`,
+    /** A publish whose command kept its result elsewhere: it does not say how it went. */
+    publishRan: (title: string) => `Ran publish${title ? ` for ${title}` : ""}`,
     publishFailed: (title: string) => `Couldn't publish ${title || "an artifact"}`,
     /** A publish that changes an artifact that was there before. */
     updating: (title: string) => `Updating ${title || "an artifact"}`,

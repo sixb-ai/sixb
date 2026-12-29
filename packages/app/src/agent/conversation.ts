@@ -1,3 +1,4 @@
+import type { AgentPublishedArtifact } from "@sixb/client"
 import { type FileSource, messageFileSource } from "../artifacts/file-source"
 import { isApprovalOutcomeMessage } from "./approvals"
 import type { LiveInboxRead, LiveRunState } from "./live-run"
@@ -95,6 +96,11 @@ export interface AgentConversationMessage {
   readonly diagnostics: readonly AgentConversationDiagnostic[]
   /** Earlier turns were condensed before this reply: the summary the agent read instead. */
   readonly compaction?: NonNullable<AgentMessage["compaction"]>
+  /**
+   * What a reply's turn published, its sub-agents included: as each is stored while the reply
+   * streams, then as its last saved reply holds them.
+   */
+  readonly artifacts: readonly AgentPublishedArtifact[]
   /** When the saved message was created (ISO 8601). */
   readonly createdAt?: string
   /**
@@ -315,6 +321,7 @@ function savedMessage(
     ),
     diagnostics: message.annotations,
     ...(message.compaction ? { compaction: message.compaction } : {}),
+    artifacts: message.parts.flatMap((part) => (part.type === "artifacts" ? part.artifacts : [])),
     createdAt: message.createdAt,
   }
 
@@ -418,6 +425,8 @@ function savedParts(
       case "mail":
       // What a sub-agent asked: its card shows it, from the sub-agent's own thread.
       case "child-questions":
+      // What the turn published: the message's `artifacts`.
+      case "artifacts":
         // Not drawn, and no boundary: text on either side reads as one.
         return
 
@@ -452,6 +461,7 @@ function pendingMessage(
     ],
     context: pending.context,
     diagnostics: [],
+    artifacts: [],
   }
 }
 
@@ -504,6 +514,7 @@ function liveMessages(
       parts,
       context: [],
       diagnostics: [],
+      artifacts: [],
       ...(last && unfinished ? { unfinished } : {}),
     })
     replied = true
@@ -523,7 +534,11 @@ function liveMessages(
   }
   reply(from, live.parts.length, true)
 
-  return result
+  // Its last reply holds what the turn published, as the saved one will.
+  const at = result.map(({ role }) => role).lastIndexOf("assistant")
+  return result.map((message, index) =>
+    index === at ? { ...message, artifacts: live.artifacts } : message
+  )
 }
 
 /** A message the run read as it answered, drawn as the thread will hold it. */
@@ -549,6 +564,7 @@ function readMessage(
         : []
     ),
     diagnostics: [],
+    artifacts: [],
   }
 }
 

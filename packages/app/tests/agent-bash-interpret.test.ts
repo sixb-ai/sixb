@@ -764,6 +764,28 @@ describe("artifact commands", () => {
     )
   })
 
+  // Removal proof: read a publish that says nothing as one that worked in describePublish; both of
+  // the first two then claim it published.
+  test("a publish says it published only when its output does", () => {
+    const publish = "sixb artifacts publish review --title 'Q3 review'"
+    const { stdout, stderr } = publishOutput({ id: "art_review0001", title: "Q3 review" })
+    expect(described(`${publish} 2>&1 | head -20`, { stdout: '{"error":{"message":"No."}}' })).toBe(
+      "Couldn't publish Q3 review"
+    )
+    expect(described(`${publish} 2>/dev/null | jq -r .id`, { stdout: "art_review0001\n" })).toBe(
+      "Ran publish for Q3 review"
+    )
+
+    expect(described(`${publish} | jq -r .id`, { stdout: "art_review0001\n", stderr })).toBe(
+      "Published Q3 review"
+    )
+    // As `jq .` prints them, one after the other.
+    const spread = [stderr, stdout].map((line) => JSON.stringify(JSON.parse(line), null, 2))
+    expect(described(`${publish} 2>&1 | jq .`, { stdout: spread.join("\n") })).toBe(
+      "Published Q3 review"
+    )
+  })
+
   test("reads, checks and lookups say so", () => {
     const pull = "sixb artifacts pull art_review0001 review"
     expect(described(pull)).toBe("Opening an artifact")

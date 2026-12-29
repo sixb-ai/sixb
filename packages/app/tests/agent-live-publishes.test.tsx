@@ -8,7 +8,7 @@ import type { NormalizedPart } from "../src/agent/parts"
 import { artifactsBeingWritten } from "../src/agent/publish-artifact/interpret"
 import { useLivePublishes } from "../src/agent/publish-artifact/use-live-publishes"
 import { installDom } from "./helpers/dom"
-import { publishRan, ran, running } from "./helpers/published"
+import { publishRan, ran, recorded, running } from "./helpers/published"
 
 const browser = installDom([
   "document",
@@ -27,7 +27,8 @@ const browser = installDom([
   "cancelAnimationFrame",
 ])
 
-const published = publishRan("review", { id: "art_review0001", title: "Q3 review" })
+const review = { id: "art_review0001", title: "Q3 review" }
+const published = [recorded(review)]
 
 function Conversation({ live }: { readonly live: LiveRunState }) {
   useLivePublishes(live)
@@ -48,11 +49,11 @@ function Conversation({ live }: { readonly live: LiveRunState }) {
 /** A conversation whose run publishes its first artifact once it is on screen. */
 async function publishInto(compact: boolean, runId: string, mounted = true) {
   const cache = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
-  const ui = (parts: readonly NormalizedPart[]) => (
+  const ui = (artifacts: LiveRunState["artifacts"]) => (
     <QueryClientProvider client={cache}>
       <MemoryRouter>
         <ArtifactPanelRoot compact={compact} scopeKey="thread">
-          <Conversation live={{ ...createLiveRunState(runId), active: true, parts }} />
+          <Conversation live={{ ...createLiveRunState(runId), active: true, artifacts }} />
         </ArtifactPanelRoot>
       </MemoryRouter>
     </QueryClientProvider>
@@ -61,14 +62,14 @@ async function publishInto(compact: boolean, runId: string, mounted = true) {
     // The run published before the conversation mounted, as when a phone opens it mid-run.
     let view: ReturnType<typeof render> | undefined
     await act(async () => {
-      view = render(ui([published]))
+      view = render(ui(published))
     })
     return view?.getByTestId("open").textContent
   }
   const view = render(ui([]))
   expect(view.getByTestId("open").textContent).toBe("none")
   await act(async () => {
-    view.rerender(ui([published]))
+    view.rerender(ui(published))
   })
   return view.getByTestId("open").textContent
 }
@@ -88,18 +89,20 @@ describe("a run's first publish", () => {
   test("leaves the reader on what they are reading, and waits in a tab of its own", async () => {
     // Reproduce by dropping `!reading` from useLivePublishes: the review takes the other's place.
     const cache = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
-    const ui = (parts: readonly NormalizedPart[]) => (
+    const ui = (artifacts: LiveRunState["artifacts"]) => (
       <QueryClientProvider client={cache}>
         <MemoryRouter>
           <ArtifactPanelRoot scopeKey="thread">
-            <Conversation live={{ ...createLiveRunState("run_reading"), active: true, parts }} />
+            <Conversation
+              live={{ ...createLiveRunState("run_reading"), active: true, artifacts }}
+            />
           </ArtifactPanelRoot>
         </MemoryRouter>
       </QueryClientProvider>
     )
     const view = render(ui([]))
     await act(async () => view.getByText("Read another").click())
-    await act(async () => view.rerender(ui([published])))
+    await act(async () => view.rerender(ui(published)))
     expect(view.getByTestId("open").textContent).toBe("artifact:art_reading0002")
     expect(view.getAllByRole("tab").length).toBe(2)
     expect(view.getAllByRole("tab")[1]?.textContent).toEndWith(", Updated")
@@ -119,14 +122,7 @@ describe("a run's first publish", () => {
 
 describe("a run's writes to an artifact", () => {
   /** A publish that wrote the current version, version 2, at `revision`. */
-  const wrote = (revision: number) =>
-    publishRan("review", {
-      id: "art_review0001",
-      title: "Q3 review",
-      version: 2,
-      revision,
-      created: false,
-    })
+  const wrote = (revision: number) => recorded({ ...review, version: 2, revision, created: false })
 
   test("each read the artifact again, though its version stays the same", async () => {
     // Reproduce by keeping a write by its version: the second write reads nothing again, and the
@@ -138,11 +134,11 @@ describe("a run's writes to an artifact", () => {
       invalidated.push(filters?.queryKey)
       return invalidate(filters)
     }) as typeof cache.invalidateQueries
-    const ui = (parts: readonly NormalizedPart[]) => (
+    const ui = (artifacts: LiveRunState["artifacts"]) => (
       <QueryClientProvider client={cache}>
         <MemoryRouter>
           <ArtifactPanelRoot compact={false} scopeKey="thread">
-            <Conversation live={{ ...createLiveRunState("run_writes"), active: true, parts }} />
+            <Conversation live={{ ...createLiveRunState("run_writes"), active: true, artifacts }} />
           </ArtifactPanelRoot>
         </MemoryRouter>
       </QueryClientProvider>
@@ -157,7 +153,7 @@ describe("a run's writes to an artifact", () => {
     expect(reads()).toBe(1)
 
     await act(async () => {
-      view.rerender(ui([wrote(5), wrote(7)]))
+      view.rerender(ui([wrote(7)]))
     })
     expect(reads()).toBe(2)
   })
@@ -173,7 +169,14 @@ describe("a run's writes to an artifact", () => {
       <QueryClientProvider client={cache}>
         <MemoryRouter>
           <ArtifactPanelRoot scopeKey="thread">
-            <Conversation live={{ ...createLiveRunState("run_writing"), active: true, parts }} />
+            <Conversation
+              live={{
+                ...createLiveRunState("run_writing"),
+                active: true,
+                artifacts: published,
+                parts,
+              }}
+            />
           </ArtifactPanelRoot>
         </MemoryRouter>
       </QueryClientProvider>
@@ -181,10 +184,12 @@ describe("a run's writes to an artifact", () => {
     expect(artifactsBeingWritten([pulled])).toEqual([])
     const parts = [pulled, running("cd work && sixb artifacts publish review/")]
     expect(artifactsBeingWritten(parts)).toEqual(["art_review0001"])
-    expect(artifactsBeingWritten([published, running("sixb artifacts publish other")])).toEqual([])
+    expect(
+      artifactsBeingWritten([publishRan("review", review), running("sixb artifacts publish other")])
+    ).toEqual([])
 
-    const view = render(ui([published]))
-    await act(async () => view.rerender(ui([published, ...parts])))
+    const view = render(ui([]))
+    await act(async () => view.rerender(ui(parts)))
     expect(view.getByRole("tab").querySelector(".animate-spin") === null).toBe(false)
   })
 })

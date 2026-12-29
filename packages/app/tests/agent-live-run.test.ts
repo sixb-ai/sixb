@@ -220,6 +220,44 @@ describe("liveRunReducer", () => {
     ])
   })
 
+  // Removal proof: drop the `agent.artifact.published` case from the reducer, or keep the event that
+  // came last in withPublished: a child's earlier write, heard late, then shows.
+  test("holds what the turn published, each as it last wrote it, for a late reader too", () => {
+    const review = {
+      artifactId: "art_review0001",
+      kind: "document",
+      title: "Q3 review draft",
+      version: 1,
+      revision: 1,
+      created: true,
+    }
+    const revised = { ...review, title: "Q3 review", revision: 3 }
+    const brief = { ...review, artifactId: "art_brief00001", title: "Board brief" }
+    const heard = (artifacts: readonly (typeof review)[], from = createLiveRunState("run")) =>
+      artifacts.reduce(
+        (state, artifact) =>
+          liveRunReducer(state, {
+            type: "event",
+            event: event({ type: "agent.artifact.published", artifact }),
+          }),
+        from
+      )
+
+    expect(heard([review, brief, revised, { ...revised, revision: 2 }]).artifacts).toEqual([
+      revised,
+      brief,
+    ] as never)
+
+    const steps = event({
+      type: "agent.ui.steps",
+      throughChunkIndex: 3,
+      chunks: [{ type: "start-step" }],
+      artifacts: [revised, brief],
+    })
+    const late = liveRunReducer(createLiveRunState("run"), { type: "event", event: steps })
+    expect(heard([review], late).artifacts).toEqual([revised, brief] as never)
+  })
+
   test("marks the run active on start", () => {
     const state = liveRunReducer(createLiveRunState(null), {
       type: "event",

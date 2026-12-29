@@ -97,6 +97,8 @@ export function normalizeDurableParts(
       case "mail":
       // What a sub-agent asked: its card shows it, from the sub-agent's own thread.
       case "child-questions":
+      // What the turn published: its reply's `artifacts`.
+      case "artifacts":
         return []
       default:
         // Compile error if the core message part union grows: handle the new kind above.
