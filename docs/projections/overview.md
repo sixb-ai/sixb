@@ -98,6 +98,38 @@ When the column holds member user ids instead, such as the owner of a
 [personal connection](../connectors/authentication.md#bring-each-persons-data-in), map it with
 `userRef.fromId(column)`. The same rules apply, and an id no member has leaves the property empty.
 
+## Point to groups
+
+When a column names one of your project's [groups](../auth/authorization.md#define-a-group), map a
+[`ref.group()`](../ontology/properties.md#reference-a-group) property with `groupRef.fromId(column)`.
+Queries and roles can then match it with `currentGroups()`.
+
+File: `projections/tickets.ts`
+
+```ts
+import { defineProjection, groupRef } from "@sixb/core"
+import { tickets } from "../datasets/tickets"
+import { Ticket } from "../ontology/ticket"
+
+export const ticketProjection = defineProjection("tickets", Ticket)
+  .fromDataset(tickets)
+  .properties({
+    id: "ticket_id",
+    team: groupRef.fromId("team_id"),
+    sharedWith: groupRef.fromId("shared_team_ids"),
+  })
+```
+
+- For a single `ref.group()`, use a `string` column. For a list, use a `json` column that holds an
+  array of IDs, such as `["support", "field"]`.
+- The column holds the group's ID in your project. If the source has its own codes, translate them in
+  a [pipeline](../pipelines/overview.md) first.
+- A blank ID leaves the property empty. An ID your project does not define is kept, but matches no
+  one until you define that group. `sixb check` counts these objects.
+
+If a role matches the property with `currentGroups()`, changing the team in the source
+[changes who sees the object](../auth/authorization.md#show-each-team-its-own-objects).
+
 ## Project relationships from a separate dataset
 
 For many-to-many relationships, target a link instead of an object type. Each row identifies the

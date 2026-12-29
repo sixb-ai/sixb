@@ -1,10 +1,14 @@
 import {
   type CurrentGroupsRef,
+  col,
   currentGroups,
   currentUser,
   defineAction,
+  defineDataset,
   defineGroup,
   defineObjectType,
+  defineProjection,
+  type GroupIdColumn,
   type GroupRef,
   groupRef,
   type InferObjectProperties,
@@ -109,3 +113,65 @@ export const routeTicket = defineAction("route-ticket")
       .byId(subject.primaryId)
       .update({ team: params.team, sharedWith: [...params.others] })
   })
+
+const tickets = defineDataset("tickets", {
+  schema: [
+    col("ticket_id", "string"),
+    col("team_id", "string", { nullable: true }),
+    col("team_ids", "json"),
+    col("team_count", "int64"),
+  ],
+})
+
+const AssignedTicket = defineObjectType({
+  id: "AssignedTicket",
+  name: "Assigned ticket",
+  properties: [
+    prop("id", "string", { primary: true, required: true }),
+    prop("team", ref.group(), { required: true }),
+  ],
+})
+
+export type GroupIdColumnInference = [
+  Expect<Equal<ReturnType<typeof groupRef.fromId<"team_id">>, GroupIdColumn<"team_id">>>,
+]
+
+export function groupIdMappings(): void {
+  defineProjection("tickets", Ticket)
+    .fromDataset(tickets)
+    .properties({
+      id: "ticket_id",
+      team: groupRef.fromId("team_id"),
+      sharedWith: groupRef.fromId("team_ids"),
+    })
+
+  // An id the project does not define is kept, so a required property may be mapped too.
+  defineProjection("tickets", AssignedTicket)
+    .fromDataset(tickets)
+    .properties({ id: "ticket_id", team: groupRef.fromId("team_id") })
+
+  defineProjection("tickets", Ticket)
+    .fromDataset(tickets)
+    // @ts-expect-error a bare column name does not say that it holds group ids
+    .properties({ id: "ticket_id", team: "team_id" })
+
+  defineProjection("tickets", Ticket)
+    .fromDataset(tickets)
+    // @ts-expect-error a group id comes from a string column
+    .properties({ id: "ticket_id", team: groupRef.fromId("team_count") })
+
+  defineProjection("tickets", Ticket)
+    .fromDataset(tickets)
+    // @ts-expect-error a list of groups comes from a json column
+    .properties({ id: "ticket_id", sharedWith: groupRef.fromId("team_id") })
+
+  defineProjection("tickets", Ticket)
+    .fromDataset(tickets)
+    // @ts-expect-error only a ref.group() property holds a group
+    .properties({ id: "ticket_id", title: groupRef.fromId("team_id") })
+
+  defineProjection("tickets", Ticket)
+    .fromDataset(tickets)
+    // @ts-expect-error a user property holds no group
+    .properties({ id: "ticket_id", owner: groupRef.fromId("team_id") })
+}

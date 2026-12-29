@@ -4,10 +4,11 @@ import { findPrimitiveSchema } from "../ontology/validation"
 import type { Storage } from "../storage/types"
 
 /**
- * One line per property whose objects name a group the code no longer defines, for `sixb check`.
+ * One line per property whose objects name a group the code does not define, for `sixb check`.
  *
- * Nothing refuses such objects: they stay writable, and keep the group they name. But no reader
- * sees them through it any more, and only this says so before their team notices.
+ * The code removed the group, or a projection's column names one it never had. Nothing refuses such
+ * objects: they stay writable, and keep the group they name. But no reader sees them through it, and
+ * only this says so before their team notices.
  */
 export async function undefinedGroupWarnings(input: {
   readonly projectId: string
@@ -36,7 +37,7 @@ export async function undefinedGroupWarnings(input: {
 
       const objects = count === 1 ? "1 object names" : `${count} objects name`
       warnings.push(
-        `${objectType.id}.${propertyId}: ${objects} group '${groupId}', which the project no longer defines. No one reads them as its member: name another group, or define it again.`
+        `${objectType.id}.${propertyId}: ${objects} group '${groupId}', which the project does not define. No one reads them as its member: name another group, or define it.`
       )
     }
   }

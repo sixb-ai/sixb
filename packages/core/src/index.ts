@@ -13,6 +13,7 @@ export type {
   Formula,
   FormulaContext,
   FormulaNode,
+  GroupIdColumn,
   GroupRef,
   InferSchemaOrRef,
   Interface,

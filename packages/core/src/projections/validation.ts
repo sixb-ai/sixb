@@ -7,6 +7,7 @@
 
 import type { DatasetDefinition } from "../datasets"
 import type { OntologyDefinitionCatalog } from "../ontology"
+import { isGroupRefPropertySchema } from "../ontology/group-ref"
 import type { ObjectType, Property, ValueType } from "../ontology/types"
 import { findPrimitiveSchema, resolveSemanticType } from "../ontology/validation"
 import { ProjectionValidationError } from "./errors"
@@ -288,6 +289,8 @@ export function validateTelemetryProjectionFieldMapping(
  *    and valid target types with primaries.
  * 7. User references come only from `userRef.fromEmail` or `userRef.fromId`: an optional
  *    `ref.user()` property mapped from a string column.
+ * 8. Group references come only from `groupRef.fromId`: a `ref.group()` property mapped from a
+ *    string column, or a list of them mapped from a json column.
  *
  * For link projections:
  * 1. `datasetId` exists in the dataset registry.
@@ -412,6 +415,10 @@ export function validateProjectionsAtStartup(
         validateUserMapping(prefix, projection.objectTypeId, property, userKey, dataset, columnName)
         continue
       }
+      if (projection.groups?.includes(propId)) {
+        validateGroupMapping(prefix, projection.objectTypeId, property, dataset, columnName)
+        continue
+      }
       // A column cannot prove that the user it names exists, so it never holds user ids: the
       // projection resolves members from what the source knows them by instead.
       if (
@@ -425,8 +432,8 @@ export function validateProjectionsAtStartup(
           `[Sixb] ${prefix}: property "${projection.objectTypeId}.${propId}" holds user references (ref.user()), which a dataset column cannot hold. Map a ref.user() property from a column of member emails with userRef.fromEmail(column) or of member ids with userRef.fromId(column), or set it from an Action or a runtime edit.`
         )
       }
-      // Nor can it prove that the project defines the group it names, and the code that removes a
-      // group does not run the projection again.
+      // Group ids are mapped explicitly too, so that filling a property that may decide who reads
+      // the object is never the side effect of a column's shape.
       if (
         findPrimitiveSchema(
           property.schema,
@@ -435,7 +442,7 @@ export function validateProjectionsAtStartup(
         )
       ) {
         throw new ProjectionValidationError(
-          `[Sixb] ${prefix}: property "${projection.objectTypeId}.${propId}" holds group references (ref.group()), which a dataset column cannot hold. Set it from an Action or a runtime edit.`
+          `[Sixb] ${prefix}: property "${projection.objectTypeId}.${propId}" holds group references (ref.group()), which a dataset column cannot hold. Map a ref.group() property, or a list of them, from a column of group ids with groupRef.fromId(column), or set it from an Action or a runtime edit.`
         )
       }
       // Nor can it prove that the artifact it names exists, or that anyone may read it.
@@ -455,6 +462,13 @@ export function validateProjectionsAtStartup(
       if (!(propId in projection.properties)) {
         throw new ProjectionValidationError(
           `${prefix}: user property "${propId}" must be in property mapping`
+        )
+      }
+    }
+    for (const propId of projection.groups ?? []) {
+      if (!(propId in projection.properties)) {
+        throw new ProjectionValidationError(
+          `${prefix}: group property "${propId}" must be in property mapping`
         )
       }
     }
@@ -669,6 +683,36 @@ function validateUserMapping(
   if (column?.type !== "string") {
     throw new ProjectionValidationError(
       `[Sixb] ${prefix}: ${builder} maps ${subject} from column "${columnName}", which must be a string column.`
+    )
+  }
+}
+
+/**
+ * A `groupRef.fromId(column)` mapping: a `ref.group()` property from a string column, or a list of
+ * them from a json column.
+ *
+ * A required one is fine: unlike a member, a group keeps the id its column holds even when the
+ * project does not define it.
+ */
+function validateGroupMapping(
+  prefix: string,
+  objectTypeId: string,
+  property: Property,
+  dataset: DatasetDefinition,
+  columnName: string
+): void {
+  const subject = `property "${objectTypeId}.${property.id}"`
+  if (!isGroupRefPropertySchema(property.schema)) {
+    throw new ProjectionValidationError(
+      `[Sixb] ${prefix}: groupRef.fromId() maps ${subject}, which is neither a ref.group() property nor a list of them.`
+    )
+  }
+
+  const columnType = property.schema === "groupRef" ? "string" : "json"
+  const column = dataset.schema.columns.find((candidate) => candidate.name === columnName)
+  if (column?.type !== columnType) {
+    throw new ProjectionValidationError(
+      `[Sixb] ${prefix}: groupRef.fromId() maps ${subject} from column "${columnName}", which must be a ${columnType} column.`
     )
   }
 }

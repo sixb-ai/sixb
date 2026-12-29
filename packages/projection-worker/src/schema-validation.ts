@@ -2,6 +2,7 @@ import type {
   DatasetColumnDefinition,
   DatasetDefinition,
   ObjectLink,
+  ObjectProjectionDefinition,
   ObjectTypeWithPropertyTokens,
   OntologyDefinitionCatalog,
   ProjectionDefinition,
@@ -124,15 +125,15 @@ export function assertProjectionCompatibleWithDataset(input: {
       }
 
       const column = requireColumn(columnsByName, columnName, context)
-      const compatible =
-        projection.users?.[propertyId] !== undefined
-          ? column.type === "string"
-          : isDatasetColumnCompatibleWithSchema(
-              column.type,
-              property.schema,
-              ontology.getValueTypesById(),
-              { ...context, objectTypeId: objectType.id, propertyId, columnName }
-            )
+      const referenceColumnType = referenceColumnTypeOf(projection, property)
+      const compatible = referenceColumnType
+        ? column.type === referenceColumnType
+        : isDatasetColumnCompatibleWithSchema(
+            column.type,
+            property.schema,
+            ontology.getValueTypesById(),
+            { ...context, objectTypeId: objectType.id, propertyId, columnName }
+          )
       if (!compatible) {
         throw invalidProjectionDefinition(
           `[SixbProjectionWorker] Projection '${projection.id}' maps dataset column '${column.name}' (${column.type}) to incompatible property '${propertyId}'.`,
@@ -483,6 +484,18 @@ function incompatibleDatasetVersion(message: string, details: ProjectionErrorDet
 
 function isDateLikeColumnType(type: DatasetColumnDefinition["type"]): boolean {
   return type === "string" || type === "date" || type === "timestamp"
+}
+
+/** The type a `userRef` or `groupRef` mapping needs of its column, or `undefined` for a plain one. */
+function referenceColumnTypeOf(
+  projection: ObjectProjectionDefinition,
+  property: Property
+): "string" | "json" | undefined {
+  if (projection.users?.[property.id] !== undefined) return "string"
+  if (projection.groups?.includes(property.id)) {
+    return property.schema === "groupRef" ? "string" : "json"
+  }
+  return undefined
 }
 
 function isDatasetColumnCompatibleWithSchema(

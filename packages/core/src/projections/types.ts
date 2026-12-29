@@ -74,6 +74,11 @@ export interface ObjectProjectionDefinition {
    * The property stores that member's reference. Omitted when the projection maps no users.
    */
   readonly users?: Readonly<Record<string, ProjectionUserKey>>
+  /**
+   * The `ref.group()` properties, single or lists, whose column holds group ids. Omitted when the
+   * projection maps no groups.
+   */
+  readonly groups?: readonly string[]
   /** Maps link id -> FK descriptor. Empty `{}` when no FK links are projected. */
   readonly links: Readonly<Record<string, ForeignKeyDescriptor>>
   /** Defaults to `editsWin` when omitted by a legacy lowered definition. */

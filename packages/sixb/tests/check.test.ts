@@ -89,12 +89,12 @@ describe("sixb check", () => {
 
   // Renaming a group leaves the objects that name it behind, and no failure says so. Reproduce: drop
   // `groupWarnings` from commands/check.ts.
-  test("names the objects left with a group the code no longer defines", async () => {
+  test("names the objects left with a group the code does not define", async () => {
     const result = await check("removed-group-project")
     const output = result.output.replace(/[\s│]+/g, " ")
 
     expect(output).toContain(
-      "Ticket.team: 2 objects name group 'field', which the project no longer defines."
+      "Ticket.team: 2 objects name group 'field', which the project does not define."
     )
     expect(output).toContain("Ticket.sharedWith: 1 object names group 'field'")
     expect(output).not.toContain("group 'support'")

@@ -164,8 +164,11 @@ export const ticketAccess = defineRole("ticket-access", {
 ```
 
 Someone who joins the support group sees its tickets, with nothing to rewrite. Service accounts have
-groups too, so `currentGroups()` matches theirs. Changing an object's team changes who sees it: let
-people do it through an action rather than with `can.edit`.
+groups too, so `currentGroups()` matches theirs.
+
+Changing an object's team changes who sees it: let people do it through an action rather than with
+`can.edit`. When a [projection fills the team](../projections/overview.md#point-to-groups), whoever
+can change it in the source decides who sees the object.
 
 ## Choose who sees the app's sections
 

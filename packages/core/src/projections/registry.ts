@@ -242,6 +242,7 @@ function cloneObjectProjectionDefinition(
     datasetId: projection.datasetId,
     properties: { ...projection.properties },
     ...(projection.users ? { users: { ...projection.users } } : {}),
+    ...(projection.groups ? { groups: [...projection.groups] } : {}),
     links: Object.fromEntries(
       Object.entries(projection.links).map(([linkId, descriptor]) => [
         linkId,

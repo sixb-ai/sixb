@@ -14,7 +14,9 @@ import {
   groupRef,
   link,
   migrateStorage,
+  type ObjectProjectionDefinition,
   type ObjectQueryPredicate,
+  type ObjectTypeWithPropertyTokens,
   OntologyRegistry,
   param,
   prop,
@@ -168,7 +170,106 @@ describe("where a group reference cannot go", () => {
           ontology: new OntologyRegistry({ sources: [Ticket] }),
           datasetsById: new Map([[rows.id, rows]]),
         })
-    ).toThrow("holds group references (ref.group()), which a dataset column cannot hold")
+    ).toThrow(
+      '[Sixb] Projection "tickets": property "Ticket.team" holds group references (ref.group()), which a dataset column cannot hold. Map a ref.group() property, or a list of them, from a column of group ids with groupRef.fromId(column)'
+    )
+  })
+})
+
+describe("groupRef.fromId", () => {
+  const tickets = defineDataset("tickets", {
+    schema: [
+      col("ticket_id", "string"),
+      col("team_id", "string", { nullable: true }),
+      col("team_ids", "json"),
+      col("team_count", "int64"),
+    ],
+  })
+
+  function registry(
+    projection: ObjectProjectionDefinition,
+    ontology: ObjectTypeWithPropertyTokens = Ticket
+  ) {
+    return new ProjectionRegistry({
+      projections: [projection],
+      ontology: new OntologyRegistry({ sources: [ontology] }),
+      datasetsById: new Map([[tickets.id, tickets]]),
+    })
+  }
+
+  function register(
+    properties: Readonly<Record<string, string>>,
+    groups: readonly string[],
+    ontology: ObjectTypeWithPropertyTokens = Ticket
+  ) {
+    return () =>
+      registry(
+        {
+          _tag: "ObjectProjectionDefinition",
+          id: "tickets",
+          objectTypeId: ontology.id,
+          datasetId: tickets.id,
+          properties,
+          groups,
+          links: {},
+        },
+        ontology
+      )
+  }
+
+  test("lowers to the column and the property it fills", () => {
+    const projection = defineProjection("tickets", Ticket)
+      .fromDataset(tickets)
+      .properties({
+        id: "ticket_id",
+        team: groupRef.fromId("team_id"),
+        sharedWith: groupRef.fromId("team_ids"),
+      })
+
+    expect(projection.properties).toEqual({
+      id: "ticket_id",
+      team: "team_id",
+      sharedWith: "team_ids",
+    })
+    expect(projection.groups).toEqual(["team", "sharedWith"])
+    // The registry keeps it: the worker reads the resolved definition.
+    expect(registry(projection).resolveSource("tickets").definition).toMatchObject({
+      groups: ["team", "sharedWith"],
+    })
+    // A projection that maps no groups carries no `groups`, so its revision is unchanged.
+    expect(
+      "groups" in
+        defineProjection("plain", Ticket).fromDataset(tickets).properties({ id: "ticket_id" })
+    ).toBe(false)
+    expect(() => groupRef.fromId(" ")).toThrow(
+      "[Sixb] groupRef.fromId() needs a dataset column name."
+    )
+  })
+
+  // Guard: `validateGroupMapping` in `projections/validation.ts`; without it each one registers.
+  test("maps a ref.group() property from a string column, and a list from a json one", () => {
+    const RequiredTicket = defineObjectType({
+      id: "RequiredTicket",
+      name: "Required ticket",
+      properties: [
+        prop("id", "string", { primary: true, required: true }),
+        prop("team", ref.group(), { required: true }),
+      ],
+    })
+
+    expect(register({ id: "ticket_id", team: "team_id" }, ["team"], RequiredTicket)).not.toThrow()
+    expect(register({ id: "ticket_id", title: "team_id" }, ["title"])).toThrow(
+      '[Sixb] Projection "tickets": groupRef.fromId() maps property "Ticket.title", which is neither a ref.group() property nor a list of them.'
+    )
+    expect(register({ id: "ticket_id", team: "team_count" }, ["team"])).toThrow(
+      '[Sixb] Projection "tickets": groupRef.fromId() maps property "Ticket.team" from column "team_count", which must be a string column.'
+    )
+    expect(register({ id: "ticket_id", sharedWith: "team_id" }, ["sharedWith"])).toThrow(
+      '[Sixb] Projection "tickets": groupRef.fromId() maps property "Ticket.sharedWith" from column "team_id", which must be a json column.'
+    )
+    expect(register({ id: "ticket_id" }, ["team"])).toThrow(
+      'Projection "tickets": group property "team" must be in property mapping'
+    )
   })
 })
 
