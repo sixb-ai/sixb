@@ -49,6 +49,15 @@ export interface ListAbandonedFileUploadSessionsInput {
   readonly limit: number
 }
 
+/** What an Agent run is about to store, and the most it may store in all. */
+export interface CountRunUploadInput {
+  readonly projectId: string
+  /** The run, of any kind: a conversation's turn, a child's, or a workflow step's. */
+  readonly runId: string
+  readonly sizeBytes: number
+  readonly maxBytes: number
+}
+
 /**
  * State machine for a staged/direct-put upload session. A session is created
  * `pending`; `markUploaded` records the resolved {@link FileRef} but keeps the
@@ -73,8 +82,16 @@ export interface FileUploadSessionStore {
   addSignedPart(uploadId: string, part: SignedBlobUploadPart): Promise<FileUploadSession>
   complete(uploadId: string, fileRef: FileRef): Promise<FileUploadSession>
   abort(uploadId: string): Promise<FileUploadSession>
+  /**
+   * Counts a file against what its run has stored, however it is sent. Returns false, and counts
+   * nothing, when the run would pass `maxBytes`; uploads counted at once never pass it together.
+   */
+  countRunUpload(input: CountRunUploadInput): Promise<boolean>
   /** One project's abandoned sessions expired at or before `now`, oldest expiry first. */
   listAbandoned(input: ListAbandonedFileUploadSessionsInput): Promise<readonly FileUploadSession[]>
-  /** Deletes reapable sessions and returns the count. Never deletes an abandoned session. */
+  /**
+   * Deletes reapable sessions and returns their count, and forgets what runs that have long
+   * stopped uploading stored. Never deletes an abandoned session.
+   */
   cleanupExpired(now?: Date): Promise<number>
 }

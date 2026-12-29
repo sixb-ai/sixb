@@ -3,6 +3,8 @@ import type { FileUploadSession } from "./types"
 
 export const DEFAULT_FILE_UPLOAD_SESSION_TTL_MS = 60 * 60 * 1000
 export const DEFAULT_FILE_UPLOAD_TERMINAL_SESSION_TTL_MS = 15 * 60 * 1000
+/** How long after a run's last upload what it stored is still counted. */
+export const DEFAULT_FILE_UPLOAD_RUN_COUNT_TTL_MS = 24 * 60 * 60 * 1000
 
 export function createUploadExpiresAt(now = Date.now()): Date {
   return new Date(now + DEFAULT_FILE_UPLOAD_SESSION_TTL_MS)

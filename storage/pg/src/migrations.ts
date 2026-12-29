@@ -569,6 +569,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("160-branches-without-sandboxes", branchesWithoutSandboxesSql),
     pgSql("161-link-override-indexes", linkOverrideIndexesSql),
     pgSql("162-artifact-comment-edits", artifactCommentEditsSql),
+    pgSql("163-agent-run-uploads", agentRunUploadsSql),
   ],
 })
 
@@ -785,3 +786,4 @@ import linkOverrideIndexesSql from "./migrations/161-link-override-indexes.sql" 
 import artifactCommentEditsSql from "./migrations/162-artifact-comment-edits.sql" with {
   type: "text",
 }
+import agentRunUploadsSql from "./migrations/163-agent-run-uploads.sql" with { type: "text" }

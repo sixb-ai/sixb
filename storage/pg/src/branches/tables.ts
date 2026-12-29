@@ -127,6 +127,7 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "share_sessions",
   "file_download_grants",
   "file_upload_sessions",
+  "agent_run_uploads",
 
   // Connections to other systems and their authorizations.
   "connector_connections",

@@ -34,13 +34,20 @@ import { readRequestBodyWithLimit, streamRequestBodyWithLimit } from "../utils/r
 // form route (it is unrelated to the removed multipart upload strategy).
 export const DEFAULT_SIMPLE_FILE_UPLOAD_BODY_BYTES = DEFAULT_SIMPLE_FILE_UPLOAD_BYTES + 1024 * 1024
 
+/**
+ * The most an Agent run stores through its run token, whatever it sends the files for: a video at
+ * its largest, 8 GiB, with room to change it.
+ */
+const AGENT_RUN_MAX_UPLOAD_BYTES = 10 * 1024 ** 3
+
 export function registerFileRoutes(app: Elysia, host: SixbHostView) {
   const uploadSessions = host.storage.fileUploadSessions
 
   return app
     .post(
       "/api/files",
-      async ({ request, set }) => {
+      async (context) => {
+        const { request, set } = context
         try {
           const bytes = await readRequestBodyWithLimit(
             request,
@@ -70,6 +77,12 @@ export function registerFileRoutes(app: Elysia, host: SixbHostView) {
             }
           }
 
+          const refused = await runUploadRefusal(host, context, file.size)
+          if (refused) {
+            set.status = 413
+            return { error: refused }
+          }
+
           // A part without a type, or typed as bytes only, as a client sends a file it did not
           // type, is typed by its leading bytes, else its name, as a staged upload is.
           const declared = declaredMediaType(file.type)
@@ -92,6 +105,8 @@ export function registerFileRoutes(app: Elysia, host: SixbHostView) {
         }
       },
       {
+        // The handler reads the form itself, within its limit: Elysia must not parse it first.
+        parse: "none",
         response: {
           200: FileRefSchema,
           400: ErrorResponseSchema,
@@ -135,6 +150,16 @@ export function registerFileRoutes(app: Elysia, host: SixbHostView) {
           }
           const parsed = CreateFileUploadBodySchema.parse(body)
           const authState = requestAuthState(context)
+          // Content of no declared size is taken up to the simple-upload ceiling.
+          const refused = await runUploadRefusal(
+            host,
+            context,
+            parsed.sizeBytes ?? DEFAULT_SIMPLE_FILE_UPLOAD_BYTES
+          )
+          if (refused) {
+            set.status = 413
+            return { error: refused }
+          }
           const principal = requestActor(requireRequestSixb(context))
           const uploadId = createFileUploadId()
           const expiresAt = createUploadExpiresAt()
@@ -184,6 +209,7 @@ export function registerFileRoutes(app: Elysia, host: SixbHostView) {
         response: {
           201: CreateFileUploadResponseSchema,
           400: ErrorResponseSchema,
+          413: ErrorResponseSchema,
           501: ErrorResponseSchema,
         },
         detail: {
@@ -479,6 +505,29 @@ export function registerFileRoutes(app: Elysia, host: SixbHostView) {
         },
       }
     )
+}
+
+/**
+ * Counts a file an Agent's run is about to store, before any of it is kept. Returns why it is
+ * refused, once the run would store more than it may; nothing for any other caller.
+ */
+async function runUploadRefusal(
+  host: SixbHostView,
+  context: unknown,
+  sizeBytes: number
+): Promise<string | undefined> {
+  const { agentExecution } = requestAuthState(context)
+  if (!agentExecution) return undefined
+
+  const counted = await host.storage.fileUploadSessions?.countRunUpload({
+    projectId: host.id,
+    runId: agentExecution.kind === "workflow" ? agentExecution.nodeRunId : agentExecution.runId,
+    sizeBytes,
+    maxBytes: AGENT_RUN_MAX_UPLOAD_BYTES,
+  })
+  return counted === false
+    ? `This run may store ${AGENT_RUN_MAX_UPLOAD_BYTES} bytes in all, and this file would pass that.`
+    : undefined
 }
 
 function fileUploadResponse(session: FileUploadSession) {

@@ -2,6 +2,7 @@ import { type Principal, principalsEqual } from "../../auth"
 import type { FileRef, SignedBlobUploadPart } from "../../blob-storage"
 import { FileUploadSessionError } from "./errors"
 import type {
+  CountRunUploadInput,
   CreateFileUploadSessionInput,
   FileUploadSession,
   FileUploadSessionStore,
@@ -11,6 +12,7 @@ import type {
 } from "./types"
 import {
   createFileUploadId,
+  DEFAULT_FILE_UPLOAD_RUN_COUNT_TTL_MS,
   isFileUploadSessionExpired,
   isTerminalFileUploadSessionExpired,
 } from "./utils"
@@ -27,6 +29,10 @@ export interface FileUploadSessionPersistence {
   update(session: FileUploadSession): Promise<void>
   /** The project's `pending` rows holding a provider upload, `expires_at <= now`, oldest first. */
   listAbandoned(input: ListAbandonedFileUploadSessionsInput): Promise<readonly FileUploadSession[]>
+  /** Adds to the run's count in one atomic write; false, and unchanged, past `maxBytes`. */
+  countRunUpload(input: CountRunUploadInput, now: Date): Promise<boolean>
+  /** Deletes the counts of runs that last uploaded at or before `until`. */
+  deleteRunCounts(until: Date): Promise<void>
   /** Deletes rows whose persisted `fileUploadSessionReapAt` is `<= now`. */
   deleteReapable(now: Date): Promise<number>
 }
@@ -125,6 +131,19 @@ export class DurableFileUploadSessions implements FileUploadSessionStore {
     }))
   }
 
+  async countRunUpload(input: CountRunUploadInput): Promise<boolean> {
+    for (const bytes of [input.sizeBytes, input.maxBytes]) {
+      if (!Number.isSafeInteger(bytes) || bytes < 0) {
+        throw new Error("[Sixb] A run's upload must be counted in whole bytes.")
+      }
+    }
+    if (input.sizeBytes > input.maxBytes) return false
+
+    return this.backend.transaction(async (persistence) =>
+      persistence.countRunUpload(input, await persistence.now())
+    )
+  }
+
   async listAbandoned(
     input: ListAbandonedFileUploadSessionsInput
   ): Promise<readonly FileUploadSession[]> {
@@ -138,9 +157,13 @@ export class DurableFileUploadSessions implements FileUploadSessionStore {
   }
 
   async cleanupExpired(now?: Date): Promise<number> {
-    return this.backend.transaction(async (persistence) =>
-      persistence.deleteReapable(now ?? (await persistence.now()))
-    )
+    return this.backend.transaction(async (persistence) => {
+      const at = now ?? (await persistence.now())
+      await persistence.deleteRunCounts(
+        new Date(at.getTime() - DEFAULT_FILE_UPLOAD_RUN_COUNT_TTL_MS)
+      )
+      return persistence.deleteReapable(at)
+    })
   }
 
   private transition(
