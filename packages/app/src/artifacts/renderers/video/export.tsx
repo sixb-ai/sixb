@@ -13,7 +13,7 @@ import { cn } from "@sixb/ui/lib/utils"
 import { ArrowDownToLine, Clapperboard, RotateCcw, TriangleAlert } from "lucide-react"
 import { useRef } from "react"
 import { formatFileSize } from "../../file-size"
-import { videoExportUrl } from "../../file-source"
+import { versionAddress, videoExportUrl } from "../../file-source"
 import { FileTypeIcon } from "../../file-type-icon"
 import { HEADER_MENU_ACTION } from "../../header-parts"
 import { useArtifactMessages } from "../../messages"
@@ -49,7 +49,7 @@ export function VideoExportMenu({
       <Tooltip>
         <TooltipTrigger asChild>
           <a
-            href={videoExportUrl(version)}
+            href={videoExportUrl(versionAddress(version))}
             download={messages.mp4(version.title)}
             aria-label={`${messages.downloadMp4}, ${detail}`}
             data-video-export="ready"
@@ -143,7 +143,7 @@ export function VideoExportEntries({
   if (view.state === "ready") {
     return (
       <DropdownMenuItem asChild className="gap-3 rounded-md px-2 py-1.5">
-        <a href={videoExportUrl(version)} download={name}>
+        <a href={videoExportUrl(versionAddress(version))} download={name}>
           <FileTypeIcon type="video" />
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-[13px] font-medium text-foreground">
@@ -208,7 +208,7 @@ export function VideoExportEntries({
       {view.state === "idle" && view.earlier !== undefined ? (
         <DropdownMenuItem asChild className="gap-3 rounded-md px-2 py-1.5">
           <a
-            href={videoExportUrl({ artifactId: version.artifactId, version: view.earlier })}
+            href={videoExportUrl({ artifactId: version.artifactId, ref: view.earlier })}
             download={name}
           >
             <span className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground [&_svg]:size-4">

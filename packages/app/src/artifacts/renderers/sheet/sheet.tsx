@@ -22,6 +22,7 @@ import {
 } from "react"
 import { useArtifactEditing, useReportDraft } from "../../edit-session"
 import { formatFileSize } from "../../file-size"
+import { versionAddress } from "../../file-source"
 import { type History, recordChange, redoChange, startHistory, undoChange } from "../../history"
 import { useArtifactMessages } from "../../messages"
 import { type ArtifactVersion, versionImageSource } from "../../queries"
@@ -260,7 +261,7 @@ function WorkbookView({
         ) : (
           <>
             <SheetGrid
-              key={`${version.artifactId}@${version.version}:${sheetName}`}
+              key={`${version.artifactId}@${versionAddress(version).ref}:${sheetName}`}
               {...(selected ? { selected } : {})}
               {...(goTo ? { goTo } : {})}
               model={model}

@@ -73,6 +73,25 @@ export function answerStateCall(
   return next
 }
 
+/**
+ * Answers the `sixb.state` calls of a page shown as it was: it starts from the values the reader
+ * keeps now, and what it writes lasts as long as its frame. Its past changes nothing they keep.
+ */
+export function pastStateAnswers(
+  queries: QueryClient,
+  artifactId: string
+): (call: StateCall) => Promise<unknown> {
+  let values: Map<string, unknown> | undefined
+  return async (call) => {
+    try {
+      values ??= new Map(await keptValues(queries, artifactId))
+      return answerInTab(values, call, () => {})
+    } catch (error) {
+      throw new Error(reason(error))
+    }
+  }
+}
+
 /** Who hears that an artifact's values were reset: its open frames, which load again. */
 const resetListeners = new Set<(artifactId: string) => void>()
 
@@ -103,8 +122,11 @@ export function usePageStateCount(artifactId: string): number {
   return data?.size ?? 0
 }
 
-/** The reader's own data in a page, and dropping it: whoever only reads the page keeps none. */
-export function usePageReset({ artifact, access }: ArtifactDetail) {
+/**
+ * The reader's own data in a page, and dropping it: whoever only reads the page keeps none, and
+ * looking at its past changes none.
+ */
+export function usePageReset({ artifact, access }: ArtifactDetail, past: boolean) {
   const queries = useQueryClient()
   const count = usePageStateCount(artifact.id)
   const [state, setState] = useState<"idle" | "working" | "failed">("idle")
@@ -112,7 +134,8 @@ export function usePageReset({ artifact, access }: ArtifactDetail) {
   return {
     state,
     count,
-    available: artifact.kind === "page" && access !== "read" && (count > 0 || state === "working"),
+    available:
+      artifact.kind === "page" && access !== "read" && !past && (count > 0 || state === "working"),
     run: async () => {
       setState("working")
       try {

@@ -12,6 +12,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
+import { versionAddress } from "../../file-source"
 import { ArtifactFrame, type ArtifactFrameHandle } from "../../frame"
 import type { ArtifactVersion } from "../../queries"
 import type { ArtifactThemeAttributes } from "../../theme"
@@ -367,7 +368,7 @@ function usePagesVersion(version: ArtifactVersion | null): ArtifactVersion | nul
   const kept = useRef<{ readonly version: ArtifactVersion; readonly pages: string } | null>(null)
   if (!version) return null
 
-  const pages = `${version.artifactId}@${version.version}\n${version.files
+  const pages = `${version.artifactId}@${versionAddress(version).ref}\n${version.files
     .filter((file) => file.path !== CANVAS_FILE)
     .map((file) => `${file.path}:${file.file.digest}`)
     .join("\n")}`

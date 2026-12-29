@@ -46,7 +46,7 @@ import { useWorkbookDownloads } from "./renderers/sheet/downloads"
 import { VideoExportEntries, VideoExportMark, VideoExportMenu } from "./renderers/video/export"
 import { useVideoExport } from "./renderers/video/export-state"
 import { ShareDialog } from "./share-dialog"
-import { VersionMenu } from "./version-menu"
+import { HistoryMenu } from "./version-history"
 
 /**
  * An artifact's header on a page of its own, on one line: what it is, its version and whom it
@@ -56,6 +56,7 @@ export function ArtifactPageHeader({
   target,
   detail,
   version,
+  past,
   chrome: givenChrome,
   edit,
   liveView,
@@ -146,11 +147,11 @@ export function ArtifactPageHeader({
         <>
           {/* A link to this artifact shows its guest the latest version alone: there is no other. */}
           {detail.latestOnly ? null : (
-            <VersionMenu
+            <HistoryMenu
               detail={detail}
               version={version}
+              past={past}
               onVersionChange={onVersionChange}
-              onRestored={() => onVersionChange(artifact.latestVersion)}
             />
           )}
           <span className="hidden @sm:contents">
@@ -178,11 +179,18 @@ export function ArtifactPageHeader({
         <EntryDownloadMenu version={version} kind={artifact.kind} />
       )}
       {artifact.kind === "video" && version.exportable ? (
-        <VideoExportActions detail={detail} chrome={chrome} version={version} onEdit={videoEdit} />
+        <VideoExportActions
+          detail={detail}
+          chrome={chrome}
+          version={version}
+          past={past}
+          onEdit={videoEdit}
+        />
       ) : (
         <ArtifactMenu
           detail={detail}
           chrome={chrome}
+          past={past}
           folded={videoEdit ? <VideoEditEntry onEdit={videoEdit} /> : null}
         />
       )}
@@ -312,11 +320,13 @@ function VideoExportActions({
   detail,
   chrome,
   version,
+  past,
   onEdit,
 }: {
   readonly detail: ArtifactDetail
   readonly chrome: ViewerChrome
   readonly version: ArtifactVersion
+  readonly past: boolean
   /** Edit, which a phone's header folds into More before the MP4. */
   readonly onEdit?: (() => void) | undefined
 }) {
@@ -335,6 +345,7 @@ function VideoExportActions({
       <ArtifactMenu
         detail={detail}
         chrome={chrome}
+        past={past}
         folded={
           onEdit ? (
             <>
@@ -377,17 +388,19 @@ function VideoEditEntry({ onEdit }: { readonly onEdit: () => void }) {
 function ArtifactMenu({
   detail,
   chrome,
+  past,
   folded = null,
   foldedMark = null,
 }: {
   readonly detail: ArtifactDetail
   readonly chrome: ViewerChrome
+  readonly past: boolean
   readonly folded?: ReactNode
   readonly foldedMark?: ReactNode
 }) {
   const { viewer: messages, page } = useArtifactMessages()
   const { artifact, access } = detail
-  const reset = usePageReset(detail)
+  const reset = usePageReset(detail, past)
   const [deleting, setDeleting] = useState(false)
 
   const deletable = access === "owner"

@@ -200,6 +200,26 @@ Whoever may change an artifact may create its versions and restore it; the Agent
 Each change sends `artifact.updated` to whoever reads the artifact, over the
 [events websocket](../websockets/overview.md).
 
+### Look back and restore
+
+In the app, **History** lists what an artifact holds now, its restore points, and the versions
+created, newest first. It opens from the header of the artifact's page, and from **More** beside a
+conversation. Choose an entry to look at it: the artifact opens as it was, read-only, in its usual
+place, with a bar over it.
+
+```text
+Before the agent's turn  1:58 PM                    Back to current   Restore
+```
+
+- **Back to current** shows what it holds now. Looking changes nothing.
+- **Restore** makes what you see the current content, and offers **Undo**. If someone changed the
+  artifact while you were looking, it stops and says so.
+- A sheet, page, or document with queries shows today's data, and the bar says so.
+- A page starts from the data you keep in it now. What you change there is not saved.
+
+Whoever only reads the artifact sees the current content and the versions created. A link
+copied while you look at the past opens it.
+
 ## The Agent publishes
 
 In a conversation, the Agent publishes what you ask it to make, such as a report, a brief, a table
@@ -210,10 +230,9 @@ a tab of its own, marked with a dot. On a phone, where it would open over the co
 in its row instead.
 
 Ask for a change and the Agent updates the same artifact: its current version, until you create one.
-Its row under the reply says what changed, such as a sheet or section added, and the version menu
-keeps the versions you created. **Restore** in the version menu puts back what the artifact held
-before one of the Agent's turns, or before a restore, once you confirm. The conversation's header
-lists every artifact it published.
+Its row under the reply says what changed, such as a sheet or section added, and its
+[history](#look-back-and-restore) holds what it was before. The conversation's header lists every
+artifact it published.
 
 A cancelled reply keeps what it already published. Retrying a reply that failed takes back what it
 changed, along with what it said: an artifact only the reply changed goes back to its restore
@@ -239,7 +258,7 @@ the latest version.
 
 A sheet is edited as a draft. The header becomes a draft bar with Undo, Redo, Discard, and
 **Save**. Saving replaces the current version with your draft; **Create version** keeps it as a
-numbered version in the version menu. ⌘S saves, and leaving with changes asks first. If someone
+numbered version in the [history](#look-back-and-restore). ⌘S saves, and leaving with changes asks first. If someone
 changed the sheet while you were editing, the save stops and says so: open what they saved, or save
 yours over it.
 
@@ -1249,7 +1268,7 @@ address stops opening. In server code, `sixb.artifacts.links.create(id)` returns
 
 - **It follows the latest version.** Every change, the agent's included, reaches the guest live,
   as it reaches your team. Nothing needs sharing again.
-- **Only the latest.** A guest has no version menu and no restore points: what you take out of the
+- **Only the latest.** A guest has no history: what you take out of the
   artifact is gone from their view too. A frame a deck or page opened in keeps showing its version
   until it expires, within an hour.
 - **Whoever changes it knows.** While a link is on, a globe shows on Share for everyone who may

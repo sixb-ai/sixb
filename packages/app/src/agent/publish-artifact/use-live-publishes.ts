@@ -37,7 +37,7 @@ export function useLivePublishes(live: {
       const key = `${artifact.artifactId}@${artifact.version}r${artifact.revision ?? ""}`
       if (!seen.current.has(key)) {
         seen.current.add(key)
-        artifactChanged(queryClient, artifact.artifactId)
+        void artifactChanged(queryClient, artifact.artifactId)
       }
 
       const write = `${live.runId}:${key}`

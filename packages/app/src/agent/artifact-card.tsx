@@ -1,8 +1,4 @@
-import {
-  getArtifactOptions,
-  getArtifactVersionOptions,
-  listArtifactRestorePointsOptions,
-} from "@sixb/client/hooks"
+import { getArtifactOptions, listArtifactRestorePointsOptions } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
 import { versionChanges, versionGlance } from "../artifacts/card-details"
 import { ArtifactThumbnail } from "../artifacts/card-thumbnail"
@@ -155,14 +151,9 @@ function useTurnChange(
   return { before: before.data, after: next ? afterPoint.data : current.data }
 }
 
-/** A restore point's content, which never changes; nothing when `revision` is undefined. */
+/** A restore point's content; nothing when `revision` is undefined. */
 function useRestorePoint(artifactId: string, revision: number | undefined) {
-  return useQuery({
-    ...getArtifactVersionOptions({ path: { artifactId, version: `r${revision ?? 1}` } }),
-    enabled: revision !== undefined,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  })
+  return useArtifactVersion(artifactId, `r${revision ?? 1}`, { enabled: revision !== undefined })
 }
 
 /**

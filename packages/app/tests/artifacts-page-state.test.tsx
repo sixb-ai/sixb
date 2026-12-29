@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, render } from "@testing-library/react"
 import { ArtifactFrame, frameLinkKey } from "../src/artifacts/frame"
 import { resetPageState, usePageStateCount } from "../src/artifacts/page-state"
+import { ArtifactViewProvider } from "../src/artifacts/view-context"
 import { installDom } from "./helpers/dom"
 
 const browser = installDom([
@@ -102,7 +103,7 @@ function Count({ artifactId }: { readonly artifactId: string }) {
   return <output>{usePageStateCount(artifactId)}</output>
 }
 
-function mount(artifactId = PAGE) {
+function mount(artifactId = PAGE, past = false) {
   const version = { ...pageVersion(), artifactId }
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   cache.setQueryData(frameLinkKey(version), {
@@ -111,7 +112,9 @@ function mount(artifactId = PAGE) {
   })
   const ui = render(
     <QueryClientProvider client={cache}>
-      <ArtifactFrame version={version} title="Lisbon rate what-if" />
+      <ArtifactViewProvider value={{ access: "owner", latestVersion: 2, past, revision: 2 }}>
+        <ArtifactFrame version={version} title="Lisbon rate what-if" />
+      </ArtifactViewProvider>
       <Count artifactId={artifactId} />
     </QueryClientProvider>
   )
@@ -274,6 +277,25 @@ describe("a page's data", () => {
       { protocol: FRAME_PROTOCOL, result: 4, value: ["inputs"] },
     ])
     expect(requests).toEqual([`GET /api/artifacts/art_0bserved01/state`])
+  })
+
+  // Guard proof: answer a past page with answerStateCall in ArtifactFrame: its write reaches the API.
+  test("is read by the page's past, which changes none of it", async () => {
+    const { call, results, count } = mount("art_pa5t000001", true)
+    await call({ call: 1, method: "state.get", params: { key: "inputs" } })
+    await call({ call: 2, method: "state.set", params: { key: "inputs", value: { rate: 450 } } })
+    await call({ call: 3, method: "state.get", params: { key: "inputs" } })
+    await call({ call: 4, method: "state.delete", params: { key: "inputs" } })
+
+    // It goes on working on what it wrote, which lasts as long as it does.
+    expect(results()).toEqual([
+      { protocol: FRAME_PROTOCOL, result: 1, value: { rate: 412, occupancy: 88 } },
+      { protocol: FRAME_PROTOCOL, result: 2 },
+      { protocol: FRAME_PROTOCOL, result: 3, value: { rate: 450 } },
+      { protocol: FRAME_PROTOCOL, result: 4, value: true },
+    ])
+    expect(requests).toEqual(["GET /api/artifacts/art_pa5t000001/state"])
+    expect(count()).toBe("1")
   })
 
   // Guard proof: keep the observed pages whoever signs in, as one set for the tab; Marc's write,

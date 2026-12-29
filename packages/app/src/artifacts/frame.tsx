@@ -18,12 +18,15 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react"
+import { versionAddress } from "./file-source"
 import { answerQueryCall, useQueryChanges } from "./page-queries"
-import { answerStateCall, onPageStateReset } from "./page-state"
+import { answerStateCall, onPageStateReset, pastStateAnswers } from "./page-state"
 import { type ArtifactVersion, useArtifactTheme } from "./queries"
+import { useArtifactView } from "./view-context"
 
 /** Asks the deck in the frame to do something; resolves when it has. */
 export interface ArtifactFrameHandle {
@@ -171,6 +174,18 @@ export function ArtifactFrame({
 
   const readNames = read.source === source ? read.names : NO_QUERIES
 
+  // A page shown as it was keeps what it writes to itself, until it loads again.
+  const past = useArtifactView()?.past ?? false
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new source is a new page.
+  const answerState = useMemo(
+    () =>
+      past
+        ? pastStateAnswers(queries, version.artifactId)
+        : (call: Parameters<typeof answerStateCall>[2]) =>
+            answerStateCall(queries, version.artifactId, call),
+    [past, queries, version.artifactId, source]
+  )
+
   const send = useCallback<ArtifactFrameHandle["send"]>((method, params, transfer = []) => {
     const target = iframe.current?.contentWindow
     if (!target) return Promise.reject(new Error("[SixbApp] The frame is not loaded."))
@@ -247,7 +262,7 @@ export function ArtifactFrame({
           const answered =
             call.method === "query.run"
               ? answerQueryCall(queries, shows.current, call)
-              : answerStateCall(queries, shows.current.artifactId, call)
+              : answerState(call)
           answered.then(
             (value) => answer({ result: call.call, ...(value === undefined ? {} : { value }) }),
             (error: unknown) =>
@@ -279,7 +294,7 @@ export function ArtifactFrame({
         }
         onEventRef.current?.(event)
       }),
-    [sendTheme, queries]
+    [sendTheme, queries, answerState]
   )
 
   // A frame that loads again does it on a link that still works: the one it kept may have
@@ -415,7 +430,7 @@ const NO_QUERIES: readonly string[] = []
 
 /** What a frame shows: a version at one revision, which its link serves. */
 function frameIdentity(version: ArtifactVersion): string {
-  return `${version.artifactId}@${version.version}r${version.revision}`
+  return `${version.artifactId}@${versionAddress(version).ref}#${version.revision}`
 }
 
 /**
@@ -427,7 +442,7 @@ function frameLink(version: ArtifactVersion) {
     queryKey: frameLinkKey(version),
     queryFn: async () => {
       const { data } = await createArtifactFrame({
-        path: { artifactId: version.artifactId, version: String(version.version) },
+        path: { artifactId: version.artifactId, version: String(versionAddress(version).ref) },
         throwOnError: true,
       })
       return data
@@ -440,9 +455,10 @@ function frameLink(version: ArtifactVersion) {
 
 /** Where a version's frame link is cached, at its revision; a test seeds it there. */
 export function frameLinkKey(
-  version: Pick<ArtifactVersion, "artifactId" | "version" | "revision">
+  version: Pick<ArtifactVersion, "artifactId" | "version" | "revision" | "restorePoint">
 ) {
-  return ["artifact-frame", version.artifactId, version.version, version.revision] as const
+  const { artifactId, ref } = versionAddress(version)
+  return ["artifact-frame", artifactId, ref, version.revision] as const
 }
 
 /** The frame's entry on the API, which may be another origin than the app's. */

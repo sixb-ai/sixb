@@ -27,7 +27,7 @@ import type { CommentThread } from "../../comments/comments"
 import { CommentsPanel } from "../../comments/panel"
 import { useCopyFeedback } from "../../copy-feedback"
 import { useVideoRecordingPoster } from "../../derived-media"
-import { videoStillUrl } from "../../file-source"
+import { versionAddress, videoStillUrl } from "../../file-source"
 import { ArtifactFrame, type ArtifactFrameHandle } from "../../frame"
 import { useArtifactMessages } from "../../messages"
 import { formatClock, MEDIA_FRAME } from "../../playback"
@@ -141,7 +141,7 @@ export function VideoPlayer({
 
   // Commenting, on the latest version only, as the API places comments on it.
   const commenting = useVideoCommenting({
-    artifactId: view && version.version === view.latestVersion ? version.artifactId : null,
+    artifactId: view && !view.past ? version.artifactId : null,
     title: version.title,
     revision: view?.revision ?? version.revision,
     outline,
@@ -320,7 +320,7 @@ export function VideoPlayer({
               {
                 type: "artifact",
                 artifactId: version.artifactId,
-                version: version.version,
+                version: versionAddress(version).ref,
                 part: `t=${seconds}`,
               },
               view.latestVersion,
@@ -583,7 +583,7 @@ export function VideoPlayer({
     chaptersOpen && many ? (
       <ChaptersPanel
         outline={outline}
-        still={(scene) => videoStillUrl(version, scene.id)}
+        still={(scene) => videoStillUrl(versionAddress(version), scene.id)}
         poster={recordingPoster}
         current={chapter?.id}
         onSeek={goToChapter}

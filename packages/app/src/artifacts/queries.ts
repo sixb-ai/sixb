@@ -15,6 +15,7 @@ import {
 import {
   ARTIFACT_THEME_FILE,
   type ArtifactTheme,
+  type ArtifactVersionRef,
   artifactQueryName,
   parseArtifactTheme,
 } from "@sixb/core/artifacts"
@@ -26,7 +27,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react"
-import { artifactFileSource, type FileSource } from "./file-source"
+import { artifactFileSource, type FileSource, versionAddress } from "./file-source"
 import { type FileLoadError, fileLoadError, MAX_TEXT_PREVIEW_BYTES } from "./file-view"
 
 export type ArtifactDetail = GetArtifactResponse
@@ -37,16 +38,16 @@ export type ArtifactVersion = GetArtifactVersionResponse
 const OPEN_VERSION_STALE_MS = 30_000
 
 /**
- * A version as a view reads it. A frozen version never changes, so it is read once by its number;
- * the open one changes at each write, which `artifact.updated` announces to the views that follow
- * the artifact ({@link useArtifactUpdates}), and is read again when a view opens after half a
- * minute. So is `latest` when frozen: the next write opens a newer version.
+ * A version as a view reads it. A frozen version never changes, nor does a restore point, so
+ * either is read once; the open one changes at each write, which `artifact.updated` announces to
+ * the views that follow the artifact ({@link useArtifactUpdates}), and is read again when a view
+ * opens after half a minute. So is `latest` when frozen: the next write opens a newer version.
  */
-export function artifactVersionOptions(artifactId: string, version: number | "latest") {
+export function artifactVersionOptions(artifactId: string, version: ArtifactVersionRef | "latest") {
   return queryOptions({
     ...getArtifactVersionOptions({ path: { artifactId, version: String(version) } }),
     staleTime: (query) =>
-      version !== "latest" && query.state.data?.frozen
+      version !== "latest" && (query.state.data?.frozen || query.state.data?.restorePoint)
         ? Number.POSITIVE_INFINITY
         : OPEN_VERSION_STALE_MS,
     retry: false,
@@ -59,7 +60,7 @@ export function artifactVersionOptions(artifactId: string, version: number | "la
  */
 export function useArtifactVersion(
   artifactId: string,
-  version: number | "latest",
+  version: ArtifactVersionRef | "latest",
   options: { readonly enabled?: boolean; readonly revision?: number } = {}
 ) {
   const query = useQuery({
@@ -101,7 +102,7 @@ export function useArtifactUpdates(artifactId: string | undefined): void {
         })
         return
       }
-      artifactChanged(queries, artifactId)
+      void artifactChanged(queries, artifactId)
     },
     { enabled: artifactId !== undefined && shared }
   )
@@ -110,14 +111,15 @@ export function useArtifactUpdates(artifactId: string | undefined): void {
 /**
  * Reads again what a change to an artifact makes stale: the artifact and its versions, its restore
  * points, its boards' previews, and the lists that show it. Only what a view shows is read now; the
- * rest when one opens.
+ * rest when one opens. Resolves once the views have the artifact as it is now.
  */
-export function artifactChanged(queries: QueryClient, artifactId: string): void {
-  for (const id of ["getArtifact", "getArtifactVersion", "listArtifactRestorePoints"]) {
+export function artifactChanged(queries: QueryClient, artifactId: string): Promise<void> {
+  for (const id of ["getArtifactVersion", "listArtifactRestorePoints"]) {
     void queries.invalidateQueries({ queryKey: [{ _id: id, path: { artifactId } }] })
   }
   void queries.invalidateQueries({ queryKey: ["artifact-board-previews", artifactId] })
   void queries.invalidateQueries({ queryKey: [{ _id: "listArtifacts" }] })
+  return queries.invalidateQueries({ queryKey: [{ _id: "getArtifact", path: { artifactId } }] })
 }
 
 /** Where a file's text is cached; a test seeds it there to render without a network. */
@@ -178,7 +180,7 @@ export function versionFileSource(version: ArtifactVersion, path: string): FileS
   return file
     ? artifactFileSource({
         artifactId: version.artifactId,
-        version: version.version,
+        version: versionAddress(version).ref,
         path: file.path,
         fileRef: file.file,
       })
@@ -196,14 +198,18 @@ export function artifactQueryKey(version: QueriedVersion, name: string) {
 }
 
 /** Where every query result of a version is cached, one key under it each. */
-export function versionQueriesKey(version: Pick<ArtifactVersion, "artifactId" | "version">) {
-  return [ARTIFACT_QUERIES, version.artifactId, version.version] as const
+export function versionQueriesKey(version: Omit<QueriedVersion, "files">) {
+  const { artifactId, ref } = versionAddress(version)
+  return [ARTIFACT_QUERIES, artifactId, ref] as const
 }
 
 const ARTIFACT_QUERIES = "artifact-query"
 
 /** The version a query runs at: the one the view or the frame shows, with its query files. */
-export type QueriedVersion = Pick<ArtifactVersion, "artifactId" | "version" | "files">
+export type QueriedVersion = Pick<
+  ArtifactVersion,
+  "artifactId" | "version" | "revision" | "restorePoint" | "files"
+>
 
 /** Read once a view shows it, and again when one opens after half a minute, as page state is. */
 const QUERY_STALE_MS = 30_000
@@ -270,7 +276,7 @@ async function readQuery(
   signal: AbortSignal
 ): Promise<GetArtifactQueryResponse> {
   const { data } = await getArtifactQuery({
-    path: { artifactId: version.artifactId, version: String(version.version), name },
+    path: { artifactId: version.artifactId, version: String(versionAddress(version).ref), name },
     signal,
     throwOnError: true,
   })
@@ -288,26 +294,25 @@ export function holdsQueries(version: Pick<ArtifactVersion, "files">): boolean {
  * views that show one refetch it, and a frame's page hears its rows changed; one no view shows is
  * read when one opens.
  */
-export function useVersionQueries(version: Pick<ArtifactVersion, "artifactId" | "version">): {
+export function useVersionQueries(version: ArtifactVersion): {
   readonly readAt: number | null
   readonly refreshing: boolean
   readonly refresh: () => void
 } {
   const queries = useQueryClient()
-  const { artifactId, version: number } = version
+  const { artifactId, ref } = versionAddress(version)
+  const key = useMemo(() => [ARTIFACT_QUERIES, artifactId, ref] as const, [artifactId, ref])
 
   const subscribe = useCallback(
     (onChange: () => void) => queries.getQueryCache().subscribe(onChange),
     [queries]
   )
-  const readAt = useSyncExternalStore(subscribe, () =>
-    lastRead(queries, versionQueriesKey({ artifactId, version: number }))
-  )
-  const refreshing = useIsFetching({ queryKey: versionQueriesKey(version) }) > 0
+  const readAt = useSyncExternalStore(subscribe, () => lastRead(queries, key))
+  const refreshing = useIsFetching({ queryKey: key }) > 0
 
   const refresh = useCallback(() => {
-    void queries.invalidateQueries({ queryKey: versionQueriesKey({ artifactId, version: number }) })
-  }, [queries, artifactId, number])
+    void queries.invalidateQueries({ queryKey: key })
+  }, [queries, key])
 
   return { readAt, refreshing, refresh }
 }

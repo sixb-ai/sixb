@@ -1,6 +1,8 @@
 import { type ExportArtifactVideoResponse, exportArtifactVideo, isSixbApiError } from "@sixb/client"
+import type { ArtifactVersionRef } from "@sixb/core/artifacts"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useState } from "react"
+import { type VersionAddress, versionAddress } from "../../file-source"
 import type { ArtifactVersion } from "../../queries"
 
 // A video's MP4, as its header shows it. The server renders it scene by scene when someone asks,
@@ -65,11 +67,10 @@ export function videoExportView(
  * content changes under its number. A version before it is frozen, and its number names it.
  */
 export function videoExportQueryKey(
-  artifactId: string,
-  version: number,
+  { artifactId, ref }: VersionAddress,
   revision?: number
 ): readonly unknown[] {
-  return ["artifact-video-export", artifactId, version, revision ?? "frozen"]
+  return ["artifact-video-export", artifactId, ref, revision ?? "frozen"]
 }
 
 /** A version's MP4 as the header has it: where it stands, and `start` to ask for it. */
@@ -80,24 +81,26 @@ export type VideoExport = ReturnType<typeof useVideoExport>
  * when it failed. `earlier` is the version before it, read only while this one is idle.
  */
 export function useVideoExport(
-  version: Pick<ArtifactVersion, "artifactId" | "version" | "revision">
+  version: Pick<ArtifactVersion, "artifactId" | "version" | "revision" | "restorePoint">
 ) {
   const cache = useQueryClient()
+  const { artifactId, revision } = version
+  const { ref } = versionAddress(version)
   // Which version the reader exported, as it read: the header stays as another version opens in
   // it, or as a write changes this one.
   const [exported, setExported] = useState<string | null>(null)
-  const marker = `${version.artifactId}@${version.version}#${version.revision}`
+  const marker = `${artifactId}@${ref}#${revision}`
   const asked = exported === marker
-  const read = (number: number, render: boolean) => async () =>
+  const read = (of: ArtifactVersionRef, render: boolean) => async () =>
     (
       await exportArtifactVideo({
-        path: { artifactId: version.artifactId, version: String(number) },
+        path: { artifactId, version: String(of) },
         query: render ? {} : { render: "false" },
         throwOnError: true,
       })
     ).data
 
-  const currentKey = videoExportQueryKey(version.artifactId, version.version, version.revision)
+  const currentKey = videoExportQueryKey({ artifactId, ref }, revision)
   const current = useQuery({
     queryKey: currentKey,
     // Asked here, or watched while it renders wherever it was asked, a look also asks again: that
@@ -106,7 +109,7 @@ export function useVideoExport(
     queryFn: () => {
       const watching =
         cache.getQueryData<ExportArtifactVideoResponse>(currentKey)?.status === "rendering"
-      return read(version.version, asked || watching)()
+      return read(ref, asked || watching)()
     },
     refetchInterval: (query) => (query.state.data?.status === "rendering" ? WATCH_MS : false),
   })
@@ -114,7 +117,7 @@ export function useVideoExport(
   const idle = videoExportView(current.data, asked).state === "idle"
   const previous = version.version - 1
   const earlier = useQuery({
-    queryKey: videoExportQueryKey(version.artifactId, previous),
+    queryKey: videoExportQueryKey({ artifactId, ref: previous }),
     queryFn: read(previous, false),
     enabled: idle && previous >= 1,
     staleTime: 60_000,
@@ -124,7 +127,7 @@ export function useVideoExport(
     setExported(marker)
     const failed = current.data?.status === "failed"
     const answer = await exportArtifactVideo({
-      path: { artifactId: version.artifactId, version: String(version.version) },
+      path: { artifactId, version: String(ref) },
       query: failed ? { retry: "true" } : {},
       throwOnError: true,
     }).catch((error: unknown) => {
@@ -136,11 +139,8 @@ export function useVideoExport(
       setExported((current) => (current === marker ? null : current))
       throw error
     })
-    cache.setQueryData(
-      videoExportQueryKey(version.artifactId, version.version, version.revision),
-      answer.data
-    )
-  }, [cache, current.data?.status, marker, version.artifactId, version.version, version.revision])
+    cache.setQueryData(videoExportQueryKey({ artifactId, ref }, revision), answer.data)
+  }, [cache, current.data?.status, marker, artifactId, ref, revision])
 
   const view = videoExportView(
     current.data,

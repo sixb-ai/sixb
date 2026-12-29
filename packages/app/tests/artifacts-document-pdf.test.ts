@@ -65,7 +65,7 @@ describe("a designed document's PDF download", () => {
     jest.useFakeTimers()
     const { asked, clicked } = serve(["printing", "printing", "ready"])
 
-    const done = downloadDocumentPdf({ artifactId: "art_pr0p0sa1x0", version: 2 })
+    const done = downloadDocumentPdf({ artifactId: "art_pr0p0sa1x0", version: 2, revision: 2 })
     await settle()
     expect(asked).toEqual(["POST /api/artifacts/art_pr0p0sa1x0/versions/2/pdf?retry=true"])
     jest.advanceTimersByTime(1_000)
@@ -89,9 +89,11 @@ describe("a designed document's PDF download", () => {
     jest.useFakeTimers()
     const { asked, clicked } = serve(["printing", "failed"])
 
-    const done = downloadDocumentPdf({ artifactId: "art_pr0p0sa1x0", version: 2 }).catch(
-      (error: unknown) => error
-    )
+    const done = downloadDocumentPdf({
+      artifactId: "art_pr0p0sa1x0",
+      version: 2,
+      revision: 2,
+    }).catch((error: unknown) => error)
     await settle()
     jest.advanceTimersByTime(1_000)
     const error = await done
@@ -112,12 +114,14 @@ describe("a designed document's PDF download", () => {
     const { clicked } = serve([])
 
     let stopped = false
-    const done = downloadDocumentPdf({ artifactId: "art_pr0p0sa1x0", version: 2 }).catch(
-      (error: unknown) => {
-        stopped = true
-        return error
-      }
-    )
+    const done = downloadDocumentPdf({
+      artifactId: "art_pr0p0sa1x0",
+      version: 2,
+      revision: 2,
+    }).catch((error: unknown) => {
+      stopped = true
+      return error
+    })
     const wait = async (until: number) => {
       for (let elapsed = 0; elapsed < until; elapsed += 1_000) {
         await settle()

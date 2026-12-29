@@ -1,3 +1,4 @@
+import type { ArtifactVersionRef } from "@sixb/core/artifacts"
 import {
   Button,
   DropdownMenu,
@@ -31,7 +32,7 @@ import { Link } from "react-router-dom"
 import { objectHref } from "../pages/routes"
 import type { ArtifactEdit } from "./artifact-edit"
 import { DownloadEntries, type DownloadOption, useDownload, useEntryDownloads } from "./downloads"
-import { useFileName } from "./file-source"
+import { useFileName, versionAddress } from "./file-source"
 import {
   type ArtifactHeaderProps,
   DeleteDialog,
@@ -60,7 +61,12 @@ import { VideoExportEntries, VideoExportMark } from "./renderers/video/export"
 import { useVideoExport } from "./renderers/video/export-state"
 import { ShareDialog } from "./share-dialog"
 import type { FileTarget } from "./target"
-import { RestoreDialog, useVersionActions, VersionEntries, VersionStatus } from "./version-menu"
+import {
+  HistoryEntries,
+  HistoryStatus,
+  useArtifactHistory,
+  useVersionName,
+} from "./version-history"
 
 // A tab's end of the panel's row. The tabs say what is open, so the row keeps only what a reader
 // does all the time: Edit where it edits, Share, and More for the rest. Editing puts its own
@@ -124,7 +130,7 @@ function DraftActions({ edit, narrow }: { readonly edit: ArtifactEdit; readonly 
 }
 
 function ReadingActions({ tab, onVersionChange, ...artifactProps }: ArtifactTabActionsProps) {
-  const { detail, version, chrome, liveView, startEdit, connecting } = artifactProps
+  const { detail, version, past, chrome, liveView, startEdit, connecting } = artifactProps
   const messages = useArtifactMessages()
   const { artifact } = detail
   const [sharing, setSharing] = useState(false)
@@ -147,10 +153,11 @@ function ReadingActions({ tab, onVersionChange, ...artifactProps }: ArtifactTabA
         <ShareIcon artifactId={artifact.id} onClick={() => setSharing(true)} />
       ) : null}
       <More
-        // A menu open on one version's files and restore points starts again on another's.
-        key={version.version}
+        // A menu open on one version's files starts again on another's.
+        key={versionAddress(version).ref}
         detail={detail}
         version={version}
+        past={past}
         chrome={chrome}
         onVersionChange={onVersionChange}
         onShare={shareable && tab.narrow ? () => setSharing(true) : undefined}
@@ -190,18 +197,19 @@ function ShareIcon({
   )
 }
 
-/** Where More is: its first page, or the versions or files one of its entries opens in its place. */
-type Page = "all" | "versions" | "download"
+/** Where More is: its first page, or the history or files one of its entries opens in its place. */
+type Page = "all" | "history" | "download"
 
 /**
- * The row's More: everything else a reader does with an artifact. The versions and the files open
+ * The row's More: everything else a reader does with an artifact. The history and the files open
  * in the menu itself, never beside it, where a phone has no room.
  */
 function More(props: {
   readonly detail: ArtifactDetail
   readonly version: ArtifactVersion
+  readonly past: boolean
   readonly chrome: ViewerChrome
-  readonly onVersionChange: (version: number) => void
+  readonly onVersionChange: (version: ArtifactVersionRef) => void
   readonly onShare: (() => void) | undefined
 }) {
   const { kind } = props.detail.artifact
@@ -244,6 +252,7 @@ function VideoMore(props: MoreProps) {
 function MoreMenu({
   detail,
   version,
+  past,
   chrome,
   onVersionChange,
   onShare,
@@ -262,11 +271,12 @@ function MoreMenu({
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<Page>("all")
   const [deleting, setDeleting] = useState(false)
-  const versions = useVersionActions(detail, open && page === "versions")
+  // Read as the menu opens, for the history to be there when the reader gets to it.
+  const history = useArtifactHistory(detail, open)
+  const versionName = useVersionName()
   const download = useDownload()
-  const reset = usePageReset(detail)
+  const reset = usePageReset(detail, past)
 
-  const latest = version.version === artifact.latestVersion
   const [only] = downloads.length === 1 ? downloads : []
   const working = download.state === "working" || reset.state === "working"
   const deletable = access === "owner"
@@ -304,13 +314,13 @@ function MoreMenu({
           sideOffset={6}
           className="max-h-[min(30rem,var(--radix-dropdown-menu-content-available-height))] w-[min(17rem,calc(100vw-1.5rem))] p-1.5"
         >
-          {page === "versions" ? (
+          {page === "history" ? (
             <>
-              <BackEntry label={messages.viewer.versions} onSelect={pages("all")} />
-              <VersionEntries
+              <BackEntry label={messages.viewer.history} onSelect={pages("all")} />
+              <HistoryEntries
                 detail={detail}
                 version={version}
-                actions={versions}
+                history={history}
                 onVersionChange={onVersionChange}
               />
             </>
@@ -357,14 +367,10 @@ function MoreMenu({
               {versioned ? (
                 <Entry
                   icon={History}
-                  label={messages.viewer.versions}
-                  detail={
-                    version.frozen
-                      ? messages.viewer.versionLabel(version.version)
-                      : messages.versions.current
-                  }
+                  label={messages.viewer.history}
+                  detail={versionName(version)}
                   opens
-                  onSelect={pages("versions")}
+                  onSelect={pages("history")}
                 />
               ) : null}
               {holdsQueries(version) ? <LiveEntry version={version} /> : null}
@@ -393,7 +399,7 @@ function MoreMenu({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <VersionStatus actions={versions} />
+      <HistoryStatus history={history} />
       {download.state === "failed" ? (
         <HeaderStatus failed>{messages.viewer.downloadFailed}</HeaderStatus>
       ) : null}
@@ -401,13 +407,6 @@ function MoreMenu({
         <HeaderStatus failed>{messages.page.resetFailed}</HeaderStatus>
       ) : null}
 
-      <RestoreDialog
-        detail={detail}
-        current={latest ? version : null}
-        point={versions.restoring}
-        onClose={() => versions.setRestoring(null)}
-        onRestored={() => onVersionChange(artifact.latestVersion)}
-      />
       {deletable ? (
         <DeleteDialog
           artifact={artifact}
@@ -612,34 +611,5 @@ export function FileTabActions({
       </HeaderLink>
     </>,
     tab.actions
-  )
-}
-
-/** Under the row while an earlier version is on show: which, and the way back to the latest. */
-export function EarlierVersionNotice({
-  version,
-  onReturn,
-}: {
-  readonly version: number
-  readonly onReturn: () => void
-}) {
-  const messages = useArtifactMessages().viewer
-  return (
-    <div
-      role="status"
-      className="flex h-[38px] shrink-0 items-center gap-2 border-b border-border/60 bg-muted/40 pr-2 pl-4 text-[13px]"
-    >
-      <span className="min-w-0 flex-1 truncate font-medium text-foreground tabular-nums">
-        {messages.versionLabel(version)}
-      </span>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-7 text-[13px] text-muted-foreground hover:text-foreground"
-        onClick={onReturn}
-      >
-        {messages.backToCurrent}
-      </Button>
-    </div>
   )
 }
