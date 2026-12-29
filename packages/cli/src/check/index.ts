@@ -7,6 +7,7 @@ import { asRecord, idSegment } from "../commands/shared"
 import { CliError, statusLine } from "../output"
 import browserScript from "./browser.cjs" with { type: "text" }
 import { serveFrame } from "./frame-server"
+import videoScript from "./hyperframes.cjs" with { type: "text" }
 import {
   type CheckWarning,
   type PagesLayout,
@@ -25,7 +26,6 @@ import {
   videoInstants,
   videoLook,
 } from "./video"
-import videoScript from "./hyperframes.cjs" with { type: "text" }
 
 // `sixb artifacts check`, which a publish runs too: opens a version as its reader sees it in a
 // headless browser on this computer, pictures it, and says what a reader would find wrong. The API
