@@ -199,7 +199,7 @@ export function AssistantBody({
   })
   // Said where the card would be, whatever the answer claims. A live turn may still retry.
   if (!live) {
-    for (const title of unpublishedTitles(parts)) {
+    for (const title of unpublishedTitles(parts, recorded)) {
       blocks.push(<NotPublished key={`unpublished:${title}`} title={title} />)
     }
   }

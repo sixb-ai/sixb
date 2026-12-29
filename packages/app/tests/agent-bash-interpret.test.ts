@@ -775,6 +775,10 @@ describe("artifact commands", () => {
     expect(described(`${publish} 2>/dev/null | jq -r .id`, { stdout: "art_review0001\n" })).toBe(
       "Ran publish for Q3 review"
     )
+    // How the call ended may be the word of another command in it.
+    expect(described(`${publish} >/dev/null 2>&1; grep -q x log`, { exitCode: 1 })).toBe(
+      "Ran publish for Q3 review"
+    )
 
     expect(described(`${publish} | jq -r .id`, { stdout: "art_review0001\n", stderr })).toBe(
       "Published Q3 review"
@@ -784,6 +788,24 @@ describe("artifact commands", () => {
     expect(described(`${publish} 2>&1 | jq .`, { stdout: spread.join("\n") })).toBe(
       "Published Q3 review"
     )
+  })
+
+  // Removal proof: leave the refusal out of the notes in describePublish; the step reads as if both
+  // were published.
+  test("a script that published one and was refused another says both", () => {
+    const { stdout, stderr } = publishOutput({ id: "art_review0001", title: "Q3 review" })
+    const call = ran("sixb artifacts publish review; sixb artifacts publish brief", {
+      stdout,
+      stderr: `${stderr}{"error":{"message":"document.md is missing."}}\n`,
+      exitCode: 1,
+    })
+    const { command } = call.tool.input as { command: string }
+    const { title, notes } = describeBash(
+      classifyCommand(command),
+      coerceBashOutput(call.tool.output)
+    )
+    expect(title).toBe("Published Q3 review")
+    expect(notes).toEqual(["document.md is missing."])
   })
 
   test("reads, checks and lookups say so", () => {

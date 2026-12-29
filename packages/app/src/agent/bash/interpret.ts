@@ -856,7 +856,8 @@ function describeSixb(
 
 /**
  * A publish by what it says it published: also one that timed out checking it. One that says
- * neither that it published nor that it was refused, its output kept elsewhere, only ran.
+ * neither that it published nor that it was refused, its output kept elsewhere, only ran: however
+ * the call ended, which may be the word of another command in it.
  */
 function describePublish(
   args: readonly string[],
@@ -871,16 +872,18 @@ function describePublish(
   if (published.length > 0) {
     const created = published.some((artifact) => artifact.created)
     const title = (created ? m.published : m.updated)(named)
-    return { icon: "artifact", title, runningTitle: running, notes: warnings }
+    const notes = refusal === undefined ? warnings : [...warnings, refusal]
+    return { icon: "artifact", title, runningTitle: running, notes }
   }
 
-  const failed = parsed?.ok === false || refusal !== undefined
-  return {
-    icon: "artifact",
-    title: (failed ? m.publishFailed : m.publishRan)(named),
-    runningTitle: running,
-    ...(refusal === undefined ? {} : { notes: [refusal] }),
-  }
+  return refusal === undefined
+    ? { icon: "artifact", title: m.publishRan(named), runningTitle: running }
+    : {
+        icon: "artifact",
+        title: m.publishFailed(named),
+        runningTitle: running,
+        notes: [refusal],
+      }
 }
 
 /** A `sixb artifacts publish` or `pull` a bash call runs. */

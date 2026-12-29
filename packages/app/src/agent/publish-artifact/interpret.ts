@@ -91,9 +91,14 @@ function writtenAfter(later: PublishedArtifact, earlier: PublishedArtifact): boo
 
 /**
  * The titles of what a finished turn last tried to publish and could not: a refused attempt that no
- * later publish of the same artifact, folder or title replaced.
+ * later publish of the same artifact, folder or title replaced. A command that failed without
+ * saying why may have published first: what Sixb recorded then says whether it did.
  */
-export function unpublishedTitles(parts: readonly NormalizedPart[]): string[] {
+export function unpublishedTitles(
+  parts: readonly NormalizedPart[],
+  recorded: readonly PublishedArtifact[] = []
+): string[] {
+  const recordedTitles = new Set(recorded.map(({ title }) => title))
   const refused = new Map<string, string>()
   const folders = new Map<string, string>()
   for (const part of parts) {
@@ -106,8 +111,11 @@ export function unpublishedTitles(parts: readonly NormalizedPart[]): string[] {
     }
     if (!attempt) continue
 
-    if (attempt.failed) {
-      refused.set(attempt.key, attempt.title || folders.get(attempt.key) || attempt.name)
+    const title = attempt.title || folders.get(attempt.key)
+    const published =
+      !attempt.refused && (title ? recordedTitles.has(title) : recordedTitles.size > 0)
+    if (attempt.failed && !published) {
+      refused.set(attempt.key, title || attempt.name)
     } else {
       refused.delete(attempt.key)
     }
@@ -136,13 +144,16 @@ interface PublishAttempt {
   /** What to call it when nothing gave its title. */
   readonly name: string
   readonly failed: boolean
+  /** It said it was refused, rather than only ended badly. */
+  readonly refused: boolean
 }
 
 function publishAttempt(tool: NormalizedTool): PublishAttempt | null {
   if (isPublishTool(tool.toolName)) {
     const title = publishTitle(tool)
     const id = isRecord(tool.input) && typeof tool.input.id === "string" ? tool.input.id.trim() : ""
-    return { key: id || title, title, name: "", failed: tool.state === "output-error" }
+    const failed = tool.state === "output-error"
+    return { key: id || title, title, name: "", failed, refused: failed }
   }
   const command = artifactCommand(tool)
   if (command?.operation !== "publish") return null
@@ -155,6 +166,7 @@ function publishAttempt(tool: NormalizedTool): PublishAttempt | null {
     title: command.title,
     name: command.target,
     failed: ended && published.length === 0,
+    refused: refusal !== undefined,
   }
 }
 
