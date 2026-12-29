@@ -16,6 +16,7 @@ import { Check, TriangleAlert } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { useCurrentUser } from "../session"
 import { type ArtifactDraft, saveDraft } from "./edit-session"
+import { versionAddress } from "./file-source"
 import type { ArtifactKindName } from "./kind-icon"
 import type { LiveView } from "./live/view"
 import { useArtifactMessages } from "./messages"
@@ -88,7 +89,7 @@ export function useArtifactEdit(
     !!artifact &&
     !!version &&
     EDITABLE_KINDS.has(artifact.kind) &&
-    version.version === artifact.latestVersion &&
+    versionAddress(version).ref === artifact.latestVersion &&
     !live &&
     canPublish
   const changed = editing && !!draft?.changed

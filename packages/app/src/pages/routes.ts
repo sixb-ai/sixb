@@ -1,3 +1,5 @@
+import type { ArtifactVersionRef } from "@sixb/core/artifacts"
+
 // Where the built-in pages live, for links from one to another.
 
 /** An object's page. Every object has one, whatever its type. */
@@ -8,10 +10,10 @@ export function objectHref(objectTypeId: string, primaryId: string): string {
 /** The gallery of every artifact the reader can open. */
 export const ARTIFACTS_HREF = "/artifacts"
 
-/** An artifact's own page, at a version and part when given. */
+/** An artifact's own page, at a version or a restore point, and at a part, when given. */
 export function artifactHref(
   artifactId: string,
-  options: { readonly version?: number; readonly part?: string } = {}
+  options: { readonly version?: ArtifactVersionRef; readonly part?: string } = {}
 ): string {
   const params = new URLSearchParams()
   if (options.version !== undefined) params.set("v", String(options.version))

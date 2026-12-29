@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react"
 import { useCopyFeedback } from "../copy-feedback"
+import { versionAddress } from "../file-source"
 import { type ArtifactMessages, useArtifactMessages } from "../messages"
 import {
   type ArtifactVersion,
@@ -192,7 +193,7 @@ function SectionAnchor({
             {
               type: "artifact",
               artifactId: version.artifactId,
-              version: version.version,
+              version: versionAddress(version).ref,
               part: slug,
             },
             latestVersion,

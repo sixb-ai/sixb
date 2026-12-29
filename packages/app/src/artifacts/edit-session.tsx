@@ -72,8 +72,7 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
 
 /**
  * Saves a draft as the artifact's latest, and fills the cache with what it saved: the version, and
- * each file's text, the changed ones from the draft and the rest from the version edited, so it
- * shows at once, without reading again what the reader already has.
+ * the text of each file changed, so it shows at once. The rest are cached by what they hold.
  */
 export async function saveDraft(
   queries: QueryClient,
@@ -99,31 +98,11 @@ export async function saveDraft(
     next
   )
   for (const file of next.files) {
-    const before = version.files.find((candidate) => candidate.path === file.path)
-    const text =
-      texts.get(file.path) ??
-      (before && before.file.digest === file.file.digest
-        ? queries.getQueryData<string>(
-            fileTextQueryKey(
-              artifactFileSource({
-                ...versionPlace(version),
-                path: file.path,
-                fileRef: before.file,
-              })
-            )
-          )
-        : undefined)
+    const text = texts.get(file.path)
     if (typeof text !== "string") continue
-    queries.setQueryData(
-      fileTextQueryKey(
-        artifactFileSource({ ...versionPlace(next), path: file.path, fileRef: file.file })
-      ),
-      text
-    )
+    const { artifactId, version: number } = next
+    const source = { artifactId, version: number, path: file.path, fileRef: file.file }
+    queries.setQueryData(fileTextQueryKey(artifactFileSource(source)), text)
   }
   return published
-}
-
-function versionPlace(version: ArtifactVersion) {
-  return { artifactId: version.artifactId, version: version.version }
 }

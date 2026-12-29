@@ -391,7 +391,7 @@ describe("the viewer", () => {
       },
       exportable: true,
       seed: (cache) =>
-        cache.setQueryData(videoExportQueryKey(ARTIFACT_ID, 2, 2), {
+        cache.setQueryData(videoExportQueryKey({ artifactId: ARTIFACT_ID, ref: 2 }, 2), {
           status: "ready",
           durationMs: 7000,
           sizeBytes: 12_400_000,

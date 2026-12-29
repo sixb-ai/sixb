@@ -1,3 +1,4 @@
+import { type ArtifactVersionRef, parseArtifactVersionRef } from "@sixb/core/artifacts"
 import { artifactHref } from "../pages/routes"
 import type { FileSource } from "./file-source"
 
@@ -7,8 +8,8 @@ export type ViewerTarget = ArtifactTarget | FileTarget
 export interface ArtifactTarget {
   readonly type: "artifact"
   readonly artifactId: string
-  /** Omitted shows the latest version. */
-  readonly version?: number
+  /** A version, or a restore point as `r12`. Omitted shows the latest version. */
+  readonly version?: ArtifactVersionRef
   /** A section, sheet, or slide to show first. */
   readonly part?: string
 }
@@ -27,12 +28,12 @@ export function viewerTargetKey(target: ViewerTarget): string {
 export function artifactTargetFromSearch(params: URLSearchParams): ArtifactTarget | null {
   const artifactId = params.get("artifact")?.trim()
   if (!artifactId) return null
-  const version = Number(params.get("v"))
+  const version = parseArtifactVersionRef(params.get("v") ?? "")
   const part = params.get("part")?.trim()
   return {
     type: "artifact",
     artifactId,
-    ...(Number.isSafeInteger(version) && version > 0 ? { version } : {}),
+    ...(version === null ? {} : { version }),
     ...(part ? { part } : {}),
   }
 }

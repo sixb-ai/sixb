@@ -1,8 +1,10 @@
 import { isSixbApiError } from "@sixb/client"
 import { getArtifactOptions } from "@sixb/client/hooks"
-import { TooltipProvider } from "@sixb/ui/components"
+import type { ArtifactVersionRef } from "@sixb/core/artifacts"
+import { Button, TooltipProvider } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
+import { History } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import {
   DiscardDialog,
@@ -13,6 +15,7 @@ import {
 } from "./artifact-edit"
 import { EditSessionProvider } from "./edit-session"
 import { MarkdownDocument } from "./editor/markdown-document"
+import { versionAddress } from "./file-source"
 import type { ArtifactHeaderProps, ViewerChrome } from "./header-parts"
 import type { ArtifactKindName } from "./kind-icon"
 import { LiveNotice } from "./live/header"
@@ -36,7 +39,8 @@ import { PageRenderer } from "./renderers/page"
 import { SheetRenderer } from "./renderers/sheet/sheet"
 import { SlidesRenderer } from "./renderers/slides/slides"
 import { VideoRenderer } from "./renderers/video/renderer"
-import { ArtifactTabActions, EarlierVersionNotice, FileTabActions } from "./tab-actions"
+import { PastBar, RestoredBar, useRestore } from "./restore"
+import { ArtifactTabActions, FileTabActions } from "./tab-actions"
 import type { ArtifactTarget, ViewerTarget } from "./target"
 import { ArtifactViewProvider } from "./view-context"
 
@@ -113,14 +117,16 @@ function ArtifactView({
   // While the reader edits, the view holds the version as editing found it: a change made
   // meanwhile is announced over the draft, never shown under it.
   const editedVersion = useState<ArtifactVersion | null>(null)
-  const versionNumber = target.version ?? detail?.artifact.latestVersion
+  const ref = target.version ?? detail?.artifact.latestVersion
+  // The reader looks at what the artifact was, to read or restore it, not to change it.
+  const past = !!detail && ref !== detail.artifact.latestVersion
+  const showCurrent = () => onTargetChange({ type: "artifact", artifactId: target.artifactId })
+  const restore = useRestore(detail, past, showCurrent)
 
-  const versionQuery = useArtifactVersion(target.artifactId, versionNumber ?? "latest", {
-    enabled: versionNumber !== undefined,
+  const versionQuery = useArtifactVersion(target.artifactId, ref ?? "latest", {
+    enabled: ref !== undefined,
     // The latest version is read again as soon as the artifact is past what it was read at.
-    ...(detail && versionNumber === detail.artifact.latestVersion
-      ? { revision: detail.artifact.revision }
-      : {}),
+    ...(detail && !past ? { revision: detail.artifact.revision } : {}),
   })
   const shown = editedVersion[0] ?? versionQuery.data
   // A read again that fails leaves what was read: only an artifact gone, or never read, is an error.
@@ -142,7 +148,7 @@ function ArtifactView({
   const designed = !!shown && isDesignedDocument(shown)
   const markdown = detail?.artifact.kind === "document" && !!shown && !designed
   const liveKind = detail ? liveKindOf(detail.artifact.kind) : null
-  const shownLive = !!detail && !!liveKind && versionNumber === detail.artifact.latestVersion
+  const shownLive = !!detail && !!liveKind && !past
   const liveView = useLiveView(shownLive ? target.artifactId : null, liveKind ?? "canvas")
 
   const heldLive = !!liveView && !liveView.state.left
@@ -166,7 +172,11 @@ function ArtifactView({
     return (
       <>
         {chrome.tab ? null : <PageHeaderBar chrome={chrome} />}
-        <LoadFailure error={error} />
+        {past && detail && !isGone(artifactQuery.error) && isGone(error) ? (
+          <NotInHistory version={target.version} onReturn={showCurrent} />
+        ) : (
+          <LoadFailure error={error} />
+        )}
       </>
     )
   }
@@ -181,17 +191,15 @@ function ArtifactView({
 
   const version = shown
   const kind = detail.artifact.kind
-  const { latestVersion } = detail.artifact
-  const showVersion = (next: number) =>
-    onTargetChange({
-      type: "artifact",
-      artifactId: target.artifactId,
-      ...(next === latestVersion ? {} : { version: next }),
-    })
+  const showVersion = (next: ArtifactVersionRef) =>
+    next === detail.artifact.latestVersion
+      ? showCurrent()
+      : onTargetChange({ type: "artifact", artifactId: target.artifactId, version: next })
   const header: ArtifactHeaderProps = {
     target,
     detail,
     version,
+    past,
     chrome,
     edit,
     liveView,
@@ -206,11 +214,15 @@ function ArtifactView({
       ) : (
         <ArtifactPageHeader {...header} />
       )}
-      {chrome.tab && !edit.editing && version.version !== latestVersion ? (
-        <EarlierVersionNotice
-          version={version.version}
-          onReturn={() => showVersion(latestVersion)}
+      {past && !edit.editing ? (
+        <PastBar
+          version={version}
+          restore={restore}
+          canRestore={detail.access !== "read"}
+          onReturn={showCurrent}
         />
+      ) : restore.restored ? (
+        <RestoredBar restore={restore} />
       ) : null}
       {edit.saving.state === "moved" || edit.saving.state === "failed" ? (
         <EditNotice edit={edit} />
@@ -227,6 +239,7 @@ function ArtifactView({
             value={{
               access: detail.access,
               latestVersion: detail.artifact.latestVersion,
+              past,
               revision: detail.artifact.revision,
             }}
           >
@@ -269,6 +282,28 @@ function LoadFailure({ error }: { readonly error: unknown }) {
   )
 }
 
+/** A link to a restore point no longer kept, or to a version there never was. */
+function NotInHistory({
+  version,
+  onReturn,
+}: {
+  readonly version: ArtifactVersionRef | undefined
+  readonly onReturn: () => void
+}) {
+  const messages = useArtifactMessages().viewer
+  return (
+    <ViewerNotice
+      icon={<History className="size-8 text-muted-foreground" aria-hidden="true" />}
+      title={typeof version === "string" ? messages.pointNotKept : messages.versionNotFound}
+      action={
+        <Button size="sm" variant="outline" onClick={onReturn}>
+          {messages.backToCurrent}
+        </Button>
+      }
+    />
+  )
+}
+
 /** Whether a read failed because the artifact is gone for the reader: deleted, or not shared. */
 function isGone(error: unknown): boolean {
   return isSixbApiError(error) && (error.status === 404 || error.code === "not_shared")
@@ -280,7 +315,7 @@ function isGone(error: unknown): boolean {
  * scrolls to its part in place.
  */
 function bodyKey(version: ArtifactVersion, kind: ArtifactKindName, part?: string): string {
-  const at = `${version.artifactId}@${version.version}`
+  const at = `${version.artifactId}@${versionAddress(version).ref}`
   return kind === "document" ? at : `${at}#${part ?? ""}`
 }
 

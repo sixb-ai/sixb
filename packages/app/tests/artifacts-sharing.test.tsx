@@ -313,7 +313,7 @@ describe("an artifact shared in a conversation", () => {
 
       const tab = viewer(sharedArtifact("sheet", access), inTab())
       await openMenu(tab.getByRole("button", { name: "More" }))
-      expect(await tab.findByRole("menuitem", { name: /^Versions/ })).toBeDefined()
+      expect(await tab.findByRole("menuitem", { name: /^History/ })).toBeDefined()
       expect(tab.queryByRole("menuitem", { name: /^Delete/ })).toBeNull()
       tab.unmount()
     }
@@ -337,13 +337,14 @@ describe("an artifact shared in a conversation", () => {
 
       const dialog = await ui.findByRole("alertdialog")
       expect(within(dialog).getByText("Delete “Regions”?")).toBeDefined()
-      expect(requests).toEqual([])
+      const deletes = () => requests.filter((request) => request.startsWith("DELETE "))
+      expect(deletes()).toEqual([])
 
       await act(async () => {
         fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }))
       })
       await waitFor(() => expect(left).toHaveBeenCalledTimes(1))
-      expect(requests).toEqual([`DELETE /api/artifacts/${ARTIFACT_ID}`])
+      expect(deletes()).toEqual([`DELETE /api/artifacts/${ARTIFACT_ID}`])
     })
   }
 
@@ -351,10 +352,11 @@ describe("an artifact shared in a conversation", () => {
     // Reproduce by naming each version's last writer: version 2 reads Bob, who wrote it, not
     // Alice, who created it.
     const ui = viewer(sharedArtifact("sheet", "update"))
-    await openMenu(ui.getByRole("button", { name: "Current · Versions" }))
+    await openMenu(ui.getByRole("button", { name: "Current · History" }))
 
-    const items = (await ui.findAllByRole("menuitemradio")).map((item) => item.textContent ?? "")
-    expect(items).toHaveLength(3)
+    // The created versions wait for the restore points, to land in their places among them.
+    await waitFor(() => expect(ui.getAllByRole("menuitemradio")).toHaveLength(3))
+    const items = ui.getAllByRole("menuitemradio").map((item) => item.textContent ?? "")
     expect(items[0]).toStartWith("CurrentBDEdited by you · Oct 21")
     expect(items[1]).toStartWith("Version 2AMCreated by Alice Martin · Oct 21")
     // The system is nobody the reader knows: its version says only when.
@@ -575,7 +577,7 @@ describe("a conversation's artifacts menu", () => {
   })
 })
 
-describe("the version menu", () => {
+describe("creating a version from the history", () => {
   /** What the API was asked, with each request's body, and what it answers. */
   function recordApi(answer: (url: URL, method: string) => Response | undefined) {
     const requests: { readonly call: string; readonly body: unknown }[] = []
@@ -593,20 +595,6 @@ describe("the version menu", () => {
     return requests
   }
 
-  const turn = {
-    artifactId: ARTIFACT_ID,
-    revision: 2,
-    version: 3,
-    frozen: false,
-    title: "Regions",
-    author: bob,
-    origin: { threadId: "thr_1", runId: "run_1" },
-    updatedAt: "2026-10-21T10:45:00.000Z",
-    reason: "turn" as const,
-    turnRunId: "run_1",
-    createdAt: "2026-10-21T10:50:00.000Z",
-  }
-
   test("creates a version from the current one, from the revision the reader saw", async () => {
     // Reproduce by freezing without baseRevision: a change made meanwhile would be frozen unseen.
     const requests = recordApi((url) =>
@@ -615,7 +603,7 @@ describe("the version menu", () => {
         : undefined
     )
     const ui = viewer(sharedArtifact("sheet", "update"))
-    await openMenu(ui.getByRole("button", { name: "Current · Versions" }))
+    await openMenu(ui.getByRole("button", { name: "Current · History" }))
 
     const create = await ui.findByRole("menuitem", { name: /Create version/ })
     expect(create.textContent).toContain("Keep what it holds now as version 3.")
@@ -648,82 +636,16 @@ describe("the version menu", () => {
       ),
     })
     const ui = viewer(created)
-    await openMenu(ui.getByRole("button", { name: "Current · Versions" }))
+    await openMenu(ui.getByRole("button", { name: "Current · History" }))
     const create = await ui.findByRole("menuitem", { name: /Create version/ })
     expect(create.getAttribute("aria-disabled")).toBe("true")
     expect(create.textContent).toContain("Nothing changed since version 3.")
     ui.unmount()
 
     const observer = viewer(sharedArtifact("sheet", "read"))
-    await openMenu(observer.getByRole("button", { name: "Current · Versions" }))
+    await openMenu(observer.getByRole("button", { name: "Current · History" }))
     await observer.findAllByRole("menuitemradio")
     expect(observer.queryByRole("menuitem", { name: /Create version/ })).toBeNull()
-    expect(observer.queryByRole("group", { name: "Restore" })).toBeNull()
-  })
-
-  test("restores a point after asking, from the revision the reader saw, and says when it changed", async () => {
-    // Reproduce by restoring without baseRevision: a change made meanwhile would be replaced unseen.
-    let moved = false
-    const requests = recordApi((url, method) => {
-      const points = `/api/artifacts/${ARTIFACT_ID}/restore-points`
-      const versions = `/api/artifacts/${ARTIFACT_ID}/versions`
-      if (url.pathname === points) return Response.json({ restorePoints: [turn] })
-      if (url.pathname === `${versions}/r2` && method === "GET") {
-        return Response.json({
-          ...turn,
-          entry: "workbook.json",
-          files: [],
-          outline: { kind: "sheet", sheets: [], charts: [] },
-          references: [],
-        })
-      }
-      if (url.pathname === `${versions}/r2/restore`) {
-        return moved
-          ? Response.json(
-              {
-                error: "moved",
-                code: "artifact_moved",
-                latest: { version: 3, revision: 5, author: alice },
-              },
-              { status: 409 }
-            )
-          : Response.json({ artifact: {}, version: { version: 3 } })
-      }
-      return undefined
-    })
-
-    const restore = async () => {
-      const ui = viewer(sharedArtifact("sheet", "update"))
-      await openMenu(ui.getByRole("button", { name: "Current · Versions" }))
-      const point = await ui.findByRole("menuitem", { name: /Before the agent's turn/ })
-      await act(async () => {
-        fireEvent.click(point)
-      })
-      const dialog = await ui.findByRole("alertdialog")
-      expect(dialog.textContent).toContain("Restore “Before the agent's turn”")
-      expect(dialog.textContent).toContain("It held “Regions”, as the agent left it.")
-      await act(async () => {
-        fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }))
-      })
-      return ui
-    }
-
-    const ui = await restore()
-    await waitFor(() => expect(ui.queryByRole("alertdialog") === null).toBe(true))
-    expect(requests).toContainEqual({
-      call: `POST /api/artifacts/${ARTIFACT_ID}/versions/r2/restore`,
-      body: { baseRevision: 3 },
-    })
-    ui.unmount()
-
-    // Someone changed it while the dialog was open: it stays, and says so.
-    moved = true
-    const again = await restore()
-    await waitFor(() =>
-      expect(again.getByRole("alert").textContent).toBe(
-        "It changed while this was open. Look at it again, then restore."
-      )
-    )
   })
 })
 
@@ -1108,7 +1030,7 @@ describe("an artifact shared from its page", () => {
   test("shows a link's guest its latest version alone", async () => {
     // The server says so: a guest of a link to an object lands on the same page and reads every
     // version. Reproduce by reading the session's landing page in the viewer instead of
-    // `latestOnly`: the object link's guest then loses the Versions menu.
+    // `latestOnly`: the object link's guest then loses the history.
     for (const [latestOnly, versions] of [
       [true, false],
       [undefined, true],
@@ -1127,14 +1049,14 @@ describe("an artifact shared from its page", () => {
         guestId: "shs_owen",
       })
       const ui = viewer(queries)
-      expect(ui.queryByRole("button", { name: "Current · Versions" }) !== null).toBe(versions)
+      expect(ui.queryByRole("button", { name: "Current · History" }) !== null).toBe(versions)
       ui.unmount()
 
       // In a tab, reproduce by dropping `versioned` from MoreMenu.
       const tab = viewer(queries, inTab())
       await openMenu(tab.getByRole("button", { name: "More" }))
       expect(await tab.findByRole("menuitem", { name: /Full page|Download/ })).toBeDefined()
-      expect(tab.queryByRole("menuitem", { name: /^Versions/ }) !== null).toBe(versions)
+      expect(tab.queryByRole("menuitem", { name: /^History/ }) !== null).toBe(versions)
       tab.unmount()
     }
   })

@@ -1,6 +1,7 @@
 import { client, getArtifactVersion, withSharedAccess } from "@sixb/client"
 import { BOARD_PREVIEW_WAIT_MS, SMALL_BOARD_PREVIEW_WIDTH } from "@sixb/core/artifacts"
 import { type Query, useQuery } from "@tanstack/react-query"
+import { versionAddress, versionPath } from "../../file-source"
 import type { ArtifactVersion } from "../../queries"
 
 /**
@@ -51,12 +52,17 @@ export function useBoardPreviews(version: ArtifactVersion | undefined): BoardPre
 export function boardPreviewsQuery(version: ArtifactVersion | undefined) {
   return {
     // A revision's boards are pictured once: an open version that changed asks again.
-    queryKey: ["artifact-board-previews", version?.artifactId, version?.version, version?.revision],
+    queryKey: [
+      "artifact-board-previews",
+      version?.artifactId,
+      version && versionAddress(version).ref,
+      version?.revision,
+    ],
     queryFn: async (): Promise<BoardPreviews> => {
       if (!version) return NO_PREVIEWS
 
       const { data } = await getArtifactVersion({
-        path: { artifactId: version.artifactId, version: String(version.version) },
+        path: { artifactId: version.artifactId, version: String(versionAddress(version).ref) },
         throwOnError: true,
       })
       return data.boardPreviews ?? NO_PREVIEWS
@@ -97,13 +103,15 @@ export function boardPreviewSize(screenWidth: number, pixelRatio: number): Board
  * kept for good, and one the version moved past is not found, never shown.
  */
 export function boardPreviewUrl(
-  version: Pick<ArtifactVersion, "artifactId" | "version" | "revision" | "outline">,
+  version: Pick<
+    ArtifactVersion,
+    "artifactId" | "version" | "revision" | "restorePoint" | "outline"
+  >,
   board: string,
   mode: "light" | "dark",
   size: BoardPreviewSize = "full"
 ): string {
-  const artifact = `/api/artifacts/${encodeURIComponent(version.artifactId)}`
-  const path = `${artifact}/versions/${version.version}/boards/${encodeURIComponent(board)}/preview`
+  const path = `${versionPath(versionAddress(version))}/boards/${encodeURIComponent(board)}/preview`
   const url = new URL(path, client.getConfig().baseUrl || window.location.origin)
   url.searchParams.set("theme", mode)
   if (size === "small") url.searchParams.set("size", "small")

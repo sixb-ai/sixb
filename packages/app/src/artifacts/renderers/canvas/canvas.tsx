@@ -186,8 +186,7 @@ function Board({
   // Comments, on the canvas's latest version shown in the viewer.
   const view = useArtifactView()
   const commenting = useCanvasCommenting({
-    artifactId:
-      version && view && version.version === view.latestVersion ? version.artifactId : null,
+    artifactId: version && view && !view.past ? version.artifactId : null,
     live: liveArtifact ?? null,
     title,
     boards,

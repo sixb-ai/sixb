@@ -280,7 +280,9 @@ function BoardNode(props: NodeProps<CanvasFlowNode>) {
                 : {})}
               pending={previews[board.id] === "pending"}
               // The version may have moved past the revision pictured: it is read again.
-              {...(version ? { onFail: () => artifactChanged(queries, version.artifactId) } : {})}
+              {...(version
+                ? { onFail: () => void artifactChanged(queries, version.artifactId) }
+                : {})}
             />
           }
         />

@@ -484,6 +484,7 @@ describe("the player", () => {
       const { view } = await openPlayer(undefined, {
         access: "owner",
         latestVersion: FILM.version,
+        past: false,
         revision: FILM.revision,
       })
       await act(async () => {
@@ -834,6 +835,7 @@ describe("a video's comments", () => {
       const { view, posted } = await openPlayer(undefined, {
         access: "owner",
         latestVersion: FILM.version,
+        past: false,
         revision: FILM.revision,
       })
       fireEvent.click(await view.findByRole("button", { name: "Comments, 2 open" }))

@@ -1,6 +1,6 @@
 import { printArtifactPdf } from "@sixb/client"
 import { DOCUMENT_PDF_WAIT_MS } from "@sixb/core/artifacts"
-import { documentPdfUrl } from "./file-source"
+import { documentPdfUrl, versionAddress } from "./file-source"
 import type { ArtifactVersion } from "./queries"
 
 // A designed document's PDF, which the server prints when it is first asked for, with the values
@@ -17,9 +17,10 @@ const LONGEST_CHECK_MS = 5_000
  * printed within every attempt the render worker makes.
  */
 export async function downloadDocumentPdf(
-  version: Pick<ArtifactVersion, "artifactId" | "version">
+  version: Pick<ArtifactVersion, "artifactId" | "version" | "revision" | "restorePoint">
 ): Promise<void> {
-  const path = { artifactId: version.artifactId, version: String(version.version) }
+  const address = versionAddress(version)
+  const path = { artifactId: address.artifactId, version: String(address.ref) }
   const ask = async (query: { retry?: "true"; key?: string }) =>
     (await printArtifactPdf({ path, query, throwOnError: true })).data
 
@@ -42,7 +43,7 @@ export async function downloadDocumentPdf(
   }
 
   const link = document.createElement("a")
-  link.href = documentPdfUrl(version, key)
+  link.href = documentPdfUrl(address, key)
   link.download = ""
   document.body.append(link)
   link.click()

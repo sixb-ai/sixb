@@ -1,5 +1,6 @@
 import { deleteArtifact } from "@sixb/client"
 import { getArtifactQueryKey, getArtifactSharingOptions } from "@sixb/client/hooks"
+import type { ArtifactVersionRef } from "@sixb/core/artifacts"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,6 +69,8 @@ export interface ArtifactHeaderProps {
   readonly target: ArtifactTarget
   readonly detail: ArtifactDetail
   readonly version: ArtifactVersion
+  /** An earlier version or a restore point is shown, not the current content. */
+  readonly past: boolean
   readonly chrome: ViewerChrome
   readonly edit: ArtifactEdit
   readonly liveView: LiveView | null
@@ -75,7 +78,8 @@ export interface ArtifactHeaderProps {
   readonly startEdit: (() => void) | undefined
   /** Edit waits: the artifact is edited live, and its live view is still to come. */
   readonly connecting: boolean
-  readonly onVersionChange: (version: number) => void
+  /** Shows a version or a restore point in place; the latest version follows the artifact. */
+  readonly onVersionChange: (version: ArtifactVersionRef) => void
 }
 
 const HEADER_ACTION =

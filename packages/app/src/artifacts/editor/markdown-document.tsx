@@ -1,6 +1,7 @@
 import { LIVE_FILES } from "@sixb/core/artifacts/live"
 import { useCallback, useEffect, useRef } from "react"
 import * as Y from "yjs"
+import { versionAddress } from "../file-source"
 import { useLiveArtifactState, useViewerLiveArtifact } from "../live/hooks"
 import { useArtifactMessages } from "../messages"
 import { type ArtifactVersion, versionImageSource } from "../queries"
@@ -51,7 +52,7 @@ export function MarkdownDocument({
   )
 
   const fragment =
-    live && state.synced && version.version === latestVersion
+    live && state.synced && versionAddress(version).ref === latestVersion
       ? live.doc.getMap(LIVE_FILES).get(version.entry)
       : null
   if (live && fragment instanceof Y.XmlFragment) {

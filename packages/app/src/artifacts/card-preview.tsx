@@ -16,7 +16,7 @@ import {
 import { versionSummary } from "./card-details"
 import { useVideoRecordingPoster } from "./derived-media"
 import { formatFileSize } from "./file-size"
-import { type FileSource, videoPosterUrl } from "./file-source"
+import { type FileSource, versionAddress, videoPosterUrl } from "./file-source"
 import { fileView } from "./file-view"
 import { ArtifactKindIcon, type ArtifactKindName } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
@@ -205,7 +205,7 @@ export function VideoPicture({
 }) {
   const [snapshotted, setSnapshotted] = useState(true)
   const recording = useVideoRecordingPoster(version, !snapshotted)
-  const poster = snapshotted ? videoPosterUrl(version) : recording
+  const poster = snapshotted ? videoPosterUrl(versionAddress(version)) : recording
   const [loaded, setLoaded] = useState<string>()
   const ready = poster !== undefined && loaded === poster
   return (

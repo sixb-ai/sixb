@@ -397,7 +397,7 @@ export function SceneThumbnail({
   readonly timeline: VideoFileTimeline | undefined
   readonly target: MediaTarget
 }) {
-  const still = videoStillUrl(target, scene.id)
+  const still = videoStillUrl({ artifactId: target.artifactId, ref: target.version }, scene.id)
   // Each address is tried once: a scene renamed or another version tries again.
   const [tried, setTried] = useState<{
     readonly url: string

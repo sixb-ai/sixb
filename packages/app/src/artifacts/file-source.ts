@@ -8,6 +8,7 @@ import {
   getObservedAgentMessageFileContent,
   withSharedAccess,
 } from "@sixb/client"
+import { type ArtifactVersionRef, artifactVersionRef } from "@sixb/core/artifacts"
 import { useArtifactMessages } from "./messages"
 
 /** The parts of a stored file reference the viewer reads. */
@@ -41,7 +42,7 @@ export interface FileSource {
   /** The artifact version's file it is: a video or a sound of one has a poster and a proxy. */
   readonly artifactFile?: {
     readonly artifactId: string
-    readonly version: number
+    readonly version: ArtifactVersionRef
     readonly path: string
   }
 }
@@ -93,13 +94,13 @@ export function fileSourceAt(place: FilePlace): FileSource {
 
 export function artifactFileSource(input: {
   readonly artifactId: string
-  readonly version: number
+  readonly version: ArtifactVersionRef
   readonly path: string
   readonly fileRef: ViewerFileRef
   /** Explicit base URL for pure callers and tests. Defaults to the configured Sixb client URL. */
   readonly baseUrl?: string
 }): FileSource {
-  const routePath = `/api/artifacts/${encodeURIComponent(input.artifactId)}/versions/${input.version}/content`
+  const routePath = `${versionPath({ artifactId: input.artifactId, ref: input.version })}/content`
   // An open version's file changes at its address: the cache key, its bytes' digest, gives each
   // content its own URL, so an image the browser kept is never shown for another.
   const url = (disposition: "inline" | "attachment") =>
@@ -110,7 +111,8 @@ export function artifactFileSource(input: {
     name: input.path,
     inlineUrl: url("inline"),
     downloadUrl: url("attachment"),
-    queryKey: ["artifact-file", input.artifactId, input.version, input.path, input.fileRef.digest],
+    // Its bytes, whichever version holds them: a restored file is not read again.
+    queryKey: ["artifact-file", input.artifactId, input.path, input.fileRef.digest],
     artifactFile: { artifactId: input.artifactId, version: input.version, path: input.path },
     load: async (signal) => {
       const response = await getArtifactFileContent({
@@ -234,37 +236,42 @@ export function useFileName(source: FileSource): string {
   return source.name || messages.file
 }
 
+/** Where a version or a restore point of an artifact is, for its addresses. */
+export interface VersionAddress {
+  readonly artifactId: string
+  readonly ref: ArtifactVersionRef
+}
+
+/** The address of a version as the API read it, a restore point's when it is one. */
+export function versionAddress(
+  version: { readonly artifactId: string } & Parameters<typeof artifactVersionRef>[0]
+): VersionAddress {
+  return { artifactId: version.artifactId, ref: artifactVersionRef(version) }
+}
+
+/** The API route of a version, which its files, frames and renders are under. */
+export function versionPath({ artifactId, ref }: VersionAddress): string {
+  return `/api/artifacts/${encodeURIComponent(artifactId)}/versions/${ref}`
+}
+
 /** Where a designed document's version downloads as a PDF, once printed. */
-export function documentPdfUrl(
-  version: { readonly artifactId: string; readonly version: number },
-  key?: string
-): string {
-  return contentUrl(
-    `/api/artifacts/${encodeURIComponent(version.artifactId)}/versions/${version.version}/pdf`,
-    key ? { key } : {}
-  )
+export function documentPdfUrl(version: VersionAddress, key?: string): string {
+  return contentUrl(`${versionPath(version)}/pdf`, key ? { key } : {})
 }
 
 /** Where a video's version downloads as an MP4, once rendered. */
-export function videoExportUrl(version: { readonly artifactId: string; readonly version: number }) {
-  return contentUrl(`${videoVersionPath(version)}/video`, {})
+export function videoExportUrl(version: VersionAddress): string {
+  return contentUrl(`${versionPath(version)}/video`, {})
 }
 
 /** A video's poster: the instant its root names, else its first scene's still. */
-export function videoPosterUrl(version: { readonly artifactId: string; readonly version: number }) {
-  return contentUrl(`${videoVersionPath(version)}/poster`, {})
+export function videoPosterUrl(version: VersionAddress): string {
+  return contentUrl(`${versionPath(version)}/poster`, {})
 }
 
 /** A picture of the middle of a video's scene, for its chapter. */
-export function videoStillUrl(
-  version: { readonly artifactId: string; readonly version: number },
-  scene: string
-) {
-  return contentUrl(`${videoVersionPath(version)}/scenes/${encodeURIComponent(scene)}/still`, {})
-}
-
-function videoVersionPath(version: { readonly artifactId: string; readonly version: number }) {
-  return `/api/artifacts/${encodeURIComponent(version.artifactId)}/versions/${version.version}`
+export function videoStillUrl(version: VersionAddress, scene: string): string {
+  return contentUrl(`${versionPath(version)}/scenes/${encodeURIComponent(scene)}/still`, {})
 }
 
 /** An address the API answered with, such as `/api/...?path=...`, as {@link contentUrl} makes. */

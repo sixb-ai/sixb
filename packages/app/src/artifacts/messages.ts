@@ -34,8 +34,7 @@ export const en = {
   viewer: {
     version: (version: number) => `v${version}`,
     versionLabel: (version: number) => `Version ${number(version)}`,
-    versions: "Versions",
-    versionItem: (version: number, date: string) => `Version ${number(version)} · ${date}`,
+    history: "History",
     latest: "Latest",
     copyLink: "Copy link",
     linkCopied: "Link copied",
@@ -51,6 +50,9 @@ export const en = {
     loading: "Loading…",
     notFound: "This artifact is not available",
     notFoundDescription: "It may have been deleted.",
+    /** A link to something the history no longer holds. */
+    pointNotKept: "This restore point is no longer kept",
+    versionNotFound: "This version does not exist",
     notShared: "This artifact isn't shared with you",
     notSharedDescription:
       "It belongs to someone else, who hasn't shared it with you, and no conversation or object you can see shares it.",
@@ -145,22 +147,25 @@ export const en = {
     unchanged: (version: number) => `Nothing changed since version ${number(version)}.`,
     createdStatus: (version: number) => `Version ${number(version)} created`,
     createFailed: "The version could not be created. Try again.",
-    restore: "Restore",
-    noRestorePoints: "Nothing to restore yet",
-    restorePointsLoading: "Loading…",
+    historyLoading: "Loading…",
+    historyFailed: "Restore points could not be loaded",
     /** A restore point, by what it was kept before. */
     restorePoint: (reason: "turn" | "restore" | "edit"): string =>
-      reason === "turn" ? "Before the agent's turn" : "Before restoring",
-    restoreTitle: (point: string, when: string) => `Restore “${point}” · ${when}?`,
-    restoreHeld: (title: string, who: string | null) =>
-      who ? `It held “${title}”, as ${who} left it.` : `It held “${title}”.`,
-    restoreChanges: "Restoring it:",
-    restoreUndo: "What it holds now is kept as a restore point, so restoring can be undone.",
-    restoreConfirm: "Restore",
-    restoring: "Restoring…",
+      reason === "turn"
+        ? "Before the agent's turn"
+        : reason === "restore"
+          ? "Before restoring"
+          : "Before edits",
+    /** When a restore point was kept, and who had left the content it holds. */
+    leftBy: (who: string | null, when: string) => (who ? `${when} · Edited by ${who}` : when),
+    /** Over a past version that reads live data: its rows are not the ones it showed then. */
+    todaysData: "Shows today's data",
+    restore: "Restore",
+    restored: "Restored",
+    undo: "Undo",
     restoreFailed: "It could not be restored. Try again.",
-    restoreMoved: "It changed while this was open. Look at it again, then restore.",
-    cancel: "Cancel",
+    restoreMoved: "It changed while you were looking. Restore again to replace it.",
+    undoMoved: "It changed since, so it was not undone.",
   },
   document: {
     copySection: (heading: string) => `Copy a link to “${heading}”`,
@@ -1107,8 +1112,7 @@ export const fr: Translation<ArtifactMessages> = {
   viewer: {
     version: (version) => `v${version}`,
     versionLabel: (version) => `Version ${numberFr(version)}`,
-    versions: "Versions",
-    versionItem: (version, date) => `Version ${numberFr(version)} · ${date}`,
+    history: "Historique",
     latest: "Dernière",
     copyLink: "Copier le lien",
     linkCopied: "Lien copié",
@@ -1123,6 +1127,8 @@ export const fr: Translation<ArtifactMessages> = {
     loading: "Chargement…",
     notFound: "Cet artefact n’est pas disponible",
     notFoundDescription: "Il a peut-être été supprimé.",
+    pointNotKept: "Ce point de restauration n’est plus conservé",
+    versionNotFound: "Cette version n’existe pas",
     notShared: "Cet artefact n’est pas partagé avec vous",
     notSharedDescription:
       "Il appartient à quelqu’un d’autre, qui ne l’a pas partagé avec vous, et aucune conversation ni aucun objet que vous voyez ne le partage.",
@@ -1208,23 +1214,22 @@ export const fr: Translation<ArtifactMessages> = {
     unchanged: (version) => `Rien n’a changé depuis la version ${numberFr(version)}.`,
     createdStatus: (version) => `Version ${numberFr(version)} créée`,
     createFailed: "Impossible de créer la version. Réessayez.",
-    restore: "Restaurer",
-    noRestorePoints: "Rien à restaurer pour l’instant",
-    restorePointsLoading: "Chargement…",
+    historyLoading: "Chargement…",
+    historyFailed: "Impossible de charger les points de restauration",
     restorePoint: (reason) =>
-      reason === "turn" ? "Avant le tour de l’agent" : "Avant la restauration",
-    restoreTitle: (point, when) => `Restaurer « ${point} » · ${when} ?`,
-    restoreHeld: (title, who) =>
-      who ? `Il contenait « ${title} », tel que ${who} l’a laissé.` : `Il contenait « ${title} ».`,
-    restoreChanges: "La restauration :",
-    restoreUndo:
-      "Son contenu actuel est gardé comme point de restauration : la restauration peut être annulée.",
-    restoreConfirm: "Restaurer",
-    restoring: "Restauration…",
+      reason === "turn"
+        ? "Avant le tour de l’agent"
+        : reason === "restore"
+          ? "Avant la restauration"
+          : "Avant des modifications",
+    leftBy: (who, when) => (who ? `${when} · Modifiée par ${who}` : when),
+    todaysData: "Affiche les données d’aujourd’hui",
+    restore: "Restaurer",
+    restored: "Restauré",
+    undo: "Annuler",
     restoreFailed: "Impossible de restaurer. Réessayez.",
-    restoreMoved:
-      "Il a changé pendant que cette fenêtre était ouverte. Regardez-le à nouveau, puis restaurez.",
-    cancel: "Annuler",
+    restoreMoved: "Il a changé pendant que vous regardiez. Restaurez à nouveau pour le remplacer.",
+    undoMoved: "Il a changé depuis : rien n’a été annulé.",
   },
   document: {
     copySection: (heading) => `Copier un lien vers « ${heading} »`,

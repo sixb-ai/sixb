@@ -7,6 +7,8 @@ export interface ArtifactViewContext {
   readonly access: "owner" | "update" | "read"
   /** The artifact's latest version, and its revision now. */
   readonly latestVersion: number
+  /** The viewer shows an earlier version or a restore point: it is read, and nothing changes it. */
+  readonly past: boolean
   readonly revision: number
 }
 
