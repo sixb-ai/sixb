@@ -1,13 +1,13 @@
-import type { Canvas, CanvasEnd, CanvasItem } from "@sixb/core/artifacts"
+import type { Canvas, CanvasEnd, CanvasItem } from "../canvas"
 import {
   CANVAS_FIT_PADDING,
   CANVAS_TEXT_PIXELS,
   canvasArrowLine,
   canvasNoteFontSize,
   canvasShapeFontSize,
-} from "@sixb/core/artifacts"
+} from "../canvas-display"
 
-// The whole canvas as the app opens it, for the Agent to judge what reads at that zoom: fitted to
+// The whole canvas as the app opens it, to judge what reads at that zoom: fitted to
 // everything in a laptop's window, with the boards as the check pictured them and every other item
 // drawn at the app's sizes. It is an approximation: the app measures notes and texts once drawn,
 // and these are reckoned from their words.

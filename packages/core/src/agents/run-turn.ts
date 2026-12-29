@@ -16,7 +16,6 @@ import { isPausedSubagentRun } from "./approvals"
 import { userCanRunAgent } from "./authority"
 import type { AgentRunSessionHost } from "./run-session"
 import { listSubagentThreadRuns } from "./subagent-runs"
-import { conversationThreadId } from "./thread-access"
 
 // What a run reads to prepare, read in one go when it starts. Plain data: a runner in the worker
 // gets it in process, and a runner over HTTP gets the same thing as one answer.
@@ -76,8 +75,6 @@ export interface AgentChildContext {
   readonly execution: ExecutionRecord | null
   /** The child's own thread. */
   readonly thread: AgentThreadRecord | null
-  /** The thread of the conversation the child works for. */
-  readonly conversation: AgentThreadRecord | null
   /** The child's thread as a run reads it: its latest checkpoint and what follows it. */
   readonly history: AgentTurnHistory
   /**
@@ -220,14 +217,10 @@ async function readChildContext(
     readAgentTurnHistory(host, run.threadId, { thread }),
     listSubagentThreadRuns(agents, { projectId, threadId: run.threadId }),
   ])
-  const [conversation, task] = await Promise.all([
-    thread ? agents.threads.getById({ projectId, id: conversationThreadId(thread) }) : null,
-    history.checkpoint
-      ? agents.messages
-          .list({ projectId, threadId: run.threadId, order: "asc", limit: 1 })
-          .then(({ messages }) => messages[0])
-      : undefined,
-  ])
+  const task = history.checkpoint
+    ? (await agents.messages.list({ projectId, threadId: run.threadId, order: "asc", limit: 1 }))
+        .messages[0]
+    : undefined
   // A continuation goes on from the latest run that succeeded: only a child paused on its calls
   // succeeds without ending its thread.
   const previous = await latestKeptSuccess(host, runs)
@@ -237,7 +230,6 @@ async function readChildContext(
     parent,
     execution,
     thread,
-    conversation,
     history,
     ...(task ? { task } : {}),
     ...(paused ? { paused } : {}),

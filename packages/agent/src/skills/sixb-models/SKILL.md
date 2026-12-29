@@ -18,8 +18,8 @@ sixb models image "<what to change>" --model <id> --image <input-file> --output 
 - Use `sixb models image` whenever an image must be created or edited. Never write code that draws
   or edits pixels.
 - Inspect every generated image with `read` before using or presenting it.
-- Standalone image: in a conversation, the command shows the output to the user. Do not call
-  `publish_artifact` for a standalone image, and generate one image unless the user asks for
+- Standalone image: in a conversation, the command shows the output to the user. Do not
+  publish a standalone image as an artifact, and generate one image unless the user asks for
   options.
 - Images for an artifact: write them into the artifact's working folder and publish them with the
   artifact, one image per picture shown (one per board, frame, or shot; never combine several

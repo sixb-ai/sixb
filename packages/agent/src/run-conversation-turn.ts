@@ -147,9 +147,6 @@ export async function runConversationTurn(input: {
       ],
       children: coordinator.waitable(),
       thread: prepared.thread,
-      ...(prepared.execution.requestedBy === undefined
-        ? {}
-        : { requestedBy: prepared.execution.requestedBy }),
       ...(prepared.conversation === undefined ? {} : { conversation: prepared.conversation }),
       shared: prepared.shared,
       openSandbox: runner.openSandbox({

@@ -33,13 +33,22 @@ export interface VersionFile {
   readonly file: StoredFile
 }
 
+/** One file of the artifact a folder holds: in the folder, or left in Sixb. */
+export interface FolderFile extends VersionFile {
+  /**
+   * A video's recording, which may weigh gigabytes and is worked around rather than edited: the
+   * folder does without it, and its next publish keeps it while a scene still plays it.
+   */
+  readonly remote?: true
+}
+
 /** The artifact a folder holds, as it was last pulled or published. */
 export interface ArtifactFolder {
   readonly id: string
   readonly kind: string
   readonly version: number
   readonly revision: number
-  readonly files: readonly VersionFile[]
+  readonly files: readonly FolderFile[]
 }
 
 /** A file on this computer, and its path in the artifact. */
@@ -126,12 +135,18 @@ export async function holdsFile(local: LocalFile, stored: StoredFile): Promise<b
   return local.sizeBytes === stored.sizeBytes && (await fileDigest(local.source)) === stored.digest
 }
 
+/** Whether a file is a video or a sound. */
+export function isRecording({ file }: VersionFile): boolean {
+  return typeof file.mediaType === "string" && /^(video|audio)\//.test(file.mediaType)
+}
+
 /** The files changed, added or removed in the folder since it was pulled or published. */
 export async function changedFiles(folder: string, held: ArtifactFolder): Promise<string[]> {
   const local = new Map((await listFolder(folder)).map((file) => [file.path, file]))
   const changed: string[] = []
-  for (const { path, file } of held.files) {
+  for (const { path, file, remote } of held.files) {
     const found = local.get(path)
+    if (!found && remote) continue
     if (!found || !(await holdsFile(found, file))) changed.push(path)
     local.delete(path)
   }
@@ -139,9 +154,10 @@ export async function changedFiles(folder: string, held: ArtifactFolder): Promis
 }
 
 /**
- * Makes the folder hold the artifact as `next` has it: fetches the files it lacks, and removes
- * those of `present` that `next` leaves out. Every file is fetched and checked before the first is
- * put in place, so a download that fails leaves the folder as it was.
+ * Makes the folder hold the artifact as `next` has it: fetches the files it lacks, but a video's
+ * recordings, and removes those of `present`, the files in it now, that `next` leaves out. Every
+ * file is fetched and checked before the first is put in place, so a download that fails leaves the
+ * folder as it was. Returns what the folder then holds.
  */
 export async function installFiles(
   api: ApiClient,
@@ -149,18 +165,27 @@ export async function installFiles(
   next: ArtifactFolder,
   present: readonly VersionFile[],
   onFile?: (done: number, total: number) => void
-): Promise<void> {
+): Promise<ArtifactFolder> {
   const holds = new Map(present.map(({ path, file }) => [path, file.digest]))
-  const missing = next.files.filter(({ path, file }) => holds.get(path) !== file.digest)
+  const files = next.files.map(({ path, file }): FolderFile => {
+    const here = holds.get(path) === file.digest
+    const remote = !here && next.kind === "video" && isRecording({ path, file })
+    return { path, file, ...(remote ? { remote } : {}) }
+  })
+  const missing = files.filter(
+    ({ path, file, remote }) => !remote && holds.get(path) !== file.digest
+  )
   for (const { path } of missing) checkVersionPath(path)
 
   if (missing.length > 0) await fetchFiles(api, folder, next, missing, onFile)
 
-  const kept = new Set(next.files.map(({ path }) => path))
+  const kept = new Set(files.filter(({ remote }) => !remote).map(({ path }) => path))
   for (const { path } of present) {
     if (!kept.has(path)) await rm(join(folder, checkVersionPath(path)), { force: true })
   }
-  await writeArtifactFolder(folder, next)
+  const held = { ...next, files }
+  await writeArtifactFolder(folder, held)
+  return held
 }
 
 /** Fetches files of a version beside where they go, then puts them all in place. */
@@ -205,17 +230,21 @@ async function fetchFiles(
   }
 }
 
-/** The files a version lists, or undefined when the value is not a version's files. */
-export function versionFiles(value: unknown): VersionFile[] | undefined {
+/** The files a version or a folder lists, or undefined when the value lists none. */
+export function versionFiles(value: unknown): FolderFile[] | undefined {
   if (!Array.isArray(value)) return undefined
 
-  const files: VersionFile[] = []
+  const files: FolderFile[] = []
   for (const entry of value.map(asRecord)) {
     const file = asRecord(entry.file)
     const { digest, sizeBytes } = file
     if (typeof entry.path !== "string") return undefined
     if (typeof digest !== "string" || typeof sizeBytes !== "number") return undefined
-    files.push({ path: entry.path, file: { ...file, digest, sizeBytes } })
+    files.push({
+      path: entry.path,
+      file: { ...file, digest, sizeBytes },
+      ...(entry.remote === true ? { remote: true } : {}),
+    })
   }
   return files
 }

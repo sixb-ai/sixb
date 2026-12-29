@@ -48,6 +48,7 @@ import { type RunTokenDecision, requestRunToken, resolveRunTokenRequest } from "
 import { SESSION_ACTIVITY_HEADER_NAME } from "./auth/session-activity"
 import { createSessionRenewalCookieHeaders } from "./auth/session-cookies"
 import {
+  carriesItsOwnToken,
   SHARED_ACCESS_GRANT_HEADER_NAME,
   SharedAccessBoundary,
   type SixbSharedAccessOptions,
@@ -451,8 +452,9 @@ export function createSixbApi(server: SixbServer) {
   )
   app.onRequest(async ({ request }) => {
     // An Agent's commands, as their run: decided before Elysia parses the body, which the approval
-    // gate reads from a copy. No session, share or cookie speaks for such a request.
-    const runToken = requestRunToken(request)
+    // gate reads from a copy. No session, share or cookie speaks for such a request. A sandbox adds
+    // its run token to every call: one whose path is its credential, as a frame's is, needs none.
+    const runToken = carriesItsOwnToken(request) ? undefined : requestRunToken(request)
     if (runToken === undefined) return undefined
     const decision = await resolveRunTokenRequest({ host, request, token: runToken })
     preparedRunToken.set(request, decision)

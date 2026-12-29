@@ -235,7 +235,7 @@ export class ChildRunner {
       const prepared = await (this.host.prepare
         ? this.host.prepare(prepare, turnSignal)
         : prepare())
-      const { context, execution, thread, conversation, plan, budget, history } = prepared
+      const { context, execution, thread, plan, budget, history } = prepared
       const { measuredBytesPerToken } = prepared
       await session.events.publishStarted(run)
       runtime = createAgentTurnRuntime({ signal: turnSignal })
@@ -254,10 +254,8 @@ export class ChildRunner {
         plan,
         run,
         thread,
-        conversation,
         frameworkTools: [createAskParentTool(inbox)],
         ...(parent.networkPolicy ? { parentNetworkPolicy: parent.networkPolicy } : {}),
-        ...(execution.requestedBy === undefined ? {} : { requestedBy: execution.requestedBy }),
         history,
         signal: runtime.signal,
         onDetachedTeardown: (teardown) => this.host.onDetachedTeardown(teardown),
@@ -379,7 +377,6 @@ export class ChildRunner {
         }
       )
     }
-    // The child works in its own thread, and publishes into its conversation's gallery.
     if (!thread) {
       throw createSixbError(
         "internal.unexpected",
@@ -409,7 +406,6 @@ export class ChildRunner {
       context,
       execution,
       thread,
-      conversation: child.conversation,
       plan,
       budget,
       measuredBytesPerToken,

@@ -70,6 +70,8 @@ const CLI_API_ROUTES = [
   "GET /api/artifacts/:artifactId/versions/:version/content",
   "GET /api/artifacts/:artifactId/versions/:version/media",
   "GET /api/artifacts/:artifactId/versions/:version/media/content",
+  "POST /api/artifacts/:artifactId/versions/:version/check",
+  "GET /api/artifacts/:artifactId/versions/:version/queries/:name",
   "POST /api/artifacts/:artifactId/versions/:version/video",
   "GET /api/artifacts/:artifactId/versions/:version/video",
   "POST /api/agent-threads/search",
@@ -89,10 +91,6 @@ const INTENTIONAL_CLI_ROUTE_ALTERNATIVES = new Map([
   [
     "GET /api/agent-threads/:threadId/messages/:messageId/files/content",
     "Run attachments are materialized in the sandbox before the model starts.",
-  ],
-  [
-    "GET /api/artifacts/:artifactId/versions/:version/queries/:name",
-    "The run's session reads what a version's queries return, for publish_artifact's layout check.",
   ],
   ["POST /api/branches/copies", COPIES_THROUGH_DEV],
   ["POST /api/branches/copies/open", COPIES_THROUGH_DEV],

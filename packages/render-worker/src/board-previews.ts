@@ -7,14 +7,13 @@ import {
   SMALL_BOARD_PREVIEW_WIDTH,
 } from "@sixb/core/artifacts"
 import {
-  FRAME_DEFAULT_THEMES,
+  frameThemes,
   injectFrameAssets,
   rewriteFrameReferences,
 } from "@sixb/core/internal/artifacts/frames"
 import {
   type ArtifactQueryAnswers,
   artifactQueryName,
-  artifactThemeModes,
   BOARD_PREVIEW_JOB,
   BOARD_PREVIEW_MEDIA_TYPES,
   type BoardPreviewInput,
@@ -167,12 +166,7 @@ async function picture(input: {
   const parsed = themeFile ? parseArtifactTheme(new TextDecoder().decode(themeFile)) : null
   const theme = parsed && "theme" in parsed ? parsed.theme : undefined
   // The modes the reader sees, each with the version's tokens over Sixb's.
-  const themes = Object.fromEntries(
-    artifactThemeModes(theme).map((mode) => {
-      const base = FRAME_DEFAULT_THEMES[mode]
-      return [mode, { ...base, tokens: { ...base.tokens, ...theme?.tokens } }]
-    })
-  )
+  const themes = frameThemes(theme)
 
   await sandbox.writeFiles([
     // Each board's page as its frame serves it: with the kit and the runtime.

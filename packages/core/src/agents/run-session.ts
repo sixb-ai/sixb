@@ -50,7 +50,7 @@ import { measuringAgentContextTokenRates, readAgentContextTokenRates } from "./c
 import { AgentToolPublicError } from "./errors"
 import { createAgentRunExecutionToken } from "./ids"
 import { agentRunConversationShared } from "./participants"
-import { type AgentRunArtifacts, agentRunArtifacts, announceAgentTurnEnded } from "./run-artifacts"
+import { announceAgentTurnEnded } from "./run-artifacts"
 import {
   AgentExecutionLostError,
   AgentRunRefusedError,
@@ -187,11 +187,9 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
    * stored and returned, for the runner to copy into its sandbox.
    */
   callTool(call: AgentToolCall, options: AgentToolCallOptions): Promise<AgentToolCallResult>
-  /** Its conversation's artifacts: what it reads of them as its requester, and what it publishes. */
-  readonly artifacts: AgentRunArtifacts
   /**
-   * The files it stores and reads: its attachments, what its tools and children write, its
-   * artifacts' files. Through the run's SDK, as an API request with the run's token stores them.
+   * The files it stores and reads: its attachments, and what its tools and children write. Through
+   * the run's SDK, as an API request with the run's token stores them.
    */
   readonly files: AgentRunFileStore
   /**
@@ -301,7 +299,7 @@ export interface AgentRunSessionHost extends AgentRunChildrenHost {
   readonly logging?: LoggingService
   /**
    * Binds the run's SDK as its requester, as the API binds a request with the run's token: what
-   * the run reads and publishes through its session goes through it.
+   * the run reads and stores through its session goes through it.
    */
   readonly sdk: AgentExecutionHost
   /** The definitions a run's plan is read from. */
@@ -635,7 +633,6 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
     },
     assertOwned: () => assertAgentRunOwned(agents, fence),
     threads,
-    artifacts: agentRunArtifacts(host, run, executionToken, runSdk),
     files,
     async callTool(call, { signal, maxFileBytes, contextDirectory }) {
       // Only a tool the run offers: a child's are the ones its parent chose.

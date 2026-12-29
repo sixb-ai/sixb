@@ -164,12 +164,11 @@ Publishing refuses a board whose file is not in the canvas, an arrow to an item 
 exist, and a key it does not know, naming the item. It warns of boards that overlap and of notes or
 text on a board.
 
-Once a canvas publishes, Sixb opens each board at its own size in the sandbox's browser, in light
-and dark mode or the one its `theme.json` pins, and warns as it does for a page, naming the board.
-A `theme.json` styles the boards only: the canvas around them follows the reader's app, so pin
-`"mode": "light"` for boards that have one light look.
-The result names each board's screenshot, `<id>.png`, and `overview.png`, the whole canvas as it
-opens, under `$SIXB_CONTEXT_DIR/checks/`. Each board's preview, the picture readers see until
+Publishing then opens each board at its own size in a browser, in light and dark mode or the one its
+`theme.json` pins, and warns as it does for a page, naming the board. A `theme.json` styles the
+boards only: the canvas around them follows the reader's app, so pin `"mode": "light"` for boards
+that have one light look. `check.pictures` is the folder of each board's screenshot, `<id>.png`, and
+`overview.png`, the whole canvas as it opens. Each board's preview, the picture readers see until
 they open it, is taken the same way a few seconds later, so a board that looks wrong there looks
 wrong on the canvas too.
 
@@ -178,7 +177,7 @@ wrong on the canvas too.
    designer would: one composition on one grid, words at three levels, nothing that looks like a
    default or a draft.
 2. Fix what the warnings name and what you see, in the boards' files or `canvas.json`.
-3. Update the artifact with `publish_artifact` and its `id`, and check again.
+3. Publish the folder again, and look again.
 
 ## Comments
 

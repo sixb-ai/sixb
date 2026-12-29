@@ -44,6 +44,7 @@
     "check:cli": "bun ./scripts/generate-cli.ts --check",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
+    "test:e2e": "bun ../../scripts/ci-guard.ts --stall 120 --max 300 bun test ./tests/check.e2e.ts",
     "prepack": "bun run build"
   },
   "devDependencies": {

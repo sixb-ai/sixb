@@ -874,6 +874,8 @@ function manifestEntry(entry: PreparedAgentAttachment) {
     sizeBytes: entry.sizeBytes,
     ...(entry.fileRef.logicalPath ? { logicalPath: entry.fileRef.logicalPath } : {}),
     digest: entry.fileRef.digest,
+    // The file as Sixb stores it, which `sixb artifacts publish --attach` adds to an artifact.
+    fileRef: entry.fileRef,
     contentPath: entry.contentPath,
     contentUrl: entry.contentUrl,
     ...(entry.sandboxPath === undefined ? {} : { sandboxPath: entry.sandboxPath }),

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { renderHelp } from "@sixb/cli"
 import { ARTIFACT_LIMITS, quoteArtifactComment } from "@sixb/core/artifacts"
 import { VIDEO_FRAME_RATES } from "../../core/src/artifacts/video/composition"
-import { PUBLISH_ARTIFACT_TOOL_SPEC } from "../src/artifacts/publish-tool"
 import { BUILT_IN_SKILLS } from "../src/skills/built-in"
 
 // What the video guide teaches the Agent, held to what the app sends it, to what publishing
@@ -57,16 +56,6 @@ describe("the video guide", () => {
     expect(oneLine(videoGuide())).toContain(
       `A video holds at most ${limits.maxVideoScenes} scenes, ${limits.maxVideoSeconds / 60} minutes, and ${limits.maxVideoMediaFiles} video and sound files; each HTML file at most ${limits.maxSceneBytes / 1024 ** 2} MiB, each recording at most ${recording} GB.`
     )
-  })
-
-  // Guard proof: rename `key` in video.md's attachments example; publish_artifact's schema then
-  // takes no such field, and refuses what the Agent copies from the guide.
-  test("adds the user's clips to a video as publish_artifact takes them", () => {
-    const example = /`attachments: (\[[^`]*\])`/.exec(oneLine(videoGuide()))?.[1]
-    const [attachment] = JSON.parse(example ?? "[]") as Record<string, unknown>[]
-    const { items } = PUBLISH_ARTIFACT_TOOL_SPEC.inputSchema.properties.attachments
-
-    expect(Object.keys(attachment ?? {}).sort()).toEqual([...items.required].sort())
   })
 
   // Guard proof: drop -nostdin from one of video.md's FFmpeg commands; FFmpeg in the sandbox then

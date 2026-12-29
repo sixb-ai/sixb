@@ -1,90 +1,42 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import {
-  InMemoryBlobStorage,
-  InMemoryBroker,
-  InMemoryLakeStorage,
-  InMemoryStorage,
-  SixbHost,
-} from "@sixb/core"
-import { ARTIFACT_KINDS as API_KINDS } from "@sixb/core/artifacts"
+  ARTIFACT_KINDS as API_KINDS,
+  formatArtifactAddress,
+  parseArtifactAddress,
+} from "@sixb/core/artifacts"
 import { ARTIFACT_LIMITS } from "@sixb/core/internal/artifacts/publish"
-import { createAccessTokenCredential } from "@sixb/core/internal/auth"
-import { SixbServer } from "@sixb/server"
 import { ARTIFACT_FOLDER_FILE, MAX_ARTIFACT_FILES } from "../src/artifact-folder"
+import { escapePart } from "../src/commands/artifact-parts"
 import { ARTIFACT_KINDS } from "../src/commands/artifact-publish"
-import { artifacts } from "../src/commands/artifacts"
 import { CliError } from "../src/output"
-import { createInstanceApiClient } from "../src/run"
+import {
+  type ArtifactInstance,
+  startArtifactInstance,
+  folderOf as writeFolder,
+} from "./artifact-instance"
 
 // The commands against the real API, over HTTP: what they send is what it takes, and a folder
 // follows the artifact it holds.
 
-const PROJECT_ID = "cli-artifact-tests"
-
 let root: string
-let server: SixbServer
-let host: SixbHost
-let api: ReturnType<typeof createInstanceApiClient>
+let instance: ArtifactInstance
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "sixb-cli-artifacts-"))
-  const storage = new InMemoryStorage()
-  host = new SixbHost({
-    id: PROJECT_ID,
-    ontology: [],
-    broker: new InMemoryBroker(),
-    storage,
-    lakeStorage: new InMemoryLakeStorage(),
-    blobStorage: new InMemoryBlobStorage(),
-    auth: { id: "test", kind: "dev" as const },
-  })
-  server = new SixbServer({
-    host,
-    quiet: true,
-    port: 0,
-    browser: { publicOrigin: "http://api.localhost", allowedOrigins: ["http://app.localhost"] },
-  })
-  await server.start()
-
-  await storage.auth.users.create({
-    id: "usr_ava",
-    projectId: PROJECT_ID,
-    email: "ava@example.com",
-  })
-  const credential = createAccessTokenCredential("personal")
-  await storage.auth.accessTokens.create({
-    id: credential.tokenId,
-    projectId: PROJECT_ID,
-    name: "CLI",
-    kind: "personal",
-    subject: { type: "user", id: "usr_ava" },
-    tokenHash: credential.tokenHash,
-    createdAt: new Date("2026-12-01T10:00:00.000Z"),
-    expiresAt: new Date("2099-12-01T10:00:00.000Z"),
-  })
-  api = createInstanceApiClient({
-    baseUrl: `http://127.0.0.1:${server.getPort()}`,
-    token: credential.tokenValue,
-  })
+  instance = await startArtifactInstance()
 })
 
 afterEach(async () => {
-  await server.stop()
+  await instance.stop()
   await rm(root, { recursive: true, force: true })
 })
 
-async function run(...args: string[]) {
-  const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
-  try {
-    await artifacts(api, args)
-    return JSON.parse(stdout.mock.calls.map(([chunk]) => String(chunk)).join(""))
-  } finally {
-    stdout.mockRestore()
-  }
-}
+/** Publishes without looking at it in a browser, which `check.e2e.ts` does. */
+const run = (...args: string[]) =>
+  instance.run(...args, ...(args[0] === "publish" ? ["--no-check"] : []))
 
 async function refusal(...args: string[]): Promise<CliError> {
   const error = await run(...args).catch((caught: unknown) => caught)
@@ -92,15 +44,8 @@ async function refusal(...args: string[]): Promise<CliError> {
   return error
 }
 
-/** A folder under the test's root with these files. */
-async function folderOf(name: string, files: Readonly<Record<string, string>>): Promise<string> {
-  const folder = join(root, name)
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(dirname(join(folder, path)), { recursive: true })
-    await writeFile(join(folder, path), text)
-  }
-  return folder
-}
+const folderOf = (name: string, files: Readonly<Record<string, string>>) =>
+  writeFolder(root, name, files)
 
 const text = (folder: string, path: string) => readFile(join(folder, path), "utf8")
 
@@ -305,4 +250,169 @@ describe("sixb artifacts pull", () => {
     expect((await refusal("pull", "art_other00000", mine)).body.message).toContain(id)
     expect(await readdir(other)).toEqual(["todo.txt"])
   })
+})
+
+describe("a video's recordings", () => {
+  const scene = (body: string) =>
+    `<template><div data-composition-id="demo" data-width="1280" data-height="720">${body}</div></template>`
+  const FILM = `<!doctype html><html><head></head><body><div data-composition-id="main" data-width="1280" data-height="720">
+    <div data-composition-id="demo" data-composition-src="scenes/demo.html" data-start="0" data-duration="3"></div>
+  </div></body></html>`
+  const film = {
+    "index.html": FILM,
+    "scenes/demo.html": scene(
+      '<video src="media/take one.mp4" muted></video><img src="logo.svg" alt="">'
+    ),
+    "logo.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>",
+    "media/take one.mp4": "the footage",
+  }
+  const paths = async (id: string) => {
+    const { artifact } = await run("get", id)
+    const { files } = await run("version", id, String(artifact.latestVersion))
+    return files.map((file: { path: string }) => file.path)
+  }
+
+  // Guard proof: drop `remote` from installFiles; the pull downloads the footage. Drop
+  // keptRecordings from publishArtifact; the update loses it, and its scene plays nothing.
+  test("stay in Sixb when it is pulled, and in the video while a scene plays them", async () => {
+    const { id } = await run(
+      "publish",
+      await folderOf("film", film),
+      "--kind",
+      "video",
+      "--title",
+      "Launch"
+    )
+    const copy = join(root, "copy")
+    const pulled = await run("pull", id, copy)
+    expect(pulled.files).toEqual(["index.html", "logo.svg", "scenes/demo.html"])
+    expect(pulled.recordings).toEqual(["media/take one.mp4"])
+    expect(await readdir(copy)).not.toContain("media")
+    // Nothing changed: a second pull is no loss.
+    await run("pull", id, copy)
+
+    await writeFile(join(copy, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg' id='new'/>")
+    await run("publish", copy)
+    expect(await paths(id)).toContain("media/take one.mp4")
+    expect(await readdir(copy)).not.toContain("media")
+
+    await writeFile(join(copy, "scenes/demo.html"), scene('<img src="logo.svg" alt="">'))
+    await run("publish", copy)
+    expect(await paths(id)).not.toContain("media/take one.mp4")
+  })
+
+  // Guard proof: look for the path as written alone in keptRecordings; the second scene, which
+  // escapes it, loses its footage.
+  test("are kept however a scene writes their path, and give way to one put in the folder", async () => {
+    const { id } = await run(
+      "publish",
+      await folderOf("film", film),
+      "--kind",
+      "video",
+      "--title",
+      "Launch"
+    )
+    const copy = join(root, "copy")
+    await run("pull", id, copy)
+    await writeFile(
+      join(copy, "scenes/demo.html"),
+      scene('<video src="media/take%20one.mp4" muted></video><img src="logo.svg" alt="">')
+    )
+    await run("publish", copy)
+    expect(await paths(id)).toContain("media/take one.mp4")
+
+    await folderOf("copy", { "media/take one.mp4": "a better take" })
+    await run("publish", copy)
+    const { files } = await run("version", id, "1")
+    const take = files.find((file: { path: string }) => file.path === "media/take one.mp4")
+    expect(take.file.sizeBytes).toBe("a better take".length)
+    expect(await text(copy, "media/take one.mp4")).toBe("a better take")
+  })
+})
+
+describe("the conversation's attachments", () => {
+  const kept = process.env.SIXB_ATTACHMENTS
+  afterEach(() => {
+    if (kept === undefined) delete process.env.SIXB_ATTACHMENTS
+    else process.env.SIXB_ATTACHMENTS = kept
+  })
+
+  // Guard proof: send the attachment's bytes again (drop `attachments`); a recording of gigabytes
+  // passes through the sandbox, which may not hold it.
+  test("join an artifact by their key, without passing through this computer", async () => {
+    const fileRef = await instance.host.blobStorage.put({
+      body: new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"),
+      fileName: "photo.svg",
+      mediaType: "image/svg+xml",
+    })
+    const manifest = join(root, "attachments.json")
+    await writeFile(manifest, JSON.stringify({ attachments: [{ key: "msg_1:0", fileRef }] }))
+    const folder = await folderOf("report", {
+      "document.md": "# Report\n\n![Photo](img/photo.svg)\n",
+    })
+    const publish = (attach: string) =>
+      run("publish", folder, "--kind", "document", "--title", "Report", "--attach", attach)
+
+    const outside = await publish("img/photo.svg=msg_1:0").catch((error: Error) => error.message)
+    expect(outside).toBe("--attach is for an Agent's run, whose conversation has attachments.")
+
+    process.env.SIXB_ATTACHMENTS = manifest
+    for (const [attach, refusal] of [
+      ["img/photo.svg", "--attach takes <path>=<key>, not 'img/photo.svg'."],
+      ["img/photo.svg=msg_9:0", "'msg_9:0' is not an attachment of this conversation."],
+      [
+        "document.md=msg_1:0",
+        "'document.md' is in the folder already: attach 'msg_1:0' at another path.",
+      ],
+    ] as const) {
+      expect(await publish(attach).catch((error: Error) => error.message)).toBe(refusal)
+    }
+
+    await publish("img/photo.svg=msg_1:0")
+    // The folder holds what the artifact does.
+    expect(await text(folder, "img/photo.svg")).toStartWith("<svg")
+  })
+})
+
+test("lists an artifact's parts by the addresses the app reads", async () => {
+  const folder = await folderOf("review", {
+    "document.md": "# Review\n\n## North (Q3)\n\nQuiet.\n\n#### Too deep\n",
+  })
+  const { id, address } = await run("publish", folder, "--kind", "document", "--title", "Review")
+  expect(address).toBe(formatArtifactAddress({ artifactId: id }))
+
+  const { parts } = await run("parts", id)
+  expect(parts.map(({ name }: { name: string }) => name)).toEqual(["Review", "North (Q3)"])
+  expect(parseArtifactAddress(parts[1].address)).toEqual({ artifactId: id, part: "north-q3" })
+  const pinned = await run("parts", id, "--version", "1")
+  expect(parseArtifactAddress(pinned.parts[0].address)).toEqual({
+    artifactId: id,
+    version: 1,
+    part: "review",
+  })
+
+  // Guard proof: write a part into its address as it is; a sheet's name with a space or a bracket
+  // ends the link it is in.
+  for (const part of ["Q3 numbers!A1:D12", "a(b)[c]<d>#e", "chart=über"]) {
+    expect(`artifact:${id}#${escapePart(part)}`).toBe(
+      formatArtifactAddress({ artifactId: id, part })
+    )
+  }
+})
+
+test("tells whoever pulls it that it was last written elsewhere", async () => {
+  // Guard proof: drop `edited` from pullArtifact; an Agent takes up its own old copy of what a
+  // person rewrote since.
+  const thread = process.env.SIXB_THREAD_ID
+  try {
+    const folder = await folderOf("review", { "document.md": DOCUMENT })
+    const { id } = await run("publish", folder, "--kind", "document", "--title", "Review")
+    delete process.env.SIXB_THREAD_ID
+    expect((await run("pull", id, join(root, "one"))).edited).toBeUndefined()
+    process.env.SIXB_THREAD_ID = "thread-1"
+    expect((await run("pull", id, join(root, "two"))).edited).toBe(true)
+  } finally {
+    if (thread === undefined) delete process.env.SIXB_THREAD_ID
+    else process.env.SIXB_THREAD_ID = thread
+  }
 })

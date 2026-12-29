@@ -858,6 +858,15 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     sharedSession: true,
   },
   {
+    operationId: "checkArtifactVersion",
+    method: "POST",
+    path: "/api/artifacts/:artifactId/versions/:version/check",
+    accessToken: true,
+    agentApi: true,
+    // It issues a link to the version's frame, which serves what the caller reads.
+    agentEffect: "read",
+  },
+  {
     operationId: "getArtifactFileContent",
     method: "GET",
     path: "/api/artifacts/:artifactId/versions/:version/content",

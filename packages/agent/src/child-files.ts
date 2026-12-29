@@ -6,8 +6,6 @@ import type { AgentRunFileStore } from "@sixb/core/internal/agents"
 import { inferFileMediaType } from "@sixb/core/internal/blob-storage"
 import type { SubagentRunFile } from "@sixb/core/storage"
 import { NEVER_ABORTED_SIGNAL, waitForAbort } from "./abort"
-import { CHECKS_DIRECTORY } from "./artifacts/layout-check/layout-check"
-import { readBlob } from "./artifacts/materialize"
 import {
   CHILD_FILES_DIRECTORY,
   formatBytes,
@@ -37,13 +35,12 @@ import type { AgentRunFiles } from "./types"
 /** Where a child writes the files its parent gets back, relative to its working directory. */
 const CHILD_OUTPUT_DIRECTORY = "out"
 
-/**
- * What a run installs in its context directory that holds files worth handing over: among them
- * the screenshots and contact sheets its publishes were checked with, which a reviewer looks at.
- */
+/** Where `sixb artifacts check` leaves its pictures, which a reviewer looks at. */
+const CHECKS_DIRECTORY = "checks"
+
+/** What a run's context directory holds that is worth handing over. */
 const HANDED_RUN_DIRECTORIES = [
   "attachments",
-  "artifacts",
   "tool-files",
   CHILD_FILES_DIRECTORY,
   CHECKS_DIRECTORY,
@@ -483,7 +480,7 @@ function assertHandableRunFile(
   }
 
   throw handOffError(
-    `'${requested}': it is part of the run context Sixb installs under ${handle.contextDirectory}. Hand over files from your working directory, $SIXB_ATTACHMENT_DIR, $SIXB_ARTIFACTS_DIR, ${posix.join(handle.contextDirectory, CHILD_FILES_DIRECTORY)} or ${posix.join(handle.contextDirectory, CHECKS_DIRECTORY)}`
+    `'${requested}': it is part of the run context Sixb installs under ${handle.contextDirectory}. Hand over files from your working directory, $SIXB_ATTACHMENT_DIR, ${posix.join(handle.contextDirectory, CHILD_FILES_DIRECTORY)} or ${posix.join(handle.contextDirectory, CHECKS_DIRECTORY)}`
   )
 }
 
@@ -572,4 +569,29 @@ function outputError(problem: string): string {
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
+}
+
+/** A blob's bytes. Reading stops when the run is cancelled. */
+async function readBlob(
+  blobStorage: AgentRunFileStore,
+  blobId: string,
+  signal: AbortSignal
+): Promise<Uint8Array> {
+  const reader = (await waitForAbort(blobStorage.open(blobId), signal)).getReader()
+  const cancel = () => void reader.cancel(signal.reason).catch(() => {})
+  signal.addEventListener("abort", cancel, { once: true })
+  // A cancel between the open and the listener fires no event.
+  if (signal.aborted) cancel()
+  try {
+    const chunks: Uint8Array[] = []
+    for (;;) {
+      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      if (done) return Buffer.concat(chunks)
+      chunks.push(value)
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel)
+    reader.releaseLock()
+  }
 }

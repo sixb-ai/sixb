@@ -1,9 +1,10 @@
 import type { ApiClient } from "../api-client"
 import { enumValue, isHelp, parseCommandArgs, requestsHelp } from "../arguments"
-import { fail, writeJson, writeText } from "../output"
-import { publishArtifact, pullArtifact } from "./artifact-publish"
+import { fail, statusLine, writeJson, writeText } from "../output"
+import { listParts } from "./artifact-parts"
+import { checkPublished, publishArtifact, pullArtifact } from "./artifact-publish"
 import { GROUP_HELP } from "./metadata"
-import { idSegment, readText } from "./shared"
+import { idSegment, readText, versionOption } from "./shared"
 
 // An artifact's comments, as the people reading it leave them: read them as threads, resolve the
 // ones whose change is made, and reply to one to say why it is not. The Agent's run reaches them
@@ -29,11 +30,12 @@ export async function artifacts(api: ApiClient, args: readonly string[]): Promis
   if (group === "list") {
     const { options } = parseCommandArgs(
       args.slice(1),
-      { "--limit": "string", "--offset": "string" },
+      { "--thread": "string", "--limit": "string", "--offset": "string" },
       "artifacts list"
     )
     return writeJson(
       await api.get("/api/artifacts", {
+        ...(options["--thread"] ? { thread: options["--thread"] } : {}),
         ...(options["--limit"] ? { limit: options["--limit"] } : {}),
         ...(options["--offset"] ? { offset: options["--offset"] } : {}),
       })
@@ -41,6 +43,8 @@ export async function artifacts(api: ApiClient, args: readonly string[]): Promis
   }
   if (group === "publish") return publishArtifact(api, args.slice(1))
   if (group === "pull") return pullArtifact(api, args.slice(1))
+  if (group === "check") return checkPublished(api, args.slice(1))
+  if (group === "parts") return listParts(api, args.slice(1))
   if (group === "get") {
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts get", 1)
     return writeJson(await api.get(`/api/artifacts/${idSegment(positionals[0]?.trim())}`))
@@ -150,10 +154,7 @@ async function exportVideo(api: ApiClient, args: readonly string[]): Promise<voi
     "artifacts export",
     1
   )
-  const version = options["--version"]?.trim() || "latest"
-  if (!/^(latest|[1-9]\d*)$/.test(version)) {
-    fail('artifacts export --version is a version number, or "latest".')
-  }
+  const version = versionOption(options["--version"], "artifacts export")
   const path = `/api/artifacts/${idSegment(positionals[0]?.trim())}/versions/${version}/video`
   const ask = async (retry: boolean) =>
     (await api.post(`${path}${retry ? "?retry=true" : ""}`, {})) as VideoExport
@@ -162,11 +163,11 @@ async function exportVideo(api: ApiClient, args: readonly string[]): Promise<voi
   const output = options["--output"]
   if (!output) return writeJson(asked)
 
-  const progress = process.stderr.isTTY ? exportProgress() : undefined
+  const progress = statusLine()
   const deadline = Date.now() + EXPORT_WAIT_MS
   try {
     while (asked.status === "rendering") {
-      progress?.show(asked)
+      progress.show(exportProgress(asked))
       if (Date.now() > deadline) {
         fail("The video is still rendering. Run the command again to keep waiting.", "timeout")
       }
@@ -174,7 +175,7 @@ async function exportVideo(api: ApiClient, args: readonly string[]): Promise<voi
       asked = await ask(false)
     }
   } finally {
-    progress?.clear()
+    progress.clear()
   }
   if (asked.status === "failed") {
     fail(
@@ -188,21 +189,10 @@ async function exportVideo(api: ApiClient, args: readonly string[]): Promise<voi
   return writeJson({ ...asked, downloaded: true, output })
 }
 
-function exportProgress() {
-  let shown = ""
-  return {
-    show({ progress }: VideoExport) {
-      const line = progress?.assembling
-        ? "Joining the scenes…"
-        : `Rendering… ${progress?.ready ?? 0} of ${progress?.total ?? 0} segments`
-      if (line === shown) return
-      shown = line
-      process.stderr.write(`\r\x1b[2K${line}`)
-    },
-    clear() {
-      if (shown) process.stderr.write("\r\x1b[2K")
-    },
-  }
+function exportProgress({ progress }: VideoExport): string {
+  return progress?.assembling
+    ? "Joining the scenes…"
+    : `Rendering… ${progress?.ready ?? 0} of ${progress?.total ?? 0} segments`
 }
 
 /** The parts of a media that are files, each downloaded with --part. */
@@ -235,10 +225,7 @@ async function media(api: ApiClient, args: readonly string[]): Promise<void> {
 
   const path = options["--path"]?.trim()
   if (!path) fail("artifacts media requires --path <file-path>, the video or sound in the version.")
-  const version = options["--version"]?.trim() || "latest"
-  if (!/^(latest|[1-9]\d*)$/.test(version)) {
-    fail('artifacts media --version is a version number, or "latest".')
-  }
+  const version = versionOption(options["--version"], "artifacts media")
 
   const part = options["--part"] && enumValue("--part", options["--part"], MEDIA_FILES)
   const output = options["--output"]

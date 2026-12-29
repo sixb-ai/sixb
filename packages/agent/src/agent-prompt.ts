@@ -443,7 +443,7 @@ function renderCli(input: RenderAgentSystemPromptInput): string[] {
       : mode === "subagent"
         ? [
             `${attachments} in your result.`,
-            `Return your result as text. Publish with \`publish_artifact\` only when asked for a deliverable, and name each one by its artifact:<id> address: the skill's advice on replies is for the user, and your parent needs the address.${inParentWorkspace ? "" : " Files outside out/ are lost when the task ends."}`,
+            `Return your result as text. Publish an artifact only when asked for a deliverable, and name each one by its artifact:<id> address: the skill's advice on replies is for the user, and your parent needs the address.${inParentWorkspace ? "" : " Files outside out/ are lost when the task ends."}`,
           ]
         : [
             "Workflow input files, when present, are listed in $SIXB_ATTACHMENTS (under $SIXB_ATTACHMENT_DIR when size allows).",

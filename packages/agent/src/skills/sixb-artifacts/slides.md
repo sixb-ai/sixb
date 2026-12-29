@@ -115,21 +115,20 @@ redrawing or retyping them: it is the same chart the sheet draws, and it cannot 
 
 Publishing refuses a deck without `index.html` or without a `section.slide`.
 
-Once a deck publishes, Sixb lays it out in the sandbox's browser as the reader will see it, with
-its `theme.json`, in light and in dark mode or in the one mode it pins, and warns about each
-slide that has something past its edge, running
-into the footer, drawn over other text, or cut off; text under 18px; text under WCAG AA contrast;
-an image that did not load; or an error while the deck loaded. Each warning names the slide, the
-element as CSS names it (`p.kicker`), and where it is on the 1280×720 slide. The result names
-the screenshots, one per slide, under `$SIXB_CONTEXT_DIR/checks/`.
+Publishing then lays the deck out in a browser as the reader will see it, with its `theme.json`, in
+light and in dark mode or in the one mode it pins, and warns about each slide that has something
+past its edge, running into the footer, drawn over other text, or cut off; text under 18px; text
+under WCAG AA contrast; an image that did not load; or an error while the deck loaded. Each warning
+names the slide, the element as CSS names it (`p.kicker`), and where it is on the 1280×720 slide.
+`check.pictures` is the folder of its screenshots, one per slide.
 
 1. Open the screenshots with `read`, at least the slides a warning names, and look at each
    as the reader will: is anything crowded, misaligned, or unreadable?
 2. Fix what the warnings name and what you see, in the deck's files.
-3. Update the artifact with `publish_artifact` and its `id`, and check again.
+3. Publish the folder again, and look again.
 
-Contrast that fails only in dark mode means a fixed color: use the theme's variables. When the
-result says the check did not run, read `index.html` slide by slide instead.
+Contrast that fails only in dark mode means a fixed color: use the theme's variables. When the check
+was `skipped`, read `index.html` slide by slide instead.
 
 ## Examples
 

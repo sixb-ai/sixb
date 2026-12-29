@@ -21,6 +21,8 @@ export interface ArtifactFrame {
   /** The frame's base, ending in `/`: the version's files are served under it by their paths. */
   readonly path: string
   readonly expiresAt: Date
+  /** What it may show from other artifacts. */
+  readonly targets: readonly ArtifactFrameTarget[]
 }
 
 type ReadArtifactVersion = (
@@ -52,17 +54,18 @@ export async function createArtifactFrame(input: {
   const createdAt = input.now ?? new Date()
   const expiresAt = new Date(createdAt.getTime() + FRAME_LIFETIME_MS)
   const token = randomBytes(32).toString("base64url")
+  const targets = input.read ? await frameTargets(version, input.read) : []
   await input.storage.createFrameGrant({
     projectId: input.projectId,
     tokenHash: hashToken(token),
     artifactId: version.artifactId,
     version: version.version,
     filesDigest: frameFilesDigest(version),
-    targets: input.read ? await frameTargets(version, input.read) : [],
+    targets,
     createdAt,
     expiresAt,
   })
-  return { path: `${ARTIFACT_FRAME_ROUTE_PREFIX}${token}/`, expiresAt }
+  return { path: `${ARTIFACT_FRAME_ROUTE_PREFIX}${token}/`, expiresAt, targets }
 }
 
 /**

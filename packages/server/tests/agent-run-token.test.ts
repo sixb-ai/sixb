@@ -668,6 +668,36 @@ describe("run tokens", () => {
     }
   })
 
+  // Guard proof: take `carriesItsOwnToken` out of the run-token hook in server.ts; the frame, which
+  // no run token may read as a route, answers 403, and an Agent's check sees nothing.
+  test("prepares a check of what it published, whose frame opens with its token on every call", async () => {
+    const { app, apiBaseUrl, sixb } = await createRunTokenRuntime()
+    const file = await sixb.blobStorage.put({
+      body: new TextEncoder().encode("<!doctype html><html><body><h1>Plan</h1></body></html>"),
+      fileName: "index.html",
+      mediaType: "text/html",
+    })
+    const created = await app.fetch(
+      jsonRequest("POST", "/api/artifacts", {
+        kind: "page",
+        title: "Plan",
+        files: [{ path: "index.html", file: fileRefJson(file) }],
+      })
+    )
+    const { artifact } = (await created.json()) as { artifact: { id: string } }
+
+    const prepared = await app.fetch(
+      jsonRequest("POST", `/api/artifacts/${artifact.id}/versions/1/check`, {})
+    )
+    expect(prepared.status).toBe(200)
+    const { check } = (await prepared.json()) as { check: { frame: string } }
+    expect(check).toMatchObject({ layout: "page", entry: "index.html" })
+
+    const page = await app.fetch(new Request(`${apiBaseUrl}${check.frame}index.html`))
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain("<h1>Plan</h1>")
+  })
+
   // Guard proof: set the comment routes' `agentApi` back to false in api-routes.ts; the sandbox
   // CLI's list, reply and resolve are then refused.
   test("answers the comments on its conversation's artifact with the sandbox CLI", async () => {

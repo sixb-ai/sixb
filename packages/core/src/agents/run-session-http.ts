@@ -178,18 +178,6 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
       messages: (query) => call("threads.messages", [query]),
     },
     callTool: (toolCall, { signal, ...options }) => call("callTool", [toolCall, options], signal),
-    artifacts: {
-      list: (query) => call("artifacts.list", [query]),
-      get: (artifactId) => call("artifacts.get", [artifactId]),
-      getVersion: (...args) => call("artifacts.getVersion", args),
-      listVersions: (...args) => call("artifacts.listVersions", args),
-      query: (...args) => call("artifacts.query", args),
-      media: (...args) => call("artifacts.media", args),
-      updatable: (artifactId) => call("artifacts.updatable", [artifactId]),
-      linked: (artifactIds) => call("artifacts.linked", [artifactIds]),
-      publish: (publish) => call("artifacts.publish", [publish]),
-      turnWrites: () => call("artifacts.turnWrites", []),
-    },
     files: {
       async put(file) {
         const body = new Uint8Array(await new Response(file.body as BodyInit).arrayBuffer())

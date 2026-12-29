@@ -32,6 +32,9 @@ import type {
   CaptureActivityData,
   CaptureActivityErrors,
   CaptureActivityResponses,
+  CheckArtifactVersionData,
+  CheckArtifactVersionErrors,
+  CheckArtifactVersionResponses,
   ClearArtifactStateData,
   ClearArtifactStateErrors,
   ClearArtifactStateResponses,
@@ -4981,6 +4984,28 @@ export const createArtifactFrame = <ThrowOnError extends boolean = false>(
       { name: "x-sixb-share-grant", type: "apiKey" },
     ],
     url: "/api/artifacts/{artifactId}/versions/{version}/frame",
+    ...options,
+  })
+
+/**
+ * Prepare a version to be checked
+ *
+ * What a browser opens to see a version as its reader does: the path of its frame, as POST .../frame issues it, and the themes, boards or scenes to look at. `sixb artifacts check` opens it in a headless browser and reports what a reader would find wrong. A kind the app draws itself has nothing to check: its layout is null.
+ */
+export const checkArtifactVersion = <ThrowOnError extends boolean = false>(
+  options: Options<CheckArtifactVersionData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    CheckArtifactVersionResponses,
+    CheckArtifactVersionErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/versions/{version}/check",
     ...options,
   })
 

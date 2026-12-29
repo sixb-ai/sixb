@@ -1,15 +1,14 @@
 /**
- * Publishing for this repo's packages: the Agent publishes through the same checks as the API, and
- * the pictures of a canvas's boards, and what is derived of a version's media, are kept beside
- * what it publishes.
+ * Publishing for this repo's packages: an Agent's run publishes through the same checks as anyone,
+ * a version is prepared for `sixb artifacts check`, and the pictures of a canvas's boards, and what
+ * is derived of a version's media, are kept beside what is published.
  */
 
 export { BOARD_PREVIEW_JOB } from "../canvas-display"
-export { artifactAccessRule, artifactQueryChecker } from "../execution"
-export { isArtifactId } from "../ids"
+export { type ArtifactCheck, prepareArtifactCheck } from "../check/check"
 export { ARTIFACT_LIMITS, artifactSizeLimits } from "../limits"
+export { artifactHasLink } from "../links"
 export {
-  isMediaFile,
   MAX_MEDIA_DURATION_MS,
   MEDIA_JOB,
   MEDIA_PARTS,
@@ -18,11 +17,9 @@ export {
   mediaJobBudget,
   unmadeMediaParts,
 } from "../media/media"
-export { artifactQueryName, DOCUMENT_HOLDER_QUERY } from "../queries"
-export { artifactThemeModes } from "../theme"
-export { VIDEO_ENTRY, videoFilesPlayed } from "../video/composition"
+export { artifactQueryName } from "../queries"
+export { VIDEO_ENTRY } from "../video/composition"
 export {
-  resolveVideoMedia,
   VIDEO_ENGINE,
   VIDEO_EXPORT_JOB,
   VIDEO_SEGMENT_JOB,
@@ -36,7 +33,6 @@ export {
   videoSegmentTimeoutMs,
 } from "../video/export"
 export {
-  frameAtOrBefore,
   playTogether,
   videoFrameCount,
   videoSegmentIndex,
@@ -72,18 +68,7 @@ export {
   storeBoardPreviews,
 } from "./previews"
 export {
-  artifactVersionWarnings,
-  type PreparedArtifactVersion,
-  type PublishArtifactInput,
-  type PublishedArtifact,
-  prepareArtifactVersion,
-  publishArtifact,
-  storeArtifactVersion,
-} from "./publish"
-export {
-  type ArtifactQueryAnswer,
   type ArtifactQueryAnswers,
-  answerArtifactQueries,
   parseArtifactQueryAnswers,
 } from "./query-answers"
 export { readVideoVersion, type VideoVersionRead } from "./validate/video"

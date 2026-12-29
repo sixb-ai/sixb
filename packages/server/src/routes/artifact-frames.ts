@@ -9,6 +9,7 @@ import {
   FRAME_REFERENCE_PREFIX,
   frameEntries,
   frameLayout,
+  frameLender,
   frozenDocumentHtml,
   injectFrameAssets,
   MEDIA_PROXY_PARAM,
@@ -17,15 +18,10 @@ import {
   resolveArtifactFrame,
   rewriteFrameReferences,
   rewriteVideoProxies,
+  videoFrameFiles,
 } from "@sixb/core/internal/artifacts/frames"
 import { openFileRef } from "@sixb/core/internal/blob-storage"
-import type {
-  ArtifactFile,
-  ArtifactFrameTarget,
-  ArtifactMediaRecord,
-  ArtifactStorage,
-  ArtifactVersionRecord,
-} from "@sixb/core/storage"
+import type { ArtifactFile, ArtifactMediaRecord, ArtifactStorage } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { frameContentSecurityPolicy } from "../artifacts/frame"
 import type { ResolvedSixbApiBrowserPolicy } from "../auth/browser-origin"
@@ -109,7 +105,7 @@ async function frameResponse(
         String(candidate.version) === match?.[2] &&
         parseArtifactAddress(candidate.address)?.path === match?.[3]
     )
-    const lender = target ? await lenderVersion(storage, host.id, target) : null
+    const lender = target ? await frameLender(storage, host.id, target) : null
     if (!lender || !match) return notFound()
     version = lender
     path = match[3] ?? null
@@ -124,7 +120,7 @@ async function frameResponse(
   // a page that loaded the original keeps it.
   const video = frame.version.outline.kind === "video"
   const recordings =
-    video && !lent && isHtml(file.path) ? await videoRecordings(storage, host.id, frame) : undefined
+    video && !lent && isHtml(file.path) ? await videoFrameFiles(storage, host.id, frame) : undefined
 
   const layout = frameLayout(version)
   const entry = !lent && layout !== null && frameEntries(version).includes(file.path)
@@ -199,41 +195,6 @@ async function frameResponse(
   return response
 }
 
-/**
- * The recordings a video's frame plays, at the paths it serves them: the version's own, and each
- * one a target lends it under `__sixb/ref/`, with what is derived of each, by the digest of its
- * bytes. Only a file a target names is lent, so only one its reader may read.
- */
-async function videoRecordings(
-  storage: ArtifactStorage,
-  projectId: string,
-  frame: {
-    readonly version: ArtifactVersionRecord
-    readonly targets: readonly ArtifactFrameTarget[]
-  }
-): Promise<{
-  readonly files: readonly ArtifactFile[]
-  readonly media: ReadonlyMap<string, ArtifactMediaRecord>
-}> {
-  const files = [...frame.version.files]
-  for (const target of frame.targets) {
-    const path = parseArtifactAddress(target.address)?.path
-    const lender = path ? await lenderVersion(storage, projectId, target) : null
-    const lent = lender?.files.find((candidate) => candidate.path === path)
-    if (!lent || !isRecording(lent)) continue
-
-    files.push({
-      path: `${FRAME_REFERENCE_PREFIX}${target.artifactId}@${target.version}/${path}`,
-      file: lent.file,
-    })
-  }
-  const digests = new Set(files.filter(isRecording).map(({ file }) => file.digest))
-  if (digests.size === 0) return { files, media: new Map() }
-
-  const records = await storage.listMedia({ projectId, digests: [...digests] })
-  return { files, media: new Map(records.map((record) => [record.digest, record])) }
-}
-
 /** What is derived of a recording, by the digest of its bytes. */
 async function keptMedia(
   storage: ArtifactStorage,
@@ -244,10 +205,6 @@ async function keptMedia(
   return record
 }
 
-function isRecording({ file }: ArtifactFile): boolean {
-  return /^(video|audio)\//.test(file.mediaType ?? "")
-}
-
 async function readText(host: SixbHostView, file: FileRef): Promise<string | null> {
   const opened = await openFileRef(host.blobStorage, file)
   return opened ? await new Response(opened.body).text() : null
@@ -255,21 +212,6 @@ async function readText(host: SixbHostView, file: FileRef): Promise<string | nul
 
 function isHtml(path: string): boolean {
   return /\.html?$/i.test(path)
-}
-
-async function lenderVersion(
-  storage: ArtifactStorage,
-  projectId: string,
-  target: ArtifactFrameTarget
-): Promise<ArtifactVersionRecord | null> {
-  const { artifactId } = target
-  const version =
-    target.version === "latest"
-      ? (await storage.get({ projectId, id: artifactId }))?.latestVersion
-      : target.version
-  if (version === undefined) return null
-
-  return storage.getVersion({ projectId, artifactId, version })
 }
 
 function decodePath(raw: string | undefined): string | null {

@@ -70,10 +70,10 @@ Threads and memory:
   sixb memory get|pull|save ...
 
 Artifacts:
-  sixb artifacts publish <folder>     Publish a folder, new or changed, as an artifact
+  sixb artifacts publish <folder>     Publish a folder, new or changed, and check how it looks
   sixb artifacts pull <artifact-id> <folder>
                                       Download an artifact's files, to read or change
-  sixb artifacts list|get|version|freeze|delete ...
+  sixb artifacts list|get|version|parts|check|freeze|delete ...
   sixb artifacts comments list <artifact-id>
                                       Open comments, as threads with where each is
   sixb artifacts comments resolve|reply ...
@@ -449,10 +449,13 @@ and groups requires can.view(project.users).`,
   sixb artifacts publish <folder|file> --kind <kind> --title <title>
   sixb artifacts publish <folder> [--title <title>]
   sixb artifacts publish <folder|file> --id <artifact-id> --revision <n> [--title <title>]
+      [--attach <path>=<attachment-key>]... [--no-check]
   sixb artifacts pull <artifact-id> <folder> [--discard]
-  sixb artifacts list [--limit <n>] [--offset <n>]
+  sixb artifacts check <artifact-id> [--version <n|latest>]
+  sixb artifacts list [--thread <thread-id>] [--limit <n>] [--offset <n>]
   sixb artifacts get <artifact-id>
   sixb artifacts version <artifact-id> <version>
+  sixb artifacts parts <artifact-id> [--version <n|latest>]
   sixb artifacts freeze <artifact-id>
   sixb artifacts delete <artifact-id>
   sixb artifacts comments list <artifact-id> [--status open|resolved|all]
@@ -463,15 +466,28 @@ and groups requires can.view(project.users).`,
   sixb artifacts media <artifact-id> --path <file-path> --part <part> --output <local-path>
 
 \`publish\` makes a new artifact from --kind (document, sheet, slides, page, canvas, video or file)
-and --title, and prints its id, version, revision and {"warnings"} to fix. The folder remembers its
-artifact in .sixb-artifact.json: publish it again to update that artifact, whose files the folder's
-replace. Files and folders whose names start with a dot are not published. When someone else
-changed the artifact since, your changes to a document, a canvas or a video are merged, and the
+and --title, and prints its id, address, version, revision and {"warnings"} to fix. The folder
+remembers its artifact in .sixb-artifact.json: publish it again to update that artifact, whose files
+the folder's replace. Files and folders whose names start with a dot are not published. When someone
+else changed the artifact since, your changes to a document, a canvas or a video are merged, and the
 folder gets the result; any other kind is refused with artifact_moved. A file on its own has no
-folder to remember it: update it with --id, and --revision, the one it was made from.
+folder to remember it: update it with --id, and --revision, the one it was made from. --attach adds
+a file of an Agent's conversation as Sixb holds it, by its key in $SIXB_ATTACHMENTS.
+
+What it published is then checked: opened in a headless browser as its reader sees it. "check" says
+where the pictures are and what each one is, and the warnings name what a reader would find wrong.
+It needs Node.js and Playwright, and HyperFrames for a video; without them, or with --no-check, the
+artifact is published all the same. A video's check may take four minutes. \`check\` does it alone, for
+any version you can read.
 
 \`pull\` downloads an artifact's latest version into a new folder, or brings one that holds it up to
-date. It refuses to lose changes you have not published, unless --discard says so.
+date. It refuses to lose changes you have not published, unless --discard says so. A video's
+recordings stay in Sixb, listed under "recordings": publishing the folder keeps those its scenes
+play. "linked" says that anyone with a link may view it, and "edited" that it was last written
+outside this conversation.
+
+\`parts\` lists what an address can name in it, such as a heading, a chart or a slide, each with its
+address to link to or embed.
 
 \`comments list\` prints {"threads"}, open ones by default: each comment with its anchor (board, element
 address and label on a canvas; at, in milliseconds, and scene on a video; revision), its body,

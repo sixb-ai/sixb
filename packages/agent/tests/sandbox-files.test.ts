@@ -232,7 +232,6 @@ describe("listHandedSources", () => {
         sandbox: async () => ({ sandbox: new LocalBashSandbox(root), contextDirectory }),
         blobStorage: { put: unused, open: unused, stat: unused },
         budget: new AgentFileBudget(),
-        installTurnArtifacts: unused,
       },
       paths,
       signal,

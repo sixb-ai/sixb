@@ -14,14 +14,16 @@ import {
 } from "@sixb/core"
 import {
   AgentExecutionLostError,
-  type AgentRunArtifacts,
-  agentRunArtifacts,
+  type AgentRunArtifactPublish,
+  publishRunArtifact,
 } from "@sixb/core/internal/agents"
+
 import {
   createArtifactFrame,
   serializeArtifactQueryResult,
 } from "@sixb/core/internal/artifacts/frames"
 import {
+  artifactHasLink,
   boardPreview,
   boardPreviewStatuses,
   boardPreviews,
@@ -29,6 +31,7 @@ import {
   checkArtifactFiles,
   documentPdfKey,
   playTogether,
+  prepareArtifactCheck,
   type VideoStill,
   videoPoster,
   videoSceneStills,
@@ -57,6 +60,7 @@ import {
   ArtifactBoardPreviewParamsSchema,
   ArtifactBoardPreviewQuerySchema,
   ArtifactChangeResponseSchema,
+  ArtifactCheckResponseSchema,
   ArtifactCommentListResponseSchema,
   ArtifactCommentParamsSchema,
   ArtifactCommentSchema,
@@ -286,14 +290,10 @@ function storedFiles(
 }
 
 /**
- * What a request with a run token publishes through: its run's conversation, by a run's rules
- * (`AgentRunArtifacts.publish`), as the run's session does in a worker. `null` for any other
- * caller, who publishes as themselves.
+ * How a request with a run token publishes: into its run's conversation, by a run's rules (see
+ * `publishRunArtifact`). `null` for any other caller, who publishes as themselves.
  */
-async function runTokenArtifacts(
-  host: SixbHostView,
-  context: unknown
-): Promise<AgentRunArtifacts | null> {
+async function runPublisher(host: SixbHostView, context: unknown) {
   const { agentExecution, sixb } = requestAuthState(context)
   if (!agentExecution) return null
   if (agentExecution.kind === "workflow") {
@@ -307,12 +307,9 @@ async function runTokenArtifacts(
   const run = await host.storage.agents?.runs.getById({ projectId: host.id, id: runId })
   if (!run || !sixb) throw new AgentExecutionLostError(runId)
 
-  return agentRunArtifacts(
-    { projectId: host.id, storage: host.storage, broker: host.broker },
-    run,
-    executionToken,
-    () => Promise.resolve(sixb)
-  )
+  const runHost = { projectId: host.id, storage: host.storage, broker: host.broker }
+  return (input: AgentRunArtifactPublish) =>
+    publishRunArtifact(runHost, { run, executionToken, sdk: sixb }, input)
 }
 
 /**
@@ -996,9 +993,9 @@ export function registerArtifactRoutes(
       async (context) => {
         try {
           const body = PublishArtifactBodySchema.parse(context.body)
-          const run = await runTokenArtifacts(host, context)
-          const published = run
-            ? await run.publish(contentInput(body))
+          const publishAsRun = await runPublisher(host, context)
+          const published = publishAsRun
+            ? await publishAsRun(contentInput(body))
             : await requireRequestSixb(context).artifacts.create(contentInput(body))
           context.set.status = 201
           return await serializePublished(host, published)
@@ -1032,9 +1029,11 @@ export function registerArtifactRoutes(
           }
 
           const at = { projectId: host.id, id: artifactId }
-          const [artifact, versions] = await Promise.all([
+          const [artifact, versions, linked] = await Promise.all([
             storage.get(at),
             storage.listVersions({ projectId: host.id, artifactId }),
+            // Told to whoever may change it: what they write reaches the link's guests too.
+            access !== "read" && artifactHasLink(host.storage, host.id, artifactId),
           ])
           // Deleted since the decision.
           if (!artifact) return notFound(context.set)
@@ -1048,6 +1047,7 @@ export function registerArtifactRoutes(
             artifact: artifactBody(artifact),
             versions: shown.map(versionBody),
             access,
+            ...(linked ? { linked: true } : {}),
             ...(latestOnly ? { latestOnly: true } : {}),
           })
         } catch (error) {
@@ -1494,9 +1494,9 @@ export function registerArtifactRoutes(
             ...(body.baseRevision === undefined ? {} : { baseRevision: body.baseRevision }),
             ...(baseFiles ? { baseFiles } : {}),
           }
-          const run = await runTokenArtifacts(host, context)
-          const published = run
-            ? await run.publish({ ...content, artifactId })
+          const publishAsRun = await runPublisher(host, context)
+          const published = publishAsRun
+            ? await publishAsRun({ ...content, artifactId })
             : await requireRequestSixb(context).artifacts.update(artifactId, content)
           return await serializePublished(host, published)
         } catch (error) {
@@ -1905,6 +1905,54 @@ export function registerArtifactRoutes(
           tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "createArtifactFrame",
           security: accessTokenSecurityRequirement("createArtifactFrame"),
+        },
+      }
+    )
+    .post(
+      "/api/artifacts/:artifactId/versions/:version/check",
+      async (context) => {
+        try {
+          const { artifactId } = context.params
+          const storage = host.storage.artifacts
+          const artifacts = requireRequestSixb(context).artifacts
+          const version = await artifacts.getVersion(
+            artifactId,
+            versionParam(context.params.version)
+          )
+          if (!storage) return notFound(context.set)
+          if (!version) return await refusal(context, artifactId, context.set)
+
+          const check = await prepareArtifactCheck({
+            projectId: host.id,
+            storage,
+            blobStorage: host.blobStorage,
+            version,
+            read: (id, number) => artifacts.getVersion(id, number),
+          })
+          return ArtifactCheckResponseSchema.parse({
+            version: version.version,
+            revision: version.revision,
+            check: check.layout === null ? check : { ...check, frame: check.frame.path },
+          })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactVersionParamsSchema,
+        response: {
+          200: ArtifactCheckResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Prepare a version to be checked",
+          description:
+            "What a browser opens to see a version as its reader does: the path of its frame, as POST .../frame issues it, and the themes, boards or scenes to look at. `sixb artifacts check` opens it in a headless browser and reports what a reader would find wrong. A kind the app draws itself has nothing to check: its layout is null.",
+          tags: [OPENAPI_TAGS.artifactVersions.name],
+          operationId: "checkArtifactVersion",
+          security: accessTokenSecurityRequirement("checkArtifactVersion"),
         },
       }
     )

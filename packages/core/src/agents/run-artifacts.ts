@@ -1,14 +1,12 @@
 import { ArtifactRequestError } from "../artifacts/errors"
 import { artifactUpdatedEvents } from "../artifacts/events"
 import {
-  type ArtifactsRuntime,
   artifactAccessRule,
   artifactPreviewRequester,
   artifactQueryChecker,
   artifactTransactionRules,
 } from "../artifacts/execution"
 import type { ArtifactKind } from "../artifacts/kinds"
-import { artifactHasLink } from "../artifacts/links"
 import { appendArtifactLive, changedBoards } from "../artifacts/live/presence"
 import { firstArtifactDocument } from "../artifacts/live/state"
 import { withMergedWrite } from "../artifacts/publish/merge"
@@ -27,58 +25,15 @@ import type { Storage, StorageTransaction } from "../storage"
 import type { AgentStorage, ConversationAgentRunRecord, SubagentRunRecord } from "../storage/agents"
 import type {
   ArtifactFile,
-  ArtifactRecord,
   ArtifactStorage,
-  ArtifactTurnWriteRecord,
   ArtifactVersionRecord,
 } from "../storage/artifacts/types"
 import { assertAgentRunOwned } from "./run-fence"
 import { conversationThreadId } from "./thread-access"
 
-// A run's artifacts are its conversation's. It reads them as its requester, and what it publishes
-// lands in the conversation, owned by the conversation's owner. The worker reaches this through the
-// run's session; the API, for a request with the run's token. Both apply the same rules here.
-
-/**
- * What a run reads and publishes of artifacts, as its requester: it lists its conversation's, reads
- * any its requester reads, and publishes into its conversation.
- */
-export interface AgentRunArtifacts {
-  /** The artifacts the conversation shares, most recently updated first. */
-  list(input: { readonly limit: number }): Promise<readonly ArtifactRecord[]>
-  /** Any artifact the requester reads, such as one an object holds; `null` for another. */
-  get: ArtifactsRuntime["get"]
-  getVersion: ArtifactsRuntime["getVersion"]
-  listVersions: ArtifactsRuntime["listVersions"]
-  query: ArtifactsRuntime["query"]
-  /** What is derived of a video or a sound a version holds, which a video's copy lists. */
-  media: ArtifactsRuntime["media"]
-  /**
-   * The artifact, when the run may write it: its requester owns it, or the conversation shares it
-   * and they take part. Another is `null`, even one they could update from another conversation:
-   * writing it here would share it in this one.
-   */
-  updatable(artifactId: string): Promise<ArtifactRecord | null>
-  /**
-   * Of these artifacts, those the run may write that anyone with a link may view: each version it
-   * publishes reaches the link's guests too.
-   */
-  linked(artifactIds: readonly string[]): Promise<readonly string[]>
-  /**
-   * Publish as the run: a new artifact owned by the conversation's owner, or the latest version of
-   * an updatable one, authored by the requester, with the run and its conversation as origin. A
-   * write replaces the open version's content, or opens the next version after a frozen one; the
-   * turn's first write to an artifact keeps a restore point, and a retry of the turn undoes its
-   * writes. Nothing is stored once the run lost its execution ({@link AgentExecutionLostError}),
-   * or a child's parent ended. Refusals are {@link ArtifactRequestError}s.
-   */
-  publish(input: AgentRunArtifactPublish): Promise<PublishedArtifact>
-  /**
-   * The artifacts the run's turn wrote, its sub-agents' writes among them, each with the revision
-   * the turn's last write left it at.
-   */
-  turnWrites(): Promise<readonly ArtifactTurnWriteRecord[]>
-}
+// A run's artifacts are its conversation's: what it publishes, with `sixb artifacts publish` in its
+// sandbox, lands there, owned by the conversation's owner. It reads any its requester reads, through
+// the API as they do.
 
 /** A version a run publishes: of a new artifact of `kind`, or of the artifact `artifactId`. */
 export type AgentRunArtifactPublish = {
@@ -115,180 +70,145 @@ export type AgentRunArtifactsRun =
   | Pick<ConversationAgentRunRecord, "id" | "projectId" | "kind" | "threadId">
   | Pick<SubagentRunRecord, "id" | "projectId" | "kind" | "threadId" | "parentRunId">
 
-export function agentRunArtifacts(
+/**
+ * Publish as the run: a new artifact owned by the conversation's owner, or the latest version of
+ * one it may write, authored by the requester, with the run and its conversation as origin. A
+ * write replaces the open version's content, or opens the next version after a frozen one; the
+ * turn's first write to an artifact keeps a restore point, and a retry of the turn undoes its
+ * writes. Nothing is stored once the run lost its execution ({@link AgentExecutionLostError}),
+ * or a child's parent ended. Refusals are {@link ArtifactRequestError}s.
+ */
+export async function publishRunArtifact(
   host: AgentRunArtifactsHost,
-  run: AgentRunArtifactsRun,
-  executionToken: string,
-  sdk: () => Promise<AgentRunSdk>
-): AgentRunArtifacts {
+  publisher: {
+    readonly run: AgentRunArtifactsRun
+    /** The execution the run published under: one reclaimed since stores nothing. */
+    readonly executionToken: string
+    /** The SDK bound to the run's requester. */
+    readonly sdk: AgentRunSdk
+  },
+  input: AgentRunArtifactPublish
+): Promise<PublishedArtifact> {
   const { projectId, storage } = host
-  let publisher: Promise<Publisher> | undefined
-  const publisherOf = () => {
-    publisher ??= readPublisher(host, run).catch((error: unknown) => {
-      publisher = undefined
-      throw error
-    })
-    return publisher
-  }
+  const { run, executionToken } = publisher
+  const { artifacts: reader, blobs, execution } = publisher.sdk
+  const { threadId, owner } = await readConversation(host, run)
   const fence = { projectId, id: run.id, executionToken }
   // A child writes as the turn it works under: one restore point per turn, undone by its retry.
   const turnRunId = run.kind === "subagent" ? run.parentRunId : run.id
+  // Whoever asked for the turn is each version's author.
+  const author = execution.requestedBy ?? owner
+  await assertAgentRunOwned(requireAgents(storage), fence)
 
-  const updatable = async (artifactId: string): Promise<ArtifactRecord | null> => {
-    const [{ threadId }, { artifacts: reader }] = await Promise.all([publisherOf(), sdk()])
-    const artifact = await requireArtifacts(storage).get({ projectId, id: artifactId })
-    if (!artifact) return null
-    const access = await artifactAccessRule(reader).publishAccess(artifact, threadId)
-    return access === "owner" || access === "update" ? artifact : null
+  let kind = input.kind
+  if ("artifactId" in input) {
+    // One the requester owns, or that the conversation shares and they take part in. Another is
+    // refused, even one they could update elsewhere: writing it here would share it in this one.
+    const artifact = await requireArtifacts(storage).get({ projectId, id: input.artifactId })
+    const access = artifact && (await artifactAccessRule(reader).publishAccess(artifact, threadId))
+    if (!artifact || (access !== "owner" && access !== "update")) {
+      throw new ArtifactRequestError(
+        "artifact_not_found",
+        `[Sixb] There is no artifact '${input.artifactId}' in this conversation.`
+      )
+    }
+    kind ??= artifact.kind
+  }
+  if (!kind) throw new Error("[Sixb] A new artifact needs a kind.")
+
+  // Validation reads the files back and parses them, so it runs before the transaction, which
+  // checks again that the run holds its conversation and the requester may still publish.
+  const context = { projectId, storage: requireArtifacts(storage), blobStorage: blobs }
+  const reading = artifactAccessRule(reader)
+  const write = async (
+    files: readonly ArtifactFile[],
+    baseRevision?: number,
+    document?: FileRef
+  ) => {
+    const prepared = await prepareArtifactVersion(context, {
+      ...("artifactId" in input
+        ? {
+            artifactId: input.artifactId,
+            ...(baseRevision === undefined ? {} : { baseRevision }),
+          }
+        : {}),
+      kind,
+      title: input.title,
+      files,
+      author,
+      owner,
+      readable: async (artifact) => (await reading.accessTo(artifact)) !== "none",
+      // As the requester, so a query never reads what they cannot.
+      checkQuery: artifactQueryChecker(reader),
+      origin: { threadId, runId: run.id },
+      turnRunId,
+      ...(document ? { document } : {}),
+    })
+    const ruleIn = await artifactTransactionRules(reader)
+    const publish = async (tx: StorageTransaction) => {
+      await assertAgentRunOwned(requireAgents(tx), fence)
+      if (run.kind === "subagent") await assertParentActive(requireAgents(tx), run)
+      if (execution.requestedBy) {
+        await assertTakesPart(
+          requireAgents(tx),
+          { projectId, threadId, owner },
+          execution.requestedBy
+        )
+      }
+      // The owner may have deleted it since, or removed the requester from the conversation.
+      return storeArtifactVersion({ ...context, storage: requireArtifacts(tx) }, prepared, (each) =>
+        ruleIn(tx).publishAccess(each, threadId)
+      )
+    }
+    const stored = await writeWithEvents({ projectId, storage }, publish, ({ version }) =>
+      "artifactId" in input ? artifactUpdatedEvents([version]) : []
+    )
+    return { prepared, stored }
   }
 
+  // What a canvas or a video showed before, so that its viewers learn which boards or scenes
+  // the turn changes.
+  const announces = kind === "canvas" || kind === "video"
+  const before =
+    announces && "artifactId" in input
+      ? await latestVersionOf(requireArtifacts(storage), projectId, input.artifactId)
+      : null
+
+  // A canvas written since the copy the run started from is merged into, not refused.
+  const { prepared, stored, merged } =
+    "artifactId" in input
+      ? await withMergedWrite(
+          context,
+          {
+            artifactId: input.artifactId,
+            kind,
+            files: input.files,
+            ...(input.baseRevision === undefined ? {} : { baseRevision: input.baseRevision }),
+            ...(input.baseFiles === undefined ? {} : { baseFiles: input.baseFiles }),
+          },
+          async (each) => ({
+            ...(await write(each.files, each.baseRevision, each.document)),
+            merged: each.merged,
+          })
+        )
+      : {
+          ...(await write(
+            input.files,
+            undefined,
+            await firstArtifactDocument(blobs, kind, input.files)
+          )),
+          merged: false,
+        }
+  if (announces) await announceAgentBoards(host, turnRunId, before, stored.version)
+
+  // The render worker pictures what the boards miss, with their queries answered now, as the
+  // requester, and derives what its media need.
+  await artifactPreviewRequester(reader)(stored.version)
+
   return {
-    async list({ limit }) {
-      const [{ threadId }, { artifacts }] = await Promise.all([publisherOf(), sdk()])
-      return (await artifacts.list({ threadId, limit })).artifacts
-    },
-    get: async (...args) => (await sdk()).artifacts.get(...args),
-    getVersion: async (...args) => (await sdk()).artifacts.getVersion(...args),
-    listVersions: async (...args) => (await sdk()).artifacts.listVersions(...args),
-    query: async (...args) => (await sdk()).artifacts.query(...args),
-    media: async (...args) => (await sdk()).artifacts.media(...args),
-    updatable,
-
-    async linked(artifactIds) {
-      const reached = await Promise.all(
-        artifactIds.map(async (artifactId) =>
-          (await artifactHasLink(storage, projectId, artifactId)) &&
-          (await updatable(artifactId)) !== null
-            ? artifactId
-            : null
-        )
-      )
-      return reached.filter((artifactId) => artifactId !== null)
-    },
-
-    async publish(input) {
-      const [{ threadId, owner }, { artifacts: reader, blobs, execution }] = await Promise.all([
-        publisherOf(),
-        sdk(),
-      ])
-      // Whoever asked for the turn is each version's author.
-      const author = execution.requestedBy ?? owner
-      await assertAgentRunOwned(requireAgents(storage), fence)
-
-      let kind = input.kind
-      if ("artifactId" in input) {
-        const artifact = await updatable(input.artifactId)
-        if (!artifact) {
-          throw new ArtifactRequestError(
-            "artifact_not_found",
-            `[Sixb] There is no artifact '${input.artifactId}' in this conversation.`
-          )
-        }
-        kind ??= artifact.kind
-      }
-      if (!kind) throw new Error("[Sixb] A new artifact needs a kind.")
-
-      // Validation reads the files back and parses them, so it runs before the transaction, which
-      // checks again that the run holds its conversation and the requester may still publish.
-      const context = { projectId, storage: requireArtifacts(storage), blobStorage: blobs }
-      const reading = artifactAccessRule(reader)
-      const write = async (
-        files: readonly ArtifactFile[],
-        baseRevision?: number,
-        document?: FileRef
-      ) => {
-        const prepared = await prepareArtifactVersion(context, {
-          ...("artifactId" in input
-            ? {
-                artifactId: input.artifactId,
-                ...(baseRevision === undefined ? {} : { baseRevision }),
-              }
-            : {}),
-          kind,
-          title: input.title,
-          files,
-          author,
-          owner,
-          readable: async (artifact) => (await reading.accessTo(artifact)) !== "none",
-          // As the requester, so a query never reads what they cannot.
-          checkQuery: artifactQueryChecker(reader),
-          origin: { threadId, runId: run.id },
-          turnRunId,
-          ...(document ? { document } : {}),
-        })
-        const ruleIn = await artifactTransactionRules(reader)
-        const publish = async (tx: StorageTransaction) => {
-          await assertAgentRunOwned(requireAgents(tx), fence)
-          if (run.kind === "subagent") await assertParentActive(requireAgents(tx), run)
-          if (execution.requestedBy) {
-            await assertTakesPart(
-              requireAgents(tx),
-              { projectId, threadId, owner },
-              execution.requestedBy
-            )
-          }
-          // The owner may have deleted it since, or removed the requester from the conversation.
-          return storeArtifactVersion(
-            { ...context, storage: requireArtifacts(tx) },
-            prepared,
-            (each) => ruleIn(tx).publishAccess(each, threadId)
-          )
-        }
-        const stored = await writeWithEvents({ projectId, storage }, publish, ({ version }) =>
-          "artifactId" in input ? artifactUpdatedEvents([version]) : []
-        )
-        return { prepared, stored }
-      }
-
-      // What a canvas or a video showed before, so that its viewers learn which boards or scenes
-      // the turn changes.
-      const announces = kind === "canvas" || kind === "video"
-      const before =
-        announces && "artifactId" in input
-          ? await latestVersionOf(requireArtifacts(storage), projectId, input.artifactId)
-          : null
-
-      // A canvas written since the copy the run started from is merged into, not refused.
-      const { prepared, stored, merged } =
-        "artifactId" in input
-          ? await withMergedWrite(
-              context,
-              {
-                artifactId: input.artifactId,
-                kind,
-                files: input.files,
-                ...(input.baseRevision === undefined ? {} : { baseRevision: input.baseRevision }),
-                ...(input.baseFiles === undefined ? {} : { baseFiles: input.baseFiles }),
-              },
-              async (each) => ({
-                ...(await write(each.files, each.baseRevision, each.document)),
-                merged: each.merged,
-              })
-            )
-          : {
-              ...(await write(
-                input.files,
-                undefined,
-                await firstArtifactDocument(blobs, kind, input.files)
-              )),
-              merged: false,
-            }
-      if (announces) await announceAgentBoards(host, turnRunId, before, stored.version)
-
-      // The render worker pictures what the boards miss, with their queries answered now, as the
-      // requester, and derives what its media need.
-      await artifactPreviewRequester(reader)(stored.version)
-
-      return {
-        ...stored,
-        warnings: await artifactVersionWarnings(context, prepared, stored),
-        ...(merged ? { merged: true as const } : {}),
-      }
-    },
-
-    async turnWrites() {
-      return requireArtifacts(storage).listTurnWrites({ projectId, turnRunId })
-    },
+    ...stored,
+    warnings: await artifactVersionWarnings(context, prepared, stored),
+    ...(merged ? { merged: true as const } : {}),
   }
 }
 
@@ -304,8 +224,8 @@ async function latestVersionOf(
 }
 
 /**
- * Tells whoever has the canvas or the video open which boards or scenes the turn is changing. The write is stored by
- * now: a broker that refuses only leaves its viewers without the notice.
+ * Tells whoever has the canvas or the video open which boards or scenes the turn is changing. The
+ * write is stored by now: a broker that refuses only leaves its viewers without the notice.
  */
 async function announceAgentBoards(
   host: AgentRunArtifactsHost,
@@ -353,17 +273,17 @@ export async function announceAgentTurnEnded(
   }
 }
 
-interface Publisher {
+interface RunConversation {
   /** The conversation's thread: a child publishes into its parent's. */
   readonly threadId: string
   /** The conversation's owner, who owns what the run creates. */
   readonly owner: Principal
 }
 
-async function readPublisher(
+async function readConversation(
   host: AgentRunArtifactsHost,
   run: AgentRunArtifactsRun
-): Promise<Publisher> {
+): Promise<RunConversation> {
   const { projectId } = host
   const agents = requireAgents(host.storage)
   const thread = await agents.threads.getById({ projectId, id: run.threadId })
