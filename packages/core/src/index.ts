@@ -1076,6 +1076,7 @@ export type {
 } from "./artifacts/queries"
 export type { ArtifactReference } from "./artifacts/references"
 export type { ArtifactShareEntry, ArtifactSharePrincipal } from "./artifacts/sharing"
+export type { ArtifactRestorePointRef, ArtifactVersionRef } from "./artifacts/version-ref"
 export type { VideoExportProgress } from "./artifacts/video/export"
 export type { ArtifactWarning } from "./artifacts/warnings"
 export type { CreateFileDownloadUrlOptions, FileDownloadUrl } from "./blob-storage/download-urls"

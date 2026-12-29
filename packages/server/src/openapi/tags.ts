@@ -248,7 +248,8 @@ export const OPENAPI_TAGS = {
   artifactVersions: {
     name: "Artifact Versions",
     group: "Content",
-    description: "Reading an artifact's versions, their files, and their queries",
+    description:
+      "Reading an artifact's versions and restore points, their files, and their queries, and restoring one",
   },
   artifactRenders: {
     name: "Artifact Renders",
@@ -259,11 +260,6 @@ export const OPENAPI_TAGS = {
     name: "Artifact Comments",
     group: "Content",
     description: "Comments on an artifact",
-  },
-  artifactRestorePoints: {
-    name: "Artifact Restore Points",
-    group: "Content",
-    description: "Earlier states of an artifact, and restoring one",
   },
   artifactState: {
     name: "Artifact State",

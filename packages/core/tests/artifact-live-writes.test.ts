@@ -588,11 +588,11 @@ describe("a canvas's document", () => {
     expect(await x()).toBe(160)
 
     // Restored to revision 1, then that restore undone: each is a change on the same history.
-    await context.sixb.artifacts.restore(id, 1)
+    await context.sixb.artifacts.restore(id, "r1")
     await context.follow(id, live)
     expect(await x()).toBe(0)
     const [undo] = await context.artifacts().listRestorePoints({ projectId: "live-writes", id })
-    await context.sixb.artifacts.restore(id, undo?.revision ?? 0)
+    await context.sixb.artifacts.restore(id, `r${undo?.revision ?? 0}`)
     await context.follow(id, live)
     expect(await x()).toBe(160)
 

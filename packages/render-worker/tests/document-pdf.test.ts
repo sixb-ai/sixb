@@ -12,6 +12,7 @@ import {
   type SandboxFactory,
   SixbHost,
 } from "@sixb/core"
+import { artifactVersionRef } from "@sixb/core/artifacts"
 import { FRAME_CDN_ALLOWLIST } from "@sixb/core/internal/artifacts/frames"
 import { DOCUMENT_PDF_JOB, documentPdfKey } from "@sixb/core/internal/artifacts/publish"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
@@ -136,7 +137,7 @@ function setup(options: { readonly sandboxes?: PrintingSandboxes } = {}) {
     kind: "artifact.pdf" as const,
     payload: {
       artifactId: version.artifactId,
-      version: version.version,
+      version: artifactVersionRef(version),
       renderKey,
       ...(document ? { document } : {}),
     },
@@ -244,6 +245,32 @@ describe("a designed document's PDF, printed by the render worker", () => {
     expect(sandboxes.printed[0]?.html).toContain("<h1>Harbor Co</h1>")
     // Kept under what it printed: the version's own markup has no PDF.
     expect(await sixb.artifacts.pdf(artifact.id, { print: false })).toEqual({ status: "printing" })
+  })
+
+  // Guard proof: read `payload.version` with `getVersion` alone in printDocumentPdf; it then finds
+  // no version 'r2', and prints nothing.
+  test("prints a restore point as it was", async () => {
+    const sandboxes = new PrintingSandboxes(1)
+    const { host, sixb, put, proposal } = setup({ sandboxes })
+    const { artifact } = await proposal()
+    const draft = async (words: string) =>
+      sixb.artifacts.update(artifact.id, {
+        kind: "document",
+        title: "Harbor proposal",
+        files: await put({ "document.html": `<!doctype html><h1>${words}</h1>` }),
+      })
+    await draft("Second draft")
+    // Restoring keeps what it replaces: the second draft, at revision 2.
+    await sixb.artifacts.restore(artifact.id, 1)
+    await draft("Third draft")
+    const worker = new RenderWorker(host)
+    workers.push(worker)
+    await worker.start()
+
+    const printed = sandboxes.destroyedOnce()
+    expect(await sixb.artifacts.pdf(artifact.id, { version: "r2" })).toEqual({ status: "printing" })
+    await printed
+    expect(sandboxes.printed[0]?.html).toContain("Second draft")
   })
 
   test("prints nothing for content that changed since it was asked", async () => {

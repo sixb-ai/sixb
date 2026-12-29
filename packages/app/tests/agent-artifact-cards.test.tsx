@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { GetArtifactVersionResponse } from "@sixb/client"
-import {
-  getArtifactRestorePointQueryKey,
-  getArtifactVersionQueryKey,
-  listArtifactRestorePointsQueryKey,
-} from "@sixb/client/hooks"
+import { getArtifactVersionQueryKey, listArtifactRestorePointsQueryKey } from "@sixb/client/hooks"
 import { parseCsv } from "@sixb/core/artifacts"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
@@ -623,7 +619,7 @@ describe("an artifact a turn revised", () => {
       ],
     })
     queries.setQueryData(
-      getArtifactRestorePointQueryKey({ path: { artifactId, revision: "5" } }),
+      getArtifactVersionQueryKey({ path: { artifactId, version: "r5" } }),
       before
     )
     queries.setQueryData(getArtifactVersionQueryKey({ path: { artifactId, version: "2" } }), after)

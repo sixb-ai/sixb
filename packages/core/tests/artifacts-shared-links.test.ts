@@ -171,6 +171,22 @@ describe("a shared link's guest", () => {
     expect(await alice.artifacts.access(kickoff)).toBe("owner")
   })
 
+  // Guard proof: drop the delegated check from `readVersion` in artifacts/execution.ts; the guest
+  // then reads a draft its host replaced.
+  test("reads each created version, and no restore point", async () => {
+    const { alice, guestOf, document, meetings } = await setup()
+    const kickoff = await document("Kick-off")
+    await meetings.upsert({ properties: { id: "m1", kickoffDoc: artifactRef(kickoff) } })
+    await alice.artifacts.freeze(kickoff)
+    await alice.artifacts.restore(kickoff, 1)
+    expect(await alice.artifacts.getVersion(kickoff, "r2")).toMatchObject({ revision: 2 })
+
+    const { sixb: guest } = await guestOf("m1")
+    expect(await guest.artifacts.getVersion(kickoff, 1)).toMatchObject({ version: 1 })
+    expect(await guest.artifacts.getVersion(kickoff, "r2")).toBeNull()
+    expect(await guest.artifacts.listRestorePoints(kickoff)).toEqual([])
+  })
+
   // A guest has no principal, which every write but a comment needs.
   test("changes nothing it reads", async () => {
     const { deps, guestOf, document, meetings } = await setup()
@@ -187,7 +203,7 @@ describe("a shared link's guest", () => {
 
     expect(await refusal(guest.artifacts.update(kickoff, content))).toBe("read_only")
     expect(await refusal(guest.artifacts.freeze(kickoff))).toBe("not_allowed")
-    expect(await refusal(guest.artifacts.restore(kickoff, 1))).toBe("not_allowed")
+    expect(await refusal(guest.artifacts.restore(kickoff, "r1"))).toBe("not_allowed")
     expect(await refusal(guest.artifacts.state(kickoff).set("seen", true))).toBe("not_allowed")
     expect(await refusal(guest.artifacts.create(content))).toBe("not_allowed")
     expect(await guest.artifacts.delete(kickoff)).toBe(false)

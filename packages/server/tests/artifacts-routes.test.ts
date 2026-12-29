@@ -540,23 +540,26 @@ describe("an artifact's restore points", () => {
         },
       ],
     })
-    expect(await (await call(`${base}/restore-points/1`)).json()).toMatchObject({
+    expect(await (await call(`${base}/versions/r1`)).json()).toMatchObject({
+      version: 1,
       revision: 1,
+      frozen: false,
+      restorePoint: { reason: "turn", createdAt: expect.any(String) },
       entry: "document.md",
       files,
       outline: version.outline,
     })
-    const before = await call(`${base}/restore-points/1/content?path=document.md`)
+    const before = await call(`${base}/versions/r1/content?path=document.md`)
     expect(await before.text()).toBe("# Report\n")
 
-    const stale = await call(`${base}/restore-points/1/restore`, {
+    const stale = await call(`${base}/versions/r1/restore`, {
       method: "POST",
       body: { baseRevision: 1 },
     })
     expect(stale.status).toBe(409)
     expect((await stale.json()).code).toBe("artifact_moved")
 
-    const restored = await call(`${base}/restore-points/1/restore`, {
+    const restored = await call(`${base}/versions/r1/restore`, {
       method: "POST",
       body: { baseRevision: 2 },
     })
@@ -574,19 +577,19 @@ describe("an artifact's restore points", () => {
       [1, "turn"],
     ])
 
-    expect((await call(`${base}/restore-points/9`)).status).toBe(404)
-    expect(await (await call(`${base}/restore-points/9`)).json()).toMatchObject({
+    expect((await call(`${base}/versions/r9`)).status).toBe(404)
+    expect(await (await call(`${base}/versions/r9`)).json()).toMatchObject({
       code: "restore_point_not_found",
     })
-    expect(
-      (await call(`${base}/restore-points/9/restore`, { method: "POST", body: {} })).status
-    ).toBe(404)
-    for (const path of [`${base}/restore-points`, `${base}/restore-points/1`]) {
+    expect((await call(`${base}/versions/r9/restore`, { method: "POST", body: {} })).status).toBe(
+      404
+    )
+    for (const path of [`${base}/restore-points`, `${base}/versions/r1`, `${base}/versions/r9`]) {
       const refused = await call(path, {}, bob)
       expect(refused.status, path).toBe(403)
       expect(await refused.json()).toMatchObject({ code: "not_shared" })
     }
-    const bobRestores = await call(`${base}/restore-points/1/restore`, { method: "POST" }, bob)
+    const bobRestores = await call(`${base}/versions/r1/restore`, { method: "POST" }, bob)
     expect(bobRestores.status).toBe(403)
   })
 })

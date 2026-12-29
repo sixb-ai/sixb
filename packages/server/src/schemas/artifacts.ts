@@ -176,6 +176,12 @@ const ArtifactSchema = z.object({
 
 const ArtifactOriginSchema = z.object({ threadId: z.string(), runId: z.string() })
 
+const RestorePointReasonSchema = z
+  .enum(["turn", "restore", "edit"])
+  .describe(
+    "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
+  )
+
 export const ArtifactVersionSchema = z.object({
   artifactId: z.string(),
   version: z.number().int().positive(),
@@ -200,6 +206,13 @@ export const ArtifactVersionSchema = z.object({
   updatedAt: z.string().describe("When its content was last written"),
   frozenAt: z.string().optional().describe("When it was created, which froze it"),
   frozenBy: PrincipalSchema.optional().describe("Who created it"),
+  restorePoint: z
+    .object({
+      reason: RestorePointReasonSchema,
+      createdAt: z.string().describe("When it was kept"),
+    })
+    .optional()
+    .describe("Set for a restore point: what the artifact held at `revision`, not a version"),
   boardPreviews: z
     .record(z.string(), z.enum(["ready", "pending", "none"]))
     .optional()
@@ -434,8 +447,10 @@ export const ArtifactParamsSchema = z.object({ artifactId: z.string().min(1) })
 export const ArtifactVersionParamsSchema = ArtifactParamsSchema.extend({
   version: z
     .string()
-    .regex(/^(?:latest|[1-9]\d*)$/)
-    .describe('A version number, or "latest"'),
+    .regex(/^(?:latest|r?[1-9]\d{0,8})$/)
+    .describe(
+      'A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found'
+    ),
 })
 
 export const ArtifactVideoStillParamsSchema = ArtifactVersionParamsSchema.extend({
@@ -569,17 +584,19 @@ export const RestoreArtifactBodySchema = z
   .strict()
   .default({})
 
-export const ArtifactRestorePointParamsSchema = ArtifactParamsSchema.extend({
-  revision: z
+export const RestoreArtifactParamsSchema = ArtifactParamsSchema.extend({
+  version: z
     .string()
-    .regex(/^[1-9]\d*$/)
-    .describe("The revision whose content the restore point holds"),
+    .regex(/^r?[1-9]\d{0,8}$/)
+    .describe("What it puts back: a version number, or a restore point as r and its revision"),
 })
 
-/** A restore point without its files: the list a Restore menu shows. */
+/** A restore point without its files, as the history lists it. */
 const ArtifactRestorePointSummarySchema = z.object({
   artifactId: z.string(),
-  revision: RevisionSchema.describe("The revision whose content it holds, which restores it"),
+  revision: RevisionSchema.describe(
+    "The revision whose content it holds: r and it, such as r12, reads and restores it"
+  ),
   version: z.number().int().positive().describe("The version it was taken of"),
   frozen: z
     .boolean()
@@ -590,18 +607,9 @@ const ArtifactRestorePointSummarySchema = z.object({
   author: PrincipalSchema.describe("Who had last written that content"),
   origin: ArtifactOriginSchema.optional(),
   updatedAt: z.string().describe("When that content was written"),
-  reason: z
-    .enum(["turn", "restore"])
-    .describe("Taken before an Agent turn's first write to the artifact, or before a restore"),
+  reason: RestorePointReasonSchema,
   turnRunId: z.string().optional().describe("With turn: the turn's run"),
   createdAt: z.string().describe("When it was taken"),
-})
-
-export const ArtifactRestorePointSchema = ArtifactRestorePointSummarySchema.extend({
-  entry: z.string(),
-  files: z.array(ArtifactFileSchema),
-  outline: ArtifactOutlineSchema,
-  references: z.array(ArtifactReferenceSchema),
 })
 
 export const ArtifactRestorePointListResponseSchema = z.object({

@@ -18,6 +18,7 @@ export {
   unmadeMediaParts,
 } from "../media/media"
 export { artifactQueryName } from "../queries"
+export { readArtifactVersion } from "../version-ref"
 export { VIDEO_ENTRY } from "../video/composition"
 export {
   VIDEO_ENGINE,

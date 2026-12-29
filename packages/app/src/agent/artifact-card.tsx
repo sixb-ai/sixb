@@ -1,6 +1,6 @@
 import {
   getArtifactOptions,
-  getArtifactRestorePointOptions,
+  getArtifactVersionOptions,
   listArtifactRestorePointsOptions,
 } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
@@ -158,7 +158,7 @@ function useTurnChange(
 /** A restore point's content, which never changes; nothing when `revision` is undefined. */
 function useRestorePoint(artifactId: string, revision: number | undefined) {
   return useQuery({
-    ...getArtifactRestorePointOptions({ path: { artifactId, revision: String(revision ?? 0) } }),
+    ...getArtifactVersionOptions({ path: { artifactId, version: `r${revision ?? 1}` } }),
     enabled: revision !== undefined,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,

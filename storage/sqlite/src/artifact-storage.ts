@@ -21,6 +21,7 @@ import {
   parseArtifactVersionRow,
   parseArtifactVideoExportAskRow,
   parseArtifactVideoRenderRow,
+  restorePointRevision,
   storedCommentAnchor,
   turnUndoable,
 } from "@sixb/core/internal/storage"
@@ -111,7 +112,7 @@ const TURN_WRITE_COLUMNS = "artifact_id AS artifactId, created, revision, writes
 
 const FRAME_GRANT_COLUMNS = `
   project_id AS projectId, token_hash AS tokenHash, artifact_id AS artifactId, version,
-  files_digest AS filesDigest, targets, created_at AS createdAt, expires_at AS expiresAt
+  restore_point AS restorePoint, files_digest AS filesDigest, targets, created_at AS createdAt, expires_at AS expiresAt
 `
 
 const STATE_COLUMNS = "key, value, size_bytes AS sizeBytes, updated_at AS updatedAt"
@@ -331,8 +332,12 @@ export class SqliteArtifactStorage implements ArtifactStorage {
       if (!current) throw artifactStorageErrors.notFound(input.artifactId)
       const { artifact } = current
 
-      const point = this.readRestorePoint(input.projectId, input.artifactId, input.revision)
-      if (!point) throw artifactStorageErrors.restorePointNotFound(input.artifactId, input.revision)
+      const point = restorePointRevision(input.from)
+      const restored =
+        point === null
+          ? this.readVersion(input.projectId, input.artifactId, input.from as number)
+          : this.readRestorePoint(input.projectId, input.artifactId, point)
+      if (!restored) throw artifactStorageErrors.restoredNotFound(input.artifactId, input.from)
 
       const latest = this.latestVersion(artifact)
       assertBase(artifact, latest, input.baseRevision)
@@ -343,11 +348,11 @@ export class SqliteArtifactStorage implements ArtifactStorage {
         current,
         latest,
         {
-          title: point.title,
-          entry: point.entry,
-          files: point.files,
-          outline: point.outline,
-          references: point.references,
+          title: restored.title,
+          entry: restored.entry,
+          files: restored.files,
+          outline: restored.outline,
+          references: restored.references,
           author: input.author,
           updatedAt: input.restoredAt,
         },
@@ -507,13 +512,7 @@ export class SqliteArtifactStorage implements ArtifactStorage {
   }
 
   async getVersion(input: GetArtifactVersionInput): Promise<ArtifactVersionRecord | null> {
-    const row = this.db
-      .query(
-        `SELECT ${VERSION_COLUMNS} FROM artifact_versions
-         WHERE project_id = ? AND artifact_id = ? AND version = ?`
-      )
-      .get(input.projectId, input.artifactId, input.version) as Row | null
-    return row ? parseArtifactVersionRow(row) : null
+    return this.readVersion(input.projectId, input.artifactId, input.version)
   }
 
   async listVersions(input: ListArtifactVersionsInput): Promise<ListArtifactVersionsResult> {
@@ -671,15 +670,16 @@ export class SqliteArtifactStorage implements ArtifactStorage {
       this.db
         .query(
           `INSERT INTO artifact_frame_grants
-             (project_id, token_hash, artifact_id, version, files_digest, targets, created_at,
-              expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+             (project_id, token_hash, artifact_id, version, restore_point, files_digest, targets,
+              created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           record.projectId,
           record.tokenHash,
           record.artifactId,
           record.version,
+          record.restorePoint ?? null,
           record.filesDigest,
           JSON.stringify(record.targets),
           record.createdAt.toISOString(),
@@ -1143,15 +1143,25 @@ export class SqliteArtifactStorage implements ArtifactStorage {
   }
 
   private latestVersion(artifact: ArtifactRecord): ArtifactVersionRecord {
+    const latest = this.readVersion(artifact.projectId, artifact.id, artifact.latestVersion)
+    if (!latest) {
+      throw new Error(`[SixbSqliteStorage] Artifact '${artifact.id}' has no latest version.`)
+    }
+    return latest
+  }
+
+  private readVersion(
+    projectId: string,
+    artifactId: string,
+    version: number
+  ): ArtifactVersionRecord | null {
     const row = this.db
       .query(
         `SELECT ${VERSION_COLUMNS} FROM artifact_versions
          WHERE project_id = ? AND artifact_id = ? AND version = ?`
       )
-      .get(artifact.projectId, artifact.id, artifact.latestVersion) as Row | null
-    if (!row)
-      throw new Error(`[SixbSqliteStorage] Artifact '${artifact.id}' has no latest version.`)
-    return parseArtifactVersionRow(row)
+      .get(projectId, artifactId, version) as Row | null
+    return row ? parseArtifactVersionRow(row) : null
   }
 
   private readRestorePoint(

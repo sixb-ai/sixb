@@ -7,6 +7,7 @@ import type {
 import { parseArtifactAddress } from "../address"
 import { CANVAS_FILE } from "../canvas"
 import { ArtifactRequestError } from "../errors"
+import { readArtifactVersion } from "../version-ref"
 import { frameLayout } from "./entries"
 
 /** Path prefix of the route that serves a version's files to its frame. */
@@ -60,6 +61,7 @@ export async function createArtifactFrame(input: {
     tokenHash: hashToken(token),
     artifactId: version.artifactId,
     version: version.version,
+    ...(version.restorePoint ? { restorePoint: version.revision } : {}),
     filesDigest: frameFilesDigest(version),
     targets,
     createdAt,
@@ -121,11 +123,11 @@ export async function resolveArtifactFrame(input: {
     tokenHash: hashToken(input.token),
   })
   if (!grant || grant.expiresAt <= (input.now ?? new Date())) return null
-  const version = await input.storage.getVersion({
-    projectId: input.projectId,
-    artifactId: grant.artifactId,
-    version: grant.version,
-  })
+  const version = await readArtifactVersion(
+    input.storage,
+    { projectId: input.projectId, artifactId: grant.artifactId },
+    grant.restorePoint === undefined ? grant.version : `r${grant.restorePoint}`
+  )
   if (!version || frameFilesDigest(version) !== grant.filesDigest) return null
 
   return frameLayout(version) ? { version, targets: grant.targets } : null

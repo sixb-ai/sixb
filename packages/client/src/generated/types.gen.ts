@@ -23877,6 +23877,19 @@ export type CreateArtifactResponses = {
         id: string
       }
       /**
+       * Set for a restore point: what the artifact held at `revision`, not a version
+       */
+      restorePoint?: {
+        /**
+         * Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent
+         */
+        reason: "turn" | "restore" | "edit"
+        /**
+         * When it was kept
+         */
+        createdAt: string
+      }
+      /**
        * A canvas's boards by id, as reading or publishing the version returns them: ready when its preview is, pending while it is rendered, none when none will come and the board shows its outline
        */
       boardPreviews?: {
@@ -26169,6 +26182,19 @@ export type UpdateArtifactResponses = {
         id: string
       }
       /**
+       * Set for a restore point: what the artifact held at `revision`, not a version
+       */
+      restorePoint?: {
+        /**
+         * Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent
+         */
+        reason: "turn" | "restore" | "edit"
+        /**
+         * When it was kept
+         */
+        createdAt: string
+      }
+      /**
        * A canvas's boards by id, as reading or publishing the version returns them: ready when its preview is, pending while it is rendered, none when none will come and the board shows its outline
        */
       boardPreviews?: {
@@ -26563,6 +26589,19 @@ export type FreezeArtifactVersionResponses = {
       frozenBy?: {
         type: "user" | "serviceAccount" | "system"
         id: string
+      }
+      /**
+       * Set for a restore point: what the artifact held at `revision`, not a version
+       */
+      restorePoint?: {
+        /**
+         * Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent
+         */
+        reason: "turn" | "restore" | "edit"
+        /**
+         * When it was kept
+         */
+        createdAt: string
       }
       /**
        * A canvas's boards by id, as reading or publishing the version returns them: ready when its preview is, pending while it is rendered, none when none will come and the board shows its outline
@@ -27677,7 +27716,7 @@ export type ListArtifactRestorePointsResponses = {
     restorePoints: Array<{
       artifactId: string
       /**
-       * The revision whose content it holds, which restores it
+       * The revision whose content it holds: r and it, such as r12, reads and restores it
        */
       revision: number
       /**
@@ -27705,9 +27744,9 @@ export type ListArtifactRestorePointsResponses = {
        */
       updatedAt: string
       /**
-       * Taken before an Agent turn's first write to the artifact, or before a restore
+       * Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent
        */
-      reason: "turn" | "restore"
+      reason: "turn" | "restore" | "edit"
       /**
        * With turn: the turn's run
        */
@@ -27723,360 +27762,6 @@ export type ListArtifactRestorePointsResponses = {
 export type ListArtifactRestorePointsResponse =
   ListArtifactRestorePointsResponses[keyof ListArtifactRestorePointsResponses]
 
-export type GetArtifactRestorePointData = {
-  body?: never
-  path: {
-    artifactId: string
-    /**
-     * The revision whose content the restore point holds
-     */
-    revision: string
-  }
-  query?: never
-  url: "/api/artifacts/{artifactId}/restore-points/{revision}"
-}
-
-export type GetArtifactRestorePointErrors = {
-  /**
-   * Response for status 403
-   */
-  403: {
-    error: string
-    /**
-     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
-     */
-    code?: string
-    /**
-     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
-     */
-    latest?: {
-      version: number
-      revision: number
-      author: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      frozenBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-    }
-  }
-  /**
-   * Response for status 404
-   */
-  404: {
-    error: string
-    /**
-     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
-     */
-    code?: string
-    /**
-     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
-     */
-    latest?: {
-      version: number
-      revision: number
-      author: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      frozenBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-    }
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-    /**
-     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
-     */
-    code?: string
-    /**
-     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
-     */
-    latest?: {
-      version: number
-      revision: number
-      author: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      frozenBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-    }
-  }
-}
-
-export type GetArtifactRestorePointError =
-  GetArtifactRestorePointErrors[keyof GetArtifactRestorePointErrors]
-
-export type GetArtifactRestorePointResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    artifactId: string
-    /**
-     * The revision whose content it holds, which restores it
-     */
-    revision: number
-    /**
-     * The version it was taken of
-     */
-    version: number
-    /**
-     * Whether that version was already created, and so frozen, when the point was taken: its content is then that version's
-     */
-    frozen: boolean
-    title: string
-    /**
-     * Who had last written that content
-     */
-    author: {
-      type: "user" | "serviceAccount" | "system"
-      id: string
-    }
-    origin?: {
-      threadId: string
-      runId: string
-    }
-    /**
-     * When that content was written
-     */
-    updatedAt: string
-    /**
-     * Taken before an Agent turn's first write to the artifact, or before a restore
-     */
-    reason: "turn" | "restore"
-    /**
-     * With turn: the turn's run
-     */
-    turnRunId?: string
-    /**
-     * When it was taken
-     */
-    createdAt: string
-    entry: string
-    files: Array<{
-      /**
-       * The file's path inside the artifact, such as figures/revenue.svg
-       */
-      path: string
-      file: {
-        blobId: string
-        digest: string
-        sizeBytes: number
-        fileName?: string
-        mediaType?: string
-        logicalPath?: string
-      }
-    }>
-    outline:
-      | {
-          kind: "document"
-          headings: Array<{
-            depth: number
-            text: string
-            slug: string
-          }>
-          /**
-           * html for a designed document, document.html with its own stylesheets
-           */
-          format?: "html"
-          /**
-           * The sheet a designed document's @page rule sets, in CSS pixels: its size and margins
-           */
-          paper?: {
-            width: number
-            height: number
-            margin: {
-              top: number
-              right: number
-              bottom: number
-              left: number
-            }
-          }
-          /**
-           * The object a designed document shows live data of, as <meta name="sixb:object-type"> names its type: the one object of that type that holds the document
-           */
-          holder?: {
-            objectTypeId: string
-            /**
-             * The holder's links its fields read through
-             */
-            links: Array<string>
-          }
-        }
-      | {
-          kind: "sheet"
-          sheets: Array<{
-            name: string
-            /**
-             * The rows of its CSV; none for a live sheet
-             */
-            rows: number
-            columns: Array<string>
-            /**
-             * A live sheet's query, queries/<name>.json, whose rows each reader reads
-             */
-            query?: string
-          }>
-          charts: Array<string>
-        }
-      | {
-          kind: "slides"
-          slides: Array<{
-            title?: string
-          }>
-        }
-      | {
-          kind: "page"
-          title?: string
-        }
-      | {
-          kind: "canvas"
-          items: Array<
-            | {
-                id: string
-                type: "board"
-                title?: string
-                file: string
-                w: number
-                h: number
-                /**
-                 * What the board's preview is a picture of: a board kept as it was keeps it
-                 */
-                renderKey?: string
-              }
-            | {
-                id: string
-                type: "section"
-                title?: string
-              }
-          >
-          /**
-           * The modes each board has a preview in: both, or the one its theme.json pins
-           */
-          themes?: Array<"light" | "dark">
-        }
-      | {
-          kind: "video"
-          /**
-           * The frame's width, in pixels
-           */
-          width: number
-          /**
-           * The frame's height, in pixels
-           */
-          height: number
-          /**
-           * Frames a second
-           */
-          fps: number
-          durationMs: number
-          /**
-           * The instant that shows it before it plays: its root's data-poster
-           */
-          posterMs?: number
-          /**
-           * Its scenes, in the order they start
-           */
-          scenes: Array<{
-            /**
-             * What #<id> names in an address to the scene
-             */
-            id: string
-            /**
-             * Its host's data-label
-             */
-            label?: string
-            startMs: number
-            durationMs: number
-            /**
-             * What the scene renders to: a scene kept as it was keeps its key
-             */
-            renderKey: string
-          }>
-        }
-      | {
-          kind: "file"
-          mediaType: string
-        }
-    references: Array<{
-      address: string
-      as: "embed" | "link"
-      at: string
-      resolvedVersion: number
-    }>
-  }
-}
-
-export type GetArtifactRestorePointResponse =
-  GetArtifactRestorePointResponses[keyof GetArtifactRestorePointResponses]
-
-export type GetArtifactRestorePointFileContentData = {
-  body?: never
-  path: {
-    artifactId: string
-    /**
-     * The revision whose content the restore point holds
-     */
-    revision: string
-  }
-  query: {
-    path: string
-    disposition?: "inline" | "attachment"
-    /**
-     * Client cache key; the route still resolves the current file
-     */
-    v?: string
-  }
-  url: "/api/artifacts/{artifactId}/restore-points/{revision}/content"
-}
-
-export type GetArtifactRestorePointFileContentErrors = {
-  /**
-   * Response for status 400
-   */
-  400: ErrorResponse
-  /**
-   * Response for status 404
-   */
-  404: ErrorResponse
-  /**
-   * Requested byte range is not satisfiable
-   */
-  416: unknown
-  /**
-   * The storage role backing this content is not configured
-   */
-  501: ErrorResponse
-}
-
-export type GetArtifactRestorePointFileContentError =
-  GetArtifactRestorePointFileContentErrors[keyof GetArtifactRestorePointFileContentErrors]
-
-export type GetArtifactRestorePointFileContentResponses = {
-  /**
-   * File content
-   */
-  200: Blob | File
-  /**
-   * Partial file content
-   */
-  206: Blob | File
-}
-
-export type GetArtifactRestorePointFileContentResponse =
-  GetArtifactRestorePointFileContentResponses[keyof GetArtifactRestorePointFileContentResponses]
-
 export type RestoreArtifactData = {
   body: {
     /**
@@ -28087,12 +27772,12 @@ export type RestoreArtifactData = {
   path: {
     artifactId: string
     /**
-     * The revision whose content the restore point holds
+     * What it puts back: a version number, or a restore point as r and its revision
      */
-    revision: string
+    version: string
   }
   query?: never
-  url: "/api/artifacts/{artifactId}/restore-points/{revision}/restore"
+  url: "/api/artifacts/{artifactId}/versions/{version}/restore"
 }
 
 export type RestoreArtifactErrors = {
@@ -28448,6 +28133,19 @@ export type RestoreArtifactResponses = {
         id: string
       }
       /**
+       * Set for a restore point: what the artifact held at `revision`, not a version
+       */
+      restorePoint?: {
+        /**
+         * Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent
+         */
+        reason: "turn" | "restore" | "edit"
+        /**
+         * When it was kept
+         */
+        createdAt: string
+      }
+      /**
        * A canvas's boards by id, as reading or publishing the version returns them: ready when its preview is, pending while it is rendered, none when none will come and the board shows its outline
        */
       boardPreviews?: {
@@ -28472,7 +28170,7 @@ export type CreateArtifactFrameData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -28609,7 +28307,7 @@ export type CheckArtifactVersionData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -28814,7 +28512,7 @@ export type GetArtifactVersionData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29104,6 +28802,19 @@ export type GetArtifactVersionResponses = {
       id: string
     }
     /**
+     * Set for a restore point: what the artifact held at `revision`, not a version
+     */
+    restorePoint?: {
+      /**
+       * Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent
+       */
+      reason: "turn" | "restore" | "edit"
+      /**
+       * When it was kept
+       */
+      createdAt: string
+    }
+    /**
      * A canvas's boards by id, as reading or publishing the version returns them: ready when its preview is, pending while it is rendered, none when none will come and the board shows its outline
      */
     boardPreviews?: {
@@ -29128,7 +28839,7 @@ export type GetArtifactPdfData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29168,7 +28879,7 @@ export type PrintArtifactPdfData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29333,7 +29044,7 @@ export type GetArtifactVideoData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29376,7 +29087,7 @@ export type ExportArtifactVideoData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29558,7 +29269,7 @@ export type GetArtifactVideoStillData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
     /**
@@ -29599,7 +29310,7 @@ export type GetArtifactVideoPosterData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29636,7 +29347,7 @@ export type GetArtifactBoardPreviewData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
     /**
@@ -29706,7 +29417,7 @@ export type GetArtifactQueryData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
     /**
@@ -29757,7 +29468,7 @@ export type GetArtifactFileContentData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29817,7 +29528,7 @@ export type HeadArtifactFileContentData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -29874,7 +29585,7 @@ export type GetArtifactMediaData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -30284,7 +29995,7 @@ export type GetArtifactMediaContentData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }
@@ -30350,7 +30061,7 @@ export type HeadArtifactMediaContentData = {
   path: {
     artifactId: string
     /**
-     * A version number, or "latest"
+     * A version number, "latest", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found
      */
     version: string
   }

@@ -232,12 +232,6 @@ import type {
   GetArtifactQueryErrors,
   GetArtifactQueryResponses,
   GetArtifactResponses,
-  GetArtifactRestorePointData,
-  GetArtifactRestorePointErrors,
-  GetArtifactRestorePointFileContentData,
-  GetArtifactRestorePointFileContentErrors,
-  GetArtifactRestorePointFileContentResponses,
-  GetArtifactRestorePointResponses,
   GetArtifactSharingData,
   GetArtifactSharingErrors,
   GetArtifactSharingResponses,
@@ -4884,7 +4878,7 @@ export const resolveArtifactComment = <ThrowOnError extends boolean = false>(
 /**
  * List an artifact's restore points
  *
- * What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version.
+ * What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.
  */
 export const listArtifactRestorePoints = <ThrowOnError extends boolean = false>(
   options: Options<ListArtifactRestorePointsData, ThrowOnError>
@@ -4903,49 +4897,9 @@ export const listArtifactRestorePoints = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * Get an artifact's restore point
- *
- * Its files, outline, and references, as the latest version held them. Read a file's bytes with GET /api/artifacts/{artifactId}/restore-points/{revision}/content.
- */
-export const getArtifactRestorePoint = <ThrowOnError extends boolean = false>(
-  options: Options<GetArtifactRestorePointData, ThrowOnError>
-) =>
-  (options.client ?? client).get<
-    GetArtifactRestorePointResponses,
-    GetArtifactRestorePointErrors,
-    ThrowOnError
-  >({
-    security: [
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/artifacts/{artifactId}/restore-points/{revision}",
-    ...options,
-  })
-
-/**
- * Get a file of an artifact's restore point
- */
-export const getArtifactRestorePointFileContent = <ThrowOnError extends boolean = false>(
-  options: Options<GetArtifactRestorePointFileContentData, ThrowOnError>
-) =>
-  (options.client ?? client).get<
-    GetArtifactRestorePointFileContentResponses,
-    GetArtifactRestorePointFileContentErrors,
-    ThrowOnError
-  >({
-    security: [
-      { scheme: "bearer", type: "http" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/artifacts/{artifactId}/restore-points/{revision}/content",
-    ...options,
-  })
-
-/**
  * Restore an artifact
  *
- * Puts a restore point's content back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.
+ * Puts the content of a version, or of a restore point, back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.
  */
 export const restoreArtifact = <ThrowOnError extends boolean = false>(
   options: Options<RestoreArtifactData, ThrowOnError>
@@ -4956,7 +4910,7 @@ export const restoreArtifact = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
       { scheme: "bearer", type: "http" },
     ],
-    url: "/api/artifacts/{artifactId}/restore-points/{revision}/restore",
+    url: "/api/artifacts/{artifactId}/versions/{version}/restore",
     ...options,
     headers: {
       "Content-Type": "application/json",

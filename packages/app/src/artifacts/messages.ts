@@ -149,7 +149,7 @@ export const en = {
     noRestorePoints: "Nothing to restore yet",
     restorePointsLoading: "Loading…",
     /** A restore point, by what it was kept before. */
-    restorePoint: (reason: "turn" | "restore"): string =>
+    restorePoint: (reason: "turn" | "restore" | "edit"): string =>
       reason === "turn" ? "Before the agent's turn" : "Before restoring",
     restoreTitle: (point: string, when: string) => `Restore “${point}” · ${when}?`,
     restoreHeld: (title: string, who: string | null) =>

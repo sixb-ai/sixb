@@ -543,7 +543,7 @@ describe("a shared link's guest", () => {
       ["GET", `/api/artifacts/${canvasId}/state`, undefined],
       ["PUT", `/api/artifacts/${canvasId}/state/seen`, { value: true }],
       ["GET", `/api/artifacts/${canvasId}/restore-points`, undefined],
-      ["POST", `/api/artifacts/${canvasId}/restore-points/1/restore`, {}],
+      ["POST", `/api/artifacts/${canvasId}/versions/r1/restore`, {}],
       ["POST", `/api/artifacts/${canvasId}/comments/cmt_x/resolve`, {}],
       ["PATCH", `/api/artifacts/${canvasId}/comments/cmt_x`, { body: "Hm" }],
       ["DELETE", `/api/artifacts/${canvasId}/comments/cmt_x`, undefined],

@@ -379,6 +379,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("145-run-logs", runLogsSql),
     sqliteSql("146-artifact-comment-edits", artifactCommentEditsSql),
     sqliteSql("147-agent-run-uploads", agentRunUploadsSql),
+    sqliteSql("148-artifact-history", artifactHistorySql),
   ],
 })
 
@@ -905,3 +906,4 @@ import artifactCommentEditsSql from "./migrations/146-artifact-comment-edits.sql
   type: "text",
 }
 import agentRunUploadsSql from "./migrations/147-agent-run-uploads.sql" with { type: "text" }
+import artifactHistorySql from "./migrations/148-artifact-history.sql" with { type: "text" }

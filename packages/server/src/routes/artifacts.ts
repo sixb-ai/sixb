@@ -7,11 +7,13 @@ import {
   type ArtifactRecord,
   ArtifactRequestError,
   type ArtifactVersionRecord,
+  type ArtifactVersionRef,
   type FileRef,
   isFileRef,
   type PublishedArtifact,
   type SixbHostView,
 } from "@sixb/core"
+import { parseArtifactVersionRef } from "@sixb/core/artifacts"
 import {
   AgentExecutionLostError,
   type AgentRunArtifactPublish,
@@ -81,8 +83,6 @@ import {
   ArtifactQueryParamsSchema,
   ArtifactResponseSchema,
   ArtifactRestorePointListResponseSchema,
-  ArtifactRestorePointParamsSchema,
-  ArtifactRestorePointSchema,
   ArtifactSharingResponseSchema,
   ArtifactStateParamsSchema,
   ArtifactStateResponseSchema,
@@ -102,6 +102,7 @@ import {
   PublishedArtifactResponseSchema,
   ResolveArtifactCommentBodySchema,
   RestoreArtifactBodySchema,
+  RestoreArtifactParamsSchema,
   RevokeArtifactLinkResponseSchema,
   SetArtifactStateBodySchema,
   SetArtifactStateResponseSchema,
@@ -154,6 +155,14 @@ function versionBody(version: ArtifactVersionRecord) {
     updatedAt: toIsoString(version.updatedAt),
     ...(version.frozenAt ? { frozenAt: toIsoString(version.frozenAt) } : {}),
     ...(version.frozenBy ? { frozenBy: version.frozenBy } : {}),
+    ...(version.restorePoint
+      ? {
+          restorePoint: {
+            reason: version.restorePoint.reason,
+            createdAt: toIsoString(version.restorePoint.createdAt),
+          },
+        }
+      : {}),
   }
 }
 
@@ -331,8 +340,8 @@ async function runTokenOrigin(
   return run?.threadId ? { threadId: run.threadId, runId: run.id } : undefined
 }
 
-function versionParam(value: string): number | "latest" {
-  return value === "latest" ? "latest" : Number(value)
+function versionParam(value: string): ArtifactVersionRef | "latest" {
+  return parseArtifactVersionRef(value) ?? "latest"
 }
 
 function notFound(set: RouteSet) {
@@ -348,10 +357,16 @@ async function refusal(context: unknown, artifactId: string, set: RouteSet) {
   return refusalFor(await requireRequestSixb(context).artifacts.access(artifactId), set)
 }
 
-/** Why a restore point was not found: its artifact is not readable, or keeps no such point. */
-async function restorePointRefusal(context: unknown, artifactId: string, set: RouteSet) {
-  const access = await requireRequestSixb(context).artifacts.access(artifactId)
-  if (access === null || access === "none") return refusalFor(access, set)
+/** Why a read of one version found nothing: as `refusal`, or a restore point no longer kept. */
+async function versionRefusal(context: {
+  readonly params: { readonly artifactId: string; readonly version: string }
+  readonly set: RouteSet
+}) {
+  const { params, set } = context
+  const access = await requireRequestSixb(context).artifacts.access(params.artifactId)
+  if (access === null || access === "none" || !params.version.startsWith("r")) {
+    return refusalFor(access, set)
+  }
 
   set.status = 404
   return { error: "Restore point not found", code: "restore_point_not_found" as const }
@@ -499,7 +514,7 @@ async function artifactFileContentResponse(
       context.params.artifactId,
       versionParam(context.params.version)
     )
-    if (!version) return await refusal(context, context.params.artifactId, context.set)
+    if (!version) return await versionRefusal(context)
 
     const file = version.files.find((candidate) => candidate.path === query.path)
     const response =
@@ -509,48 +524,6 @@ async function artifactFileContentResponse(
         fileRef: file.file,
         disposition: query.disposition,
         head: options.head,
-        request: context.request,
-      }))
-    if (!response) {
-      context.set.status = 404
-      return { error: "File not found" }
-    }
-    return response
-  } catch (error) {
-    if (error instanceof ZodError) {
-      context.set.status = 400
-      return { error: "Invalid file content query" }
-    }
-    return handleArtifactRouteError(error, context.set)
-  }
-}
-
-/** A file of a restore point, to whoever reads its artifact. */
-async function restorePointFileContentResponse(
-  host: SixbHostView,
-  context: {
-    readonly params: { readonly artifactId: string; readonly revision: string }
-    readonly query: unknown
-    readonly request: Request
-    readonly set: RouteSet
-  }
-) {
-  try {
-    const query = FileContentQuerySchema.parse(context.query)
-    const { artifactId } = context.params
-    const point = await requireRequestSixb(context).artifacts.getRestorePoint(
-      artifactId,
-      Number(context.params.revision)
-    )
-    if (!point) return await restorePointRefusal(context, artifactId, context.set)
-
-    const file = point.files.find((candidate) => candidate.path === query.path)
-    const response =
-      file &&
-      (await createFileContentResponse({
-        blobStorage: host.blobStorage,
-        fileRef: file.file,
-        disposition: query.disposition,
         request: context.request,
       }))
     if (!response) {
@@ -590,7 +563,7 @@ async function artifactBoardPreviewResponse(
     const number = versionParam(context.params.version)
 
     const version = await requireRequestSixb(context).artifacts.getVersion(artifactId, number)
-    if (!version) return await refusal(context, artifactId, context.set)
+    if (!version) return await versionRefusal(context)
     if (!seesBoardPreviews(context, version)) {
       context.set.status = 404
       context.set.headers["cache-control"] = "no-store"
@@ -662,7 +635,7 @@ async function artifactPdfResponse(
     const number = versionParam(context.params.version)
     const sixb = requireRequestSixb(context)
     const version = await sixb.artifacts.getVersion(artifactId, number)
-    if (!version) return await refusal(context, artifactId, context.set)
+    if (!version) return await versionRefusal(context)
 
     // As the caller reads it: a document that shows live data prints their values, which the key
     // its POST answered with names.
@@ -711,7 +684,7 @@ async function artifactVideoResponse(
     const number = versionParam(context.params.version)
     const sixb = requireRequestSixb(context)
     const version = await sixb.artifacts.getVersion(artifactId, number)
-    if (!version) return await refusal(context, artifactId, context.set)
+    if (!version) return await versionRefusal(context)
 
     // As the caller reads it: what its addresses resolve to is theirs.
     const video = await sixb.artifacts.video(artifactId, { version: number, render: false })
@@ -756,7 +729,7 @@ async function artifactVideoStillResponse(
     const { artifactId, scene: id } = context.params
     const number = versionParam(context.params.version)
     const version = await requireRequestSixb(context).artifacts.getVersion(artifactId, number)
-    if (!version) return await refusal(context, artifactId, context.set)
+    if (!version) return await versionRefusal(context)
 
     const { outline } = version
     let wanted: Pick<VideoStill, "key" | "scene"> | undefined
@@ -801,14 +774,14 @@ async function artifactVideoStillResponse(
  * What is derived of a media, as clients read it: each part's file as the URL that serves it,
  * which names the original's bytes, so what it serves never changes.
  */
-function mediaBody(artifactId: string, media: ArtifactMedia) {
+function mediaBody(artifactId: string, version: string, media: ArtifactMedia) {
   const url = (part: string) => {
     const query = new URLSearchParams({
       path: media.path,
       part,
       v: media.file.digest.replace(/^sha256:/, "").slice(0, 16),
     })
-    return `/api/artifacts/${encodeURIComponent(artifactId)}/versions/${media.version}/media/content?${query}`
+    return `/api/artifacts/${encodeURIComponent(artifactId)}/versions/${version === "latest" ? media.version : version}/media/content?${query}`
   }
   const served = <T extends { readonly file: FileRef }>(
     part: string,
@@ -861,7 +834,7 @@ async function artifactMediaContentResponse(
       path: query.path,
       derive: false,
     })
-    if (!media) return await refusal(context, artifactId, context.set)
+    if (!media) return await versionRefusal(context)
 
     const part = media.parts[query.part]
     const response =
@@ -1761,77 +1734,22 @@ export function registerArtifactRoutes(
         detail: {
           summary: "List an artifact's restore points",
           description:
-            "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version.",
-          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
+            "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.",
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "listArtifactRestorePoints",
           security: accessTokenSecurityRequirement("listArtifactRestorePoints"),
         },
       }
     )
-    .get(
-      "/api/artifacts/:artifactId/restore-points/:revision",
-      async (context) => {
-        try {
-          const { artifactId, revision } = context.params
-          const point = await requireRequestSixb(context).artifacts.getRestorePoint(
-            artifactId,
-            Number(revision)
-          )
-          if (!point) return await restorePointRefusal(context, artifactId, context.set)
-
-          return ArtifactRestorePointSchema.parse({
-            ...restorePointSummary(point),
-            entry: point.entry,
-            files: point.files,
-            outline: point.outline,
-            references: point.references,
-          })
-        } catch (error) {
-          return handleArtifactRouteError(error, context.set)
-        }
-      },
-      {
-        params: ArtifactRestorePointParamsSchema,
-        response: {
-          200: ArtifactRestorePointSchema,
-          403: ArtifactErrorResponseSchema,
-          404: ArtifactErrorResponseSchema,
-          501: ArtifactErrorResponseSchema,
-        },
-        detail: {
-          summary: "Get an artifact's restore point",
-          description:
-            "Its files, outline, and references, as the latest version held them. Read a file's bytes with GET /api/artifacts/{artifactId}/restore-points/{revision}/content.",
-          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
-          operationId: "getArtifactRestorePoint",
-          security: accessTokenSecurityRequirement("getArtifactRestorePoint"),
-        },
-      }
-    )
-    .get(
-      "/api/artifacts/:artifactId/restore-points/:revision/content",
-      async (context) => restorePointFileContentResponse(host, context),
-      {
-        params: ArtifactRestorePointParamsSchema,
-        query: FileContentQuerySchema,
-        detail: {
-          summary: "Get a file of an artifact's restore point",
-          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
-          operationId: "getArtifactRestorePointFileContent",
-          security: accessTokenSecurityRequirement("getArtifactRestorePointFileContent"),
-          responses: fileContentGetResponses({ optionalStorage: true }),
-        },
-      }
-    )
     .post(
-      "/api/artifacts/:artifactId/restore-points/:revision/restore",
+      "/api/artifacts/:artifactId/versions/:version/restore",
       async (context) => {
         try {
           const body = RestoreArtifactBodySchema.parse(context.body ?? {})
-          const { artifactId, revision } = context.params
+          const { artifactId, version } = context.params
           const restored = await requireRequestSixb(context).artifacts.restore(
             artifactId,
-            Number(revision),
+            parseArtifactVersionRef(version) as ArtifactVersionRef,
             body.baseRevision === undefined ? {} : { baseRevision: body.baseRevision }
           )
           return await serializeChange(host, restored)
@@ -1840,7 +1758,7 @@ export function registerArtifactRoutes(
         }
       },
       {
-        params: ArtifactRestorePointParamsSchema,
+        params: RestoreArtifactParamsSchema,
         body: RestoreArtifactBodySchema,
         response: {
           200: ArtifactChangeResponseSchema,
@@ -1853,8 +1771,8 @@ export function registerArtifactRoutes(
         detail: {
           summary: "Restore an artifact",
           description:
-            "Puts a restore point's content back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.",
-          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
+            "Puts the content of a version, or of a restore point, back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.",
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "restoreArtifact",
           security: accessTokenSecurityRequirement("restoreArtifact"),
         },
@@ -1873,7 +1791,7 @@ export function registerArtifactRoutes(
             versionParam(context.params.version)
           )
           if (!storage) return notFound(context.set)
-          if (!version) return await refusal(context, context.params.artifactId, context.set)
+          if (!version) return await versionRefusal(context)
           // Any kind but a deck is refused as `artifact_kind_mismatch`.
           const frame = await createArtifactFrame({
             projectId: host.id,
@@ -1920,7 +1838,7 @@ export function registerArtifactRoutes(
             versionParam(context.params.version)
           )
           if (!storage) return notFound(context.set)
-          if (!version) return await refusal(context, artifactId, context.set)
+          if (!version) return await versionRefusal(context)
 
           const check = await prepareArtifactCheck({
             projectId: host.id,
@@ -1964,7 +1882,7 @@ export function registerArtifactRoutes(
             context.params.artifactId,
             versionParam(context.params.version)
           )
-          if (!version) return await refusal(context, context.params.artifactId, context.set)
+          if (!version) return await versionRefusal(context)
 
           return ArtifactVersionSchema.parse(
             await versionResponse(host, version, {
@@ -2002,7 +1920,7 @@ export function registerArtifactRoutes(
             retry: context.query.retry === "true",
             ...(context.query.key ? { key: context.query.key } : {}),
           })
-          if (!pdf) return await refusal(context, artifactId, context.set)
+          if (!pdf) return await versionRefusal(context)
           if (pdf.status !== "ready") return pdf
           const { file: _file, ...ready } = pdf
           return ready
@@ -2065,7 +1983,7 @@ export function registerArtifactRoutes(
             retry: context.query.retry === "true",
             render: context.query.render !== "false",
           })
-          if (!video) return await refusal(context, artifactId, context.set)
+          if (!video) return await versionRefusal(context)
           if (video.status !== "ready") return video
           const { file: _file, ...ready } = video
           return ready
@@ -2208,7 +2126,7 @@ export function registerArtifactRoutes(
           const result = await requireRequestSixb(context).artifacts.query(artifactId, name, {
             version: versionParam(version),
           })
-          if (!result) return await refusal(context, artifactId, context.set)
+          if (!result) return await versionRefusal(context)
 
           // Typed by the ArtifactQueryResponse component, as the query route types its rows.
           return serializeArtifactQueryResult(result)
@@ -2293,11 +2211,13 @@ export function registerArtifactRoutes(
             path: context.query.path,
             retry: context.query.retry === "true",
           })
-          if (!media) return await refusal(context, artifactId, context.set)
+          if (!media) return await versionRefusal(context)
 
           // Pending parts are derived in a moment: nothing may keep this answer for long.
           context.set.headers["cache-control"] = "private, no-cache"
-          return ArtifactMediaResponseSchema.parse(mediaBody(artifactId, media))
+          return ArtifactMediaResponseSchema.parse(
+            mediaBody(artifactId, context.params.version, media)
+          )
         } catch (error) {
           return handleArtifactRouteError(error, context.set)
         }

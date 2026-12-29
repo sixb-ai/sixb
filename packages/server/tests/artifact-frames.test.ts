@@ -137,9 +137,9 @@ async function freeze({ app }: Fixture, as: Session, artifactId: string, baseRev
   expect(response.status).toBe(200)
 }
 
-async function mint({ app }: Fixture, as: Session, artifactId: string) {
+async function mint({ app }: Fixture, as: Session, artifactId: string, version = "1") {
   return app.fetch(
-    new Request(url(`/api/artifacts/${artifactId}/versions/1/frame`), {
+    new Request(url(`/api/artifacts/${artifactId}/versions/${version}/frame`), {
       method: "POST",
       headers: as.mutationHeaders,
     })
@@ -424,6 +424,41 @@ describe("a deck's frame", () => {
 
     await rewrite(fixture, alice, id, "canvas", await files(200, "Hello"))
     expect((await board()).status).toBe(404)
+  })
+
+  // Guard proof: leave `restorePoint` out of the grant in createArtifactFrame; the link then serves
+  // the version the restore point was taken of, whose files differ, and finds nothing.
+  test("serves a restore point as it was, while the version it was taken of changes", async () => {
+    const fixture = createApp()
+    const alice = await session(fixture.storage, "alice")
+    const page = async (words: string) => [
+      await fixture.put("index.html", `<!doctype html><body><p>${words}</p></body>`, "text/html"),
+    ]
+    const { artifact } = await publish(fixture, alice, "page", await page("First"))
+    await freeze(fixture, alice, artifact.id, 1)
+    await rewrite(fixture, alice, artifact.id, "page", await page("Second"))
+    // Restoring version 1 keeps what it replaces, revision 3, as a restore point.
+    const restored = await fixture.app.fetch(
+      new Request(url(`/api/artifacts/${artifact.id}/versions/1/restore`), {
+        method: "POST",
+        headers: alice.mutationHeaders,
+        body: JSON.stringify({ baseRevision: 3 }),
+      })
+    )
+    expect(await restored.json()).toMatchObject({ version: { version: 2, revision: 4 } })
+
+    const { path } = (await (await mint(fixture, alice, artifact.id, "r3")).json()) as {
+      path: string
+    }
+    const served = () => fixture.app.fetch(new Request(url(`${path}index.html`)))
+    expect(await (await served()).text()).toContain("<p>Second</p>")
+
+    await rewrite(fixture, alice, artifact.id, "page", await page("Third"))
+    expect(await (await served()).text()).toContain("<p>Second</p>")
+
+    const gone = await mint(fixture, alice, artifact.id, "r9")
+    expect(gone.status).toBe(404)
+    expect(await gone.json()).toMatchObject({ code: "restore_point_not_found" })
   })
 
   test("serves the version's files, and nothing else, under its policy", async () => {
