@@ -153,6 +153,7 @@ export {
   type AgentApprovalCaller,
   type AgentApprovalCallSummary,
   type AgentApprovalOutcomePart,
+  type AgentArtifactsPart,
   type AgentChildQuestionsPart,
   type AgentContextPartBytes,
   type AgentContextPartName,
@@ -166,6 +167,7 @@ export {
   type AgentMessagePartType,
   type AgentMessageRole,
   type AgentProviderStatePart,
+  type AgentPublishedArtifact,
   type AgentReasoningPart,
   type AgentStepRequestSize,
   type AgentStepStartPart,
@@ -217,7 +219,7 @@ export {
   repairAgentInboxes,
 } from "./run-after-finish"
 export type { AgentRunArtifactPublish } from "./run-artifacts"
-export { publishRunArtifact } from "./run-artifacts"
+export { publishRunArtifact, readTurnArtifacts } from "./run-artifacts"
 export {
   AgentExecutionLostError,
   AgentRunRefusedError,

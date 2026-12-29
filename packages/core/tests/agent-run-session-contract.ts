@@ -478,6 +478,65 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       session.close()
     })
 
+    // Guard proof: drop withTurnArtifacts from `finish`; the conversation, read again, no longer
+    // shows what the turn published.
+    test("saves what the turn published with its last reply", async () => {
+      const { host, storage, run } = await seedAgentRun()
+      const session = await claim(host, { run, leaseExpiresAt: LEASE })
+      if (!session) throw new Error("Expected the run to be claimed.")
+      const owner = { type: "user", id: "user-1" } as const
+      const at = new Date("2026-12-29T09:00:00.000Z")
+      const publish = (id: string, title: string, createdAt: Date) =>
+        storage.artifacts.create({
+          projectId: PROJECT_ID,
+          id,
+          kind: "document",
+          owner,
+          turnRunId: run.id,
+          version: {
+            title,
+            entry: "document.md",
+            files: [],
+            outline: { kind: "document", headings: [] },
+            references: [],
+            author: owner,
+            origin: { threadId: run.threadId, runId: run.id },
+            updatedAt: createdAt,
+          },
+        })
+      await publish("art_second0000", "Board brief", new Date(at.getTime() + 1000))
+      await publish("art_third00000", "Q3 review", at)
+
+      const reply = (id: string, text: string) => ({
+        id,
+        projectId: PROJECT_ID,
+        threadId: run.threadId,
+        runId: run.id,
+        role: "assistant" as const,
+        parts: [{ type: "text" as const, text }],
+      })
+      await session.finish({ status: "succeeded", finishReason: "stop" }, [
+        reply("message-first", "Writing both."),
+        reply("message-last", "Both are ready."),
+      ])
+
+      const parts = async (id: string) =>
+        (await storage.agents.messages.getById({ projectId: PROJECT_ID, id }))?.parts
+      expect(await parts("message-first")).toEqual([{ type: "text", text: "Writing both." }])
+      const written = { kind: "document", version: 1, revision: 1, created: true } as const
+      expect(await parts("message-last")).toEqual([
+        { type: "text", text: "Both are ready." },
+        {
+          type: "artifacts",
+          artifacts: [
+            { ...written, artifactId: "art_third00000", title: "Q3 review" },
+            { ...written, artifactId: "art_second0000", title: "Board brief" },
+          ],
+        },
+      ])
+      session.close()
+    })
+
     // Guard proof: return the recorded model from AgentRunSession.models without
     // measuringAgentContextTokenRates; the next run on the model starts from the default again.
     test("records what each call measured of its model, for the next run's plan", async () => {

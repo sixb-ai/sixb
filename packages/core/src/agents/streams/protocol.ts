@@ -1,3 +1,4 @@
+import { ARTIFACT_KINDS, type ArtifactKind } from "../../artifacts/kinds"
 import type { Principal } from "../../auth"
 import type { Broker, BrokerStreamDefinition } from "../../broker"
 import { parseSixbFailure } from "../../errors/internal"
@@ -14,7 +15,7 @@ import {
   type AgentRunRecord,
   type ConversationAgentRunRecord,
 } from "../../storage/agents/types"
-import type { AgentMessagePart } from "../message"
+import type { AgentMessagePart, AgentPublishedArtifact } from "../message"
 
 export const AGENT_RUN_STREAM_SCHEMA_VERSION = 1 as const
 export const DEFAULT_AGENT_RUN_STREAM_RETENTION = {
@@ -500,6 +501,14 @@ export type AgentRunStreamEvent =
     })
   | (AgentRunStreamEventBase & {
       /**
+       * The turn, or one of its sub-agents, published an artifact: sent once it is stored, before
+       * the command that published it checks it and ends.
+       */
+      readonly type: "agent.artifact.published"
+      readonly artifact: AgentPublishedArtifact
+    })
+  | (AgentRunStreamEventBase & {
+      /**
        * The turn's finished steps, as the chunks that rebuild them. Never a live record: the server
        * sends it first to a reader who opens the turn late, and that reader then skips the live
        * records it covers. It replaces whatever the reader rebuilt before.
@@ -510,6 +519,8 @@ export type AgentRunStreamEvent =
       readonly chunks: readonly ModelUiChunk[]
       /** What the turn read from its inbox in those steps, each after the first `at` chunks. */
       readonly reads?: readonly AgentRunStepsRead[]
+      /** What the turn published so far, which the live stream may no longer hold. */
+      readonly artifacts?: readonly AgentPublishedArtifact[]
     })
   | (AgentRunStreamEventBase & {
       readonly type: "agent.message.finalized"
@@ -616,6 +627,8 @@ export function isAgentRunStreamEvent(value: unknown): value is AgentRunStreamEv
         value.messages.every(isAgentInboxReadMessage) &&
         (value.afterChunkIndex === undefined || Number.isInteger(value.afterChunkIndex))
       )
+    case "agent.artifact.published":
+      return isAgentPublishedArtifact(value.artifact)
     case "agent.ui.steps":
       // As for one chunk: steps holding a chunk this reader does not know are skipped whole.
       return (
@@ -623,7 +636,9 @@ export function isAgentRunStreamEvent(value: unknown): value is AgentRunStreamEv
         Array.isArray(value.chunks) &&
         value.chunks.every(isModelUiChunk) &&
         (value.reads === undefined ||
-          (Array.isArray(value.reads) && value.reads.every(isAgentRunStepsRead)))
+          (Array.isArray(value.reads) && value.reads.every(isAgentRunStepsRead))) &&
+        (value.artifacts === undefined ||
+          (Array.isArray(value.artifacts) && value.artifacts.every(isAgentPublishedArtifact)))
       )
     case "agent.message.finalized":
       return typeof value.messageId === "string"
@@ -660,6 +675,18 @@ function isAgentRunStepsRead(value: unknown): value is AgentRunStepsRead {
     Array.isArray(value.messages) &&
     value.messages.length > 0 &&
     value.messages.every(isAgentInboxReadMessage)
+  )
+}
+
+function isAgentPublishedArtifact(value: unknown): value is AgentPublishedArtifact {
+  return (
+    isPlainRecord(value) &&
+    typeof value.artifactId === "string" &&
+    ARTIFACT_KINDS.includes(value.kind as ArtifactKind) &&
+    typeof value.title === "string" &&
+    Number.isInteger(value.version) &&
+    Number.isInteger(value.revision) &&
+    typeof value.created === "boolean"
   )
 }
 
@@ -704,6 +731,8 @@ export function agentRunStreamIdempotencyKey(event: AgentRunStreamEvent): string
       return `${event.runId}:${event.attempt}:chunk:${event.chunkIndex}`
     case "agent.inbox.read":
       return `${event.runId}:${event.attempt}:inbox:${event.messages.map((message) => message.id).join(",")}:read`
+    case "agent.artifact.published":
+      return `${event.runId}:${event.attempt}:artifact:${event.artifact.artifactId}:${event.artifact.revision}:published`
     case "agent.ui.steps":
       return `${event.runId}:${event.attempt}:steps:${event.throughChunkIndex}`
     case "agent.message.finalized":
@@ -718,14 +747,20 @@ export function agentRunStreamIdempotencyKey(event: AgentRunStreamEvent): string
  * Used where a terminal transition happens outside the worker (e.g. cancelling a queued run).
  */
 export async function publishAgentRunFinished(broker: Broker, run: AgentRunRecord): Promise<void> {
-  const event = agentRunFinishedEvent(run)
-  await broker.ensureStream({
-    projectId: run.projectId,
-    stream: agentRunStreamDefinition(run.id),
-  })
+  await appendAgentRunEvent(broker, agentRunFinishedEvent(run))
+  if (run.kind === "conversation") await publishAgentRunActivity(broker, run)
+}
+
+/** Append one event to its run's stream from outside the run's own sink, ensuring the stream. */
+export async function appendAgentRunEvent(
+  broker: Pick<Broker, "ensureStream" | "append">,
+  event: AgentRunStreamEvent
+): Promise<void> {
+  const { projectId, runId } = event
+  await broker.ensureStream({ projectId, stream: agentRunStreamDefinition(runId) })
   await broker.append({
-    projectId: run.projectId,
-    streamId: agentRunStreamId(run.id),
+    projectId,
+    streamId: agentRunStreamId(runId),
     records: [
       {
         name: event.type,
@@ -736,5 +771,4 @@ export async function publishAgentRunFinished(broker: Broker, run: AgentRunRecor
       },
     ],
   })
-  if (run.kind === "conversation") await publishAgentRunActivity(broker, run)
 }

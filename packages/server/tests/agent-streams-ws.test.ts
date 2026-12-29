@@ -564,6 +564,25 @@ describe("a turn opened late", () => {
         }
       }
 
+      // What it published, told once in the part of the stream that is gone.
+      const owner = { type: "user", id: "user-1" } as const
+      await sixb.storage.artifacts?.create({
+        projectId,
+        id: "art_review0001",
+        kind: "document",
+        owner,
+        turnRunId: lateRunId,
+        version: {
+          title: "Q3 review",
+          entry: "document.md",
+          files: [],
+          outline: { kind: "document", headings: [] },
+          references: [],
+          author: owner,
+          updatedAt: new Date("2026-12-29T09:00:00.000Z"),
+        },
+      })
+
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
       try {
         expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
@@ -582,7 +601,13 @@ describe("a turn opened late", () => {
         expect(subscribed).toEqual({ type: "subscribed", runId: lateRunId, afterCursor: null })
         expect(steps).toMatchObject({
           type: "run.steps",
-          event: { type: "agent.ui.steps", runId: lateRunId, attempt: 1, throughChunkIndex: 5_001 },
+          event: {
+            type: "agent.ui.steps",
+            runId: lateRunId,
+            attempt: 1,
+            throughChunkIndex: 5_001,
+            artifacts: [{ artifactId: "art_review0001", title: "Q3 review", created: true }],
+          },
         })
         const records = rest.filter((message) => message.type === "record")
         const live = records.map(

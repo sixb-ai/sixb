@@ -25,10 +25,13 @@ import type { Storage, StorageTransaction } from "../storage"
 import type { AgentStorage, ConversationAgentRunRecord, SubagentRunRecord } from "../storage/agents"
 import type {
   ArtifactFile,
+  ArtifactRecord,
   ArtifactStorage,
   ArtifactVersionRecord,
 } from "../storage/artifacts/types"
+import type { AgentPublishedArtifact } from "./message"
 import { assertAgentRunOwned } from "./run-fence"
+import { agentRunStreamEventBase, appendAgentRunEvent } from "./streams/internal"
 import { conversationThreadId } from "./thread-access"
 
 // A run's artifacts are its conversation's: what it publishes, with `sixb artifacts publish` in its
@@ -58,7 +61,7 @@ export type AgentRunArtifactPublish = {
 export interface AgentRunArtifactsHost {
   readonly projectId: string
   readonly storage: Storage
-  /** Where the turn's presence on a canvas it writes goes, for whoever has it open. */
+  /** Where what the turn publishes goes live, for whoever follows it or has the artifact open. */
   readonly broker: Pick<Broker, "ensureStream" | "append">
 }
 
@@ -199,6 +202,7 @@ export async function publishRunArtifact(
           )),
           merged: false,
         }
+  await announcePublished(host, turnRunId, stored.version.artifactId)
   if (announces) await announceAgentBoards(host, turnRunId, before, stored.version)
 
   // The render worker pictures what the boards miss, with their queries answered now, as the
@@ -209,6 +213,83 @@ export async function publishRunArtifact(
     ...stored,
     warnings: await artifactVersionWarnings(context, prepared, stored),
     ...(merged ? { merged: true as const } : {}),
+  }
+}
+
+/**
+ * The artifacts a turn published, its sub-agents' publishes among them, each as the turn last wrote
+ * it: the ones it created in the order it did, among the others by their last write.
+ */
+export async function readTurnArtifacts(
+  storage: ArtifactStorage,
+  turn: { readonly projectId: string; readonly turnRunId: string }
+): Promise<AgentPublishedArtifact[]> {
+  const { projectId } = turn
+  const writes = await storage.listTurnWrites(turn)
+  const published = await Promise.all(
+    writes.map(async ({ artifactId, created, revision }) => {
+      const artifact = await storage.get({ projectId, id: artifactId })
+      const written = artifact && (await versionAtRevision(storage, artifact, revision))
+      // Deleted since it was written.
+      if (!artifact || !written) return []
+
+      const { kind } = artifact
+      const { title, version } = written
+      return [
+        {
+          at: created ? artifact.createdAt : written.updatedAt,
+          artifact: { artifactId, kind, title, version, revision, created },
+        },
+      ]
+    })
+  )
+  return published
+    .flat()
+    .sort((left, right) => left.at.getTime() - right.at.getTime())
+    .map(({ artifact }) => artifact)
+}
+
+/** The version a write left at `revision`: the latest, unless someone opened another since. */
+async function versionAtRevision(
+  storage: ArtifactStorage,
+  artifact: ArtifactRecord,
+  revision: number
+): Promise<ArtifactVersionRecord | null> {
+  const read = (version: number) =>
+    storage.getVersion({ projectId: artifact.projectId, artifactId: artifact.id, version })
+
+  let written = await read(artifact.latestVersion)
+  while (written && written.version > 1) {
+    const earlier = await read(written.version - 1)
+    if (!earlier || earlier.revision < revision) break
+    written = earlier
+  }
+  return written
+}
+
+/**
+ * Tells whoever follows the turn what it just published. The write is stored by now: a broker that
+ * refuses only leaves them without it until the turn's reply, which holds it too.
+ */
+async function announcePublished(
+  host: AgentRunArtifactsHost,
+  turnRunId: string,
+  artifactId: string
+): Promise<void> {
+  const { projectId, storage, broker } = host
+  try {
+    const turn = await requireAgents(storage).runs.getById({ projectId, id: turnRunId })
+    const published = await readTurnArtifacts(requireArtifacts(storage), { projectId, turnRunId })
+    const artifact = published.find((each) => each.artifactId === artifactId)
+    if (!turn || !artifact) return
+
+    await appendAgentRunEvent(broker, {
+      ...agentRunStreamEventBase(turn),
+      type: "agent.artifact.published",
+      artifact,
+    })
+  } catch (error) {
+    console.warn(`[Sixb] Could not tell who follows turn '${turnRunId}' what it published:`, error)
   }
 }
 

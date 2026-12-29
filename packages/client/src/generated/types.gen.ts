@@ -11146,6 +11146,17 @@ export type GetWorkflowAgentNodeExecutionResponses = {
             text: string
           }>
         }
+      | {
+          type: "artifacts"
+          artifacts: Array<{
+            artifactId: string
+            kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+            title: string
+            version: number
+            revision: number
+            created: boolean
+          }>
+        }
     >
     diagnostics?: Array<
       | string
@@ -16510,6 +16521,17 @@ export type ListAgentThreadMessagesResponses = {
               text: string
             }>
           }
+        | {
+            type: "artifacts"
+            artifacts: Array<{
+              artifactId: string
+              kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+              title: string
+              version: number
+              revision: number
+              created: boolean
+            }>
+          }
       >
       annotations: Array<{
         code: "step_limit_reached" | "output_limit_reached" | "workspace_not_saved"
@@ -17223,6 +17245,17 @@ export type PostAgentThreadMessageResponses = {
               text: string
             }>
           }
+        | {
+            type: "artifacts"
+            artifacts: Array<{
+              artifactId: string
+              kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+              title: string
+              version: number
+              revision: number
+              created: boolean
+            }>
+          }
       >
       spec?: {
         model?: {
@@ -17782,6 +17815,17 @@ export type ListAgentThreadInboxResponses = {
               text: string
             }>
           }
+        | {
+            type: "artifacts"
+            artifacts: Array<{
+              artifactId: string
+              kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+              title: string
+              version: number
+              revision: number
+              created: boolean
+            }>
+          }
       >
       spec?: {
         model?: {
@@ -18329,6 +18373,17 @@ export type UpdateAgentThreadInboxItemResponses = {
               id: string
               key: string
               text: string
+            }>
+          }
+        | {
+            type: "artifacts"
+            artifacts: Array<{
+              artifactId: string
+              kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+              title: string
+              version: number
+              revision: number
+              created: boolean
             }>
           }
       >
@@ -19029,6 +19084,17 @@ export type EditAgentThreadMessageResponses = {
               id: string
               key: string
               text: string
+            }>
+          }
+        | {
+            type: "artifacts"
+            artifacts: Array<{
+              artifactId: string
+              kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+              title: string
+              version: number
+              revision: number
+              created: boolean
             }>
           }
       >
@@ -22585,6 +22651,17 @@ export type ListObservedAgentThreadMessagesResponses = {
               id: string
               key: string
               text: string
+            }>
+          }
+        | {
+            type: "artifacts"
+            artifacts: Array<{
+              artifactId: string
+              kind: "document" | "sheet" | "slides" | "page" | "canvas" | "video" | "file"
+              title: string
+              version: number
+              revision: number
+              created: boolean
             }>
           }
       >

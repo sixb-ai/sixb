@@ -371,6 +371,9 @@ function measureMessage(
       case "child-questions":
         addBytes(size, "messages", utf8Bytes(childQuestionsInstruction(part)))
         break
+      // For the reader: the model never reads it.
+      case "artifacts":
+        break
       case "context":
         addBytes(size, "messages", utf8Bytes(stableJsonStringify(part.context)))
         break

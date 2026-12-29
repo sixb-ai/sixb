@@ -6,6 +6,7 @@ import {
   isAgentActivityEvent,
 } from "@sixb/core/agents/streams"
 import { BrokerCursorExpiredError, type BrokerRecord } from "@sixb/core/broker"
+import { readTurnArtifacts } from "@sixb/core/internal/agents"
 import {
   agentActivityStreamDefinition,
   agentRunStreamDefinition,
@@ -287,7 +288,10 @@ async function followRunStream(
   }
 }
 
-/** The run's finished steps for its current attempt, or null: without them it streams as before. */
+/**
+ * The run's finished steps for its current attempt, with what it published so far, or null: without
+ * them it streams as before.
+ */
 async function readRunSteps(
   server: SixbServer,
   sixb: Sixb,
@@ -297,11 +301,13 @@ async function readRunSteps(
     const run = await sixb.agent.runs.getById(runId)
     if (!run || (run.status !== "queued" && run.status !== "running")) return null
     const host = server.getHost()
-    return await readAgentRunSteps(host.broker, {
-      projectId: host.id,
-      runId,
-      attempt: run.attempt,
-    })
+    const projectId = host.id
+    const steps = await readAgentRunSteps(host.broker, { projectId, runId, attempt: run.attempt })
+    if (!steps || !host.storage.artifacts) return steps
+
+    const turn = { projectId, turnRunId: runId }
+    const artifacts = await readTurnArtifacts(host.storage.artifacts, turn)
+    return artifacts.length === 0 ? steps : { ...steps, artifacts }
   } catch (error) {
     console.error(`[SixbServer] Agent run '${runId}' finished steps could not be read:`, error)
     return null

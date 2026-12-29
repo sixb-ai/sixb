@@ -167,8 +167,8 @@ and run as its origin, authored by whoever asked for the turn. What the run stor
 limit of its own. A child writes as its parent's turn: the turn's first write to an existing
 artifact keeps a restore point, and its writes are recorded under the turn.
 
-A write exists when the command says so: the conversation shows it once the command's output is in,
-a cancelled run keeps it, and retrying the run undoes it with the run's messages, unless anyone else
+A write exists once the API stored it: the conversation shows it from then on, while the command may
+still be checking it, a cancelled run keeps it, and retrying the run undoes it with the run's messages, unless anyone else
 changed the artifact since the turn's first write to it, between its writes included, or created the
 version that write replaced.
 
@@ -210,12 +210,16 @@ The default `StreamSink` writes:
 - `agent.compaction.failed`
 - `agent.ui.chunk`
 - `agent.inbox.read`
+- `agent.artifact.published`
 - `agent.message.finalized`
 - `agent.run.finished`
 
 `agent.inbox.read` carries the steers a step read from the thread's inbox, published by the run
 session as it claims them, after what streamed before: a viewer shows each message where the
 conversation will hold it once the turn ends.
+
+`agent.artifact.published` says what the turn, or a child of it, just published. The API sends it,
+not the worker: that is where the sandbox's command publishes.
 
 Live model UI chunks are broker records only. They are not inserted into `agent_messages`.
 `agent_messages` stores the finalized assistant message after the model turn completes or is
