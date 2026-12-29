@@ -37,7 +37,8 @@ import { liveDocumentOf } from "../live/document"
 import type { LiveArtifact } from "../live/session"
 import { useArtifactMessages } from "../messages"
 import type { ArtifactVersion } from "../queries"
-import { ViewerLoading, ViewerNotice } from "./notice"
+import { ViewerLoading } from "./loading"
+import { ViewerNotice } from "./notice"
 import { usePageEvents } from "./page"
 
 // A designed document edited as a page of notes, in its own design: the editor runs in the
@@ -315,7 +316,7 @@ export function PageEditor({
         editable
         onEvent={onEvent}
         className="flex-1"
-        fallback={<ViewerLoading label={messages.viewer.loading} />}
+        fallback={<ViewerLoading />}
         failure={<ViewerNotice title={messages.document.loadFailed} />}
         overlay={
           <div ref={overlay} className="absolute inset-0">

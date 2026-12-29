@@ -1,6 +1,36 @@
 @source "./**/*.{ts,tsx}";
 
 /*
+ * An artifact on its way: its tile comes in after a moment, then breathes. The delay is negative
+ * for a later step of the same loading, which goes on where the one before it was.
+ */
+.sixb-viewer-loading {
+  animation: sixb-viewer-loading-in 300ms ease-out var(--sixb-loading-delay) backwards;
+}
+
+.sixb-viewer-loading > * {
+  animation: sixb-viewer-loading-breathe 2s ease-in-out var(--sixb-loading-delay) infinite;
+}
+
+@keyframes sixb-viewer-loading-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sixb-viewer-loading-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sixb-viewer-loading > * {
+    animation: none;
+  }
+}
+
+/*
  * The document page, on top of the shared `.prose`: a measured reading column, a title block, and
  * the parts a report needs. Theme tokens only, so the app's theme, dark mode, and an artifact's own
  * `theme.json` all apply.

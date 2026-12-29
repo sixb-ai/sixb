@@ -3,9 +3,8 @@ import { cn } from "@sixb/ui/lib/utils"
 import { lazy, Suspense } from "react"
 import { useArtifactEditing } from "../../edit-session"
 import { useLiveArtifactState, useViewerLiveArtifact } from "../../live/hooks"
-import { useArtifactMessages } from "../../messages"
 import type { ArtifactVersion } from "../../queries"
-import { ViewerLoading } from "../notice"
+import { ViewerLoading } from "../loading"
 import { chapterStart } from "./chapters"
 import { VideoPlayer } from "./player"
 
@@ -22,7 +21,6 @@ export function VideoRenderer({
   readonly version: ArtifactVersion
   readonly part?: string
 }) {
-  const messages = useArtifactMessages()
   const editing = useArtifactEditing()
   const live = useViewerLiveArtifact()
   const liveState = useLiveArtifactState(live)
@@ -31,7 +29,7 @@ export function VideoRenderer({
 
   if (editing && live && liveState.synced && !liveState.left && liveState.access === "edit") {
     return (
-      <Suspense fallback={<ViewerLoading label={messages.viewer.loading} />}>
+      <Suspense fallback={<ViewerLoading />}>
         <VideoEditor
           version={version}
           outline={outline}

@@ -22,7 +22,8 @@ import { withArtifactReferences } from "../references/references"
 import { artifactLink } from "../target"
 import { useArtifactThemeAttributes } from "../theme"
 import { CALLOUT_KINDS, type CalloutKind, rehypeArtifactDocument } from "./document-tree"
-import { ViewerLoading, ViewerNotice } from "./notice"
+import { ViewerLoading } from "./loading"
+import { ViewerNotice } from "./notice"
 
 // Embeds first, so an artifact shown alone in its paragraph is an embed, not a captioned figure.
 const REHYPE_PLUGINS: MarkdownProps["rehypePlugins"] = [
@@ -73,7 +74,7 @@ export function DocumentRenderer({
   )
 
   if (!source) return <ViewerNotice title={messages.viewer.loadFailed} />
-  if (file.loading) return <ViewerLoading label={messages.viewer.loading} />
+  if (file.loading) return <ViewerLoading />
   if (file.tooLarge || file.error || file.text === undefined) {
     return <ViewerNotice title={file.error ? messages.files[file.error] : messages.files.noText} />
   }

@@ -26,7 +26,8 @@ import { type History, recordChange, redoChange, startHistory, undoChange } from
 import { useArtifactMessages } from "../../messages"
 import { type ArtifactVersion, versionImageSource } from "../../queries"
 import { useArtifactThemeAttributes } from "../../theme"
-import { ViewerLoading, ViewerNotice } from "../notice"
+import { ViewerLoading } from "../loading"
+import { ViewerNotice } from "../notice"
 import { CHART_ICONS } from "./chart-icon"
 import { ColumnDialog, refusalText } from "./column-format"
 import {
@@ -88,7 +89,7 @@ export function SheetRenderer({
   const { workbook } = useWorkbook(version)
   const [chosen, setChosen] = useState<Tab | null>(() => tabFromPart(part))
 
-  if (workbook === undefined) return <ViewerLoading label={messages.viewer.loading} />
+  if (workbook === undefined) return <ViewerLoading />
   if (!workbook) return <ViewerNotice title={messages.sheet.loadFailed} />
   const tab = validTab(workbook, chosen)
   if (!tab) return <ViewerNotice title={messages.sheet.empty} />
@@ -230,7 +231,7 @@ function WorkbookView({
         {tab.kind === "sheet" ? <FindPanel finder={finder} /> : null}
         {!model ? (
           loading ? (
-            <ViewerLoading label={messages.viewer.loading} />
+            <ViewerLoading />
           ) : error ? (
             <ViewerNotice
               {...liveSheetErrorText(error, messages.sheet)}

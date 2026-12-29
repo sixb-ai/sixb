@@ -10,7 +10,8 @@ import type { LiveArtifact } from "../../live/session"
 import { useArtifactMessages } from "../../messages"
 import { type ArtifactVersion, useFileText, versionFileSource } from "../../queries"
 import { useArtifactThemeAttributes } from "../../theme"
-import { ViewerLoading, ViewerNotice } from "../notice"
+import { ViewerLoading } from "../loading"
+import { ViewerNotice } from "../notice"
 import { canvasFiles } from "./draft"
 import type { CanvasEditor } from "./edit-mode"
 import { boardPreviewSize, boardPreviewUrl, useBoardPreviews } from "./previews"
@@ -122,7 +123,7 @@ export function CanvasRenderer({
     fromDocument && editing && liveState.access === "edit" ? liveCanvas : null
   )
   const draft = useCanvasDraft(fromDocument ? undefined : canvas)
-  const loading = <ViewerLoading label={messages.viewer.loading} />
+  const loading = <ViewerLoading />
   if (canvas === undefined) return loading
   if (canvas === null) return <ViewerNotice title={messages.canvas.loadFailed} />
   return (
