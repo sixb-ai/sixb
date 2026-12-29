@@ -10,6 +10,7 @@ import { SectionsProvider } from "../src/pages"
 import { SettingsActivityThreadPage } from "../src/pages/settings/activity/thread"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
+import { publishOutput } from "./helpers/published"
 import { settingsManagerSession } from "./helpers/session"
 
 installDom([
@@ -284,15 +285,13 @@ describe("an observed conversation", () => {
         {
           type: "tool-call",
           toolCallId: "call_1",
-          toolName: "publish_artifact",
+          toolName: "bash",
           state: "output-available",
-          input: { kind: "document", title: "Late invoices" },
+          input: { command: "sixb artifacts publish late-invoices" },
           output: {
-            artifactId: "art_0000000001",
-            version: 1,
-            kind: "document",
-            title: "Late invoices",
-            warnings: [],
+            exitCode: 0,
+            durationMs: 900,
+            ...publishOutput({ id: "art_0000000001", title: "Late invoices" }),
           },
         },
       ],

@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react"
 import { artifactChanged } from "../../artifacts/queries"
 import { useArtifactPanel } from "../artifact-panel"
 import type { NormalizedPart } from "../parts"
-import { turnArtifacts, updatedArtifactId } from "./interpret"
+import { artifactsBeingWritten, turnArtifacts } from "./interpret"
 
 /** Runs whose first publish the panel already took, so a later one waits in a tab. */
 const openedRuns = new Set<string>()
@@ -53,17 +53,9 @@ export function useLivePublishes(live: {
 
   // The artifacts it is writing now, whose tabs say so.
   const setWriting = panel?.setWriting
-  const writing = writingNow(live.parts).join(" ")
+  const writing = artifactsBeingWritten(live.parts).join(" ")
   useEffect(() => {
     setWriting?.(new Set(writing ? writing.split(" ") : []))
     return () => setWriting?.(new Set())
   }, [setWriting, writing])
-}
-
-/** The ids of the artifacts a turn's calls are writing, their result still to come. */
-function writingNow(parts: readonly NormalizedPart[]): string[] {
-  return parts.flatMap((part) => {
-    if (part.kind !== "tool" || part.tool.state !== "input-available") return []
-    return updatedArtifactId(part.tool) ?? []
-  })
 }

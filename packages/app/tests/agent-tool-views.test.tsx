@@ -16,6 +16,7 @@ import { ThreadNavigationContext } from "../src/agent/thread-navigation"
 import { agentToolViews } from "../src/agent/tool-views/define"
 import { AgentToolViewsProvider } from "../src/agent/tool-views/registry"
 import { installDom } from "./helpers/dom"
+import { publishRan } from "./helpers/published"
 
 installDom([
   "document",
@@ -173,12 +174,7 @@ describe("a project's tool in the chat", () => {
     const answer = defineAgentToolView("quote_shipping", { placement: "answer" }).render(
       (props) => <p data-testid="quote">{props.state}</p>
     )
-    const published = tool({
-      toolName: "publish_artifact",
-      state: "output-available",
-      input: { path: "work/review", title: "Q3 review" },
-      output: { artifactId: "art_review0001", version: 1, kind: "document", title: "Q3 review" },
-    })
+    const published = publishRan("review", { id: "art_review0001", title: "Q3 review" })
     const parts = [
       tool({ ...quote, state: "input-available", output: undefined }),
       { kind: "text", text: "Quoted it." } as const,

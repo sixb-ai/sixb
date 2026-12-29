@@ -4,7 +4,8 @@
 
 import { type AgentMessages, en } from "../i18n/en"
 import { type MemoryFile, memoryFile, memoryFileLabel, mentionsMemory } from "../memory-paths"
-import type { NormalizedPart } from "../parts"
+import type { NormalizedPart, NormalizedTool } from "../parts"
+import { printedPublishes } from "../publish-artifact/printed"
 import { commandInvocation, executableName, lexShellCommand, type ShellSegment } from "./shell"
 
 /** The bash tool input as authored by the agent. */
@@ -22,6 +23,7 @@ const CLI_COMMANDS = {
   actions: ["list", "get", "request"],
   "action-runs": ["list", "get"],
   files: ["upload", "download"],
+  artifacts: ["publish", "pull", "check", "list", "get", "version", "parts"],
   workflows: ["list", "get", "start"],
   "workflow-runs": ["list", "get"],
   datasets: ["list", "get", "versions", "rows"],
@@ -226,6 +228,8 @@ function selectCompoundPrimary(segments: readonly ShellSegment[]): AtomicBashInt
 }
 
 function compoundIntentPriority(intent: AtomicBashIntent): number {
+  // What a command publishes is what its other steps were for.
+  if (intent.kind === "sixb" && intent.command === "artifacts.publish") return 4
   if (intent.kind === "sixb" || intent.kind === "read-skill" || intent.kind === "memory") return 3
   const category = genericCommandCategory(intent.command)
   if (category.kind === "unknown") return isShellPlumbing(intent.command) ? -1 : 0
@@ -429,6 +433,7 @@ export type BashIcon =
   | "actions"
   | "project"
   | "skill"
+  | "artifact"
   | "image"
   | "audio"
   | "transcript"
@@ -783,6 +788,24 @@ function describeSixb(
       return withDetail(icon("object", m.upload), filePath(parsed?.json))
     case "files.download":
       return withDetail(icon("object", m.download), filePath(parsed?.json))
+    case "artifacts.publish":
+      return describePublish(intent.args, parsed, messages.artifacts)
+    case "artifacts.pull": {
+      const title = isRecord(parsed?.json) ? String(parsed.json.title ?? "") : ""
+      const { opened, openFailed, opening } = messages.artifacts
+      return {
+        icon: "object",
+        title: (parsed?.ok === false ? openFailed : opened)(title),
+        runningTitle: opening(""),
+      }
+    }
+    case "artifacts.check":
+      return icon("artifact", m.checkArtifact)
+    case "artifacts.list":
+    case "artifacts.get":
+    case "artifacts.version":
+    case "artifacts.parts":
+      return icon("object", m.lookUpArtifacts)
     case "models.list":
     case "models.get":
       return icon("model", m.models)
@@ -827,6 +850,51 @@ function describeSixb(
     default:
       return withDetail(icon("terminal", m.sixbCommand), truncateMiddle(intent.args.join(" "), 64))
   }
+}
+
+/** A publish by what it says it published: also one that timed out checking it. */
+function describePublish(
+  args: readonly string[],
+  parsed: ParsedBashOutput | null,
+  m: AgentMessages["artifacts"]
+): BashDescription {
+  const published = parsed ? printedPublishes(`${parsed.stdout}\n${parsed.stderr}`) : []
+  const titles = [...new Set(published.map(({ title }) => title))].join(", ")
+  const named = titles || (optionValue(args, "--title") ?? "")
+  const failed = parsed?.ok === false && published.length === 0
+  const created = published.length === 0 || published.some((artifact) => artifact.created)
+  return {
+    icon: "artifact",
+    title: (failed ? m.publishFailed : created ? m.published : m.updated)(named),
+    runningTitle: m.publishing(named),
+  }
+}
+
+/** A `sixb artifacts publish` or `pull` a bash call runs. */
+export interface ArtifactCommand {
+  readonly operation: "publish" | "pull"
+  /** The name of the folder or file it works on: its path is relative to wherever the call ran. */
+  readonly target: string
+  /** The artifact a pull names. */
+  readonly artifactId: string
+  /** The title a publish gives. */
+  readonly title: string
+}
+
+export function artifactCommand(tool: NormalizedTool): ArtifactCommand | null {
+  if (tool.toolName !== "bash") return null
+  const intent = classifyCommand(coerceBashInput(tool.input)?.command ?? "")
+  const run = intent.kind === "compound" ? intent.primary : intent
+  if (run.kind !== "sixb") return null
+
+  const flags = new Set(["--no-check", "--discard"])
+  const [first = "", second = ""] = positionals(run.args.filter((arg) => !flags.has(arg)))
+  if (run.command === "artifacts.pull") {
+    return { operation: "pull", target: baseName(second), artifactId: first, title: "" }
+  }
+  if (run.command !== "artifacts.publish") return null
+  const title = optionValue(run.args, "--title") ?? ""
+  return { operation: "publish", target: baseName(first), artifactId: "", title }
 }
 
 /** The files a rejected memory save reports another conversation changed first. */

@@ -12,6 +12,7 @@ import {
 } from "../src/agent/bash/interpret"
 import { conversationLines } from "../src/agent/bash/renderers"
 import { fr } from "../src/agent/i18n/fr"
+import { publishOutput, ran } from "./helpers/published"
 
 function output(stdout: string, exitCode = 0) {
   return coerceBashOutput({
@@ -725,5 +726,52 @@ describe("model calls", () => {
       callId: "call_2",
     })
     expect(modelMedia(classifyCommand("sixb objects list --type Customer"), null)).toBeNull()
+  })
+})
+
+describe("artifact commands", () => {
+  const described = (command: string, result?: Parameters<typeof ran>[1]) => {
+    const { title, runningTitle } = describeBash(
+      classifyCommand(command),
+      result ? coerceBashOutput(ran(command, result).tool.output) : null
+    )
+    return result ? title : runningTitle
+  }
+
+  // Removal proof: rank a publish with the other `sixb` commands in compoundIntentPriority; the
+  // first then reads as a check, and the second as an upload.
+  test("a script that publishes is described by what it published", () => {
+    const review = { id: "art_review0001", title: "Q3 review" }
+    const publish =
+      "sixb artifacts publish --no-check review && sixb artifacts check art_review0001"
+    expect(described(publish)).toBe("Publishing an artifact")
+    expect(described(publish, publishOutput(review))).toBe("Published Q3 review")
+    expect(
+      described(
+        "cat > review/document.md <<'EOF'\n# Q3\nEOF\nsixb artifacts publish review --title 'Q3 review'\nsixb files upload a.csv",
+        publishOutput({ ...review, revision: 2, created: false })
+      )
+    ).toBe("Updated Q3 review")
+
+    const refused = { stderr: '{"error":{"message":"No files."}}', exitCode: 1 }
+    expect(described("sixb artifacts publish review --title 'Q3 review'", refused)).toBe(
+      "Couldn't publish Q3 review"
+    )
+    // It was published before its check was cut off.
+    const { stderr } = publishOutput(review)
+    expect(described(publish, { stderr, exitCode: 137, timedOut: true })).toBe(
+      "Published Q3 review"
+    )
+  })
+
+  test("reads, checks and lookups say so", () => {
+    const pull = "sixb artifacts pull art_review0001 review"
+    expect(described(pull)).toBe("Opening an artifact")
+    expect(described(pull, { stdout: '{"id":"art_review0001","title":"Q3 review"}' })).toBe(
+      "Opened Q3 review"
+    )
+    expect(described(pull, { exitCode: 1 })).toBe("Couldn't open an artifact")
+    expect(described("sixb artifacts check art_review0001")).toBe("Checking an artifact")
+    expect(described("sixb artifacts parts art_review0001")).toBe("Looking up artifacts")
   })
 })

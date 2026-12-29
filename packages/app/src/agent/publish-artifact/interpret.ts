@@ -1,47 +1,24 @@
-import { ARTIFACT_KINDS } from "@sixb/core/artifacts"
-import type { ArtifactKindName } from "../../artifacts/kind-icon"
+import { backgroundOutput } from "../background/interpret"
+import { artifactCommand, coerceBashOutput } from "../bash/interpret"
 import type { NormalizedPart, NormalizedTool } from "../parts"
+import { isArtifactKind, type PublishedArtifact, printedPublishes } from "./printed"
 
-/**
- * Creating an artifact, and changing one: `publish_artifact` with an id writes its current version.
- * Threads from before hold `update_artifact`, which did that, and `publish_artifact_version`,
- * which published the next version.
- */
+// The Agent publishes by running `sixb artifacts publish`. Earlier threads hold calls to the tools
+// it had for that: `publish_artifact`, which with an id wrote the artifact's current version,
+// `update_artifact`, which did that before it, and `publish_artifact_version`, which published the
+// next version.
 const PUBLISH_TOOLS = new Set(["publish_artifact", "update_artifact", "publish_artifact_version"])
 
-export function isPublishTool(toolName: string): boolean {
+function isPublishTool(toolName: string): boolean {
   return PUBLISH_TOOLS.has(toolName)
 }
 
-/** The artifact a publish call writes, when it changes one that was there before. */
-export function updatedArtifactId(
-  tool: Pick<NormalizedTool, "toolName" | "input">
-): string | undefined {
-  if (!isPublishTool(tool.toolName) || !isRecord(tool.input)) return undefined
-  const id = typeof tool.input.id === "string" ? tool.input.id.trim() : ""
-  return id.startsWith("art_") ? id : undefined
-}
-
-/** Whether a publish call changed an artifact that was there before, rather than created one. */
-export function isUpdate(tool: Pick<NormalizedTool, "toolName" | "input">): boolean {
-  if (tool.toolName !== "publish_artifact") return isPublishTool(tool.toolName)
-  return updatedArtifactId(tool) !== undefined
-}
-
-/** What one publish call published, read from its result. */
-export interface PublishedArtifact {
-  readonly artifactId: string
-  readonly version: number
-  /** The artifact's revision once written: absent from calls made before revisions. */
-  readonly revision?: number
-  /** Whether the version written stays open; absent from calls made before open versions. */
-  readonly open?: boolean
-  readonly kind: ArtifactKindName
-  readonly title: string
+/** What a call to an earlier publish tool published, as its row in the work tells it. */
+export interface PublishToolResult extends PublishedArtifact {
   readonly warnings: readonly { readonly message: string; readonly part?: string }[]
 }
 
-export function publishedArtifact(tool: NormalizedTool): PublishedArtifact | null {
+export function publishToolResult(tool: NormalizedTool): PublishToolResult | null {
   if (!isPublishTool(tool.toolName) || tool.state !== "output-available") return null
   const output = tool.output
   if (
@@ -49,7 +26,7 @@ export function publishedArtifact(tool: NormalizedTool): PublishedArtifact | nul
     typeof output.artifactId !== "string" ||
     typeof output.version !== "number" ||
     typeof output.title !== "string" ||
-    !(ARTIFACT_KINDS as readonly string[]).includes(String(output.kind))
+    !isArtifactKind(output.kind)
   ) {
     return null
   }
@@ -59,8 +36,9 @@ export function publishedArtifact(tool: NormalizedTool): PublishedArtifact | nul
     version: output.version,
     ...(typeof output.revision === "number" ? { revision: output.revision } : {}),
     ...(typeof output.open === "boolean" ? { open: output.open } : {}),
-    kind: output.kind as ArtifactKindName,
+    kind: output.kind,
     title: output.title,
+    created: !isUpdate(tool),
     warnings: warnings.flatMap((warning) =>
       isRecord(warning) && typeof warning.message === "string"
         ? [
@@ -74,34 +52,46 @@ export function publishedArtifact(tool: NormalizedTool): PublishedArtifact | nul
   }
 }
 
-/** The title a publish call names, from its result or, until then, its input. */
+/** Whether a publish tool's call changed an artifact that was there before. */
+export function isUpdate(tool: Pick<NormalizedTool, "toolName" | "input">): boolean {
+  if (tool.toolName !== "publish_artifact") return isPublishTool(tool.toolName)
+  // Some models sent "null" for no id.
+  return isRecord(tool.input) && String(tool.input.id).trim().startsWith("art_")
+}
+
+/** The title a publish tool's call names, from its result or, until then, its input. */
 export function publishTitle(tool: NormalizedTool): string {
-  const published = publishedArtifact(tool)
+  const published = publishToolResult(tool)
   if (published) return published.title
   return isRecord(tool.input) && typeof tool.input.title === "string" ? tool.input.title : ""
 }
 
-/** An artifact as a turn left it, and whether the turn created it or revised an earlier one. */
-export interface TurnArtifact extends PublishedArtifact {
-  readonly created: boolean
+/** What one call published: itself, or by the commands it ran or waited for. */
+function publishedBy(tool: NormalizedTool): readonly PublishedArtifact[] {
+  if (isPublishTool(tool.toolName)) {
+    const published = publishToolResult(tool)
+    return published ? [published] : []
+  }
+  if (tool.state !== "output-available") return []
+
+  const ran = tool.toolName === "bash" ? coerceBashOutput(tool.output) : null
+  const printed = ran ? `${ran.stdout}\n${ran.stderr}\n` : ""
+  return printedPublishes(`${printed}${backgroundOutput(tool)}`)
 }
 
 /**
  * Each artifact a turn published, once, as the turn last wrote it, in the order the turn first
- * published them.
+ * published them; `created` when the turn created it, whatever it wrote to it after.
  */
-export function turnArtifacts(parts: readonly NormalizedPart[]): TurnArtifact[] {
-  const byId = new Map<string, TurnArtifact>()
+export function turnArtifacts(parts: readonly NormalizedPart[]): PublishedArtifact[] {
+  const byId = new Map<string, PublishedArtifact>()
   for (const part of parts) {
     if (part.kind !== "tool") continue
-    const published = publishedArtifact(part.tool)
-    if (!published) continue
-    const earlier = byId.get(published.artifactId)
-    const created = earlier?.created === true || !isUpdate(part.tool)
-    if (!earlier || writtenAfter(published, earlier)) {
-      byId.set(published.artifactId, { ...published, created })
-    } else if (created !== earlier.created) {
-      byId.set(published.artifactId, { ...earlier, created })
+    for (const published of publishedBy(part.tool)) {
+      const earlier = byId.get(published.artifactId)
+      const latest = !earlier || writtenAfter(published, earlier) ? published : earlier
+      const created = earlier?.created === true || published.created
+      byId.set(published.artifactId, { ...latest, created })
     }
   }
   return [...byId.values()]
@@ -117,25 +107,82 @@ function writtenAfter(later: PublishedArtifact, earlier: PublishedArtifact): boo
 
 /**
  * The titles of what a finished turn last tried to publish and could not: a refused attempt that no
- * later publish of the same artifact (a version, by its id) or the same title (a new one) replaced.
+ * later publish of the same artifact, folder or title replaced.
  */
 export function unpublishedTitles(parts: readonly NormalizedPart[]): string[] {
   const refused = new Map<string, string>()
+  const folders = new Map<string, PublishedArtifact>()
   for (const part of parts) {
-    if (part.kind !== "tool" || !isPublishTool(part.tool.toolName)) continue
-    const result = publishedArtifact(part.tool)
-    if (result) {
-      refused.delete(`id:${result.artifactId}`)
-      refused.delete(`title:${result.title}`)
-      continue
+    if (part.kind !== "tool") continue
+    const attempt = publishAttempt(part.tool)
+    const published = publishedBy(part.tool)
+    for (const { artifactId, title } of published) {
+      refused.delete(artifactId)
+      for (const [key, refusedTitle] of refused) if (refusedTitle === title) refused.delete(key)
     }
-    if (part.tool.state !== "output-error") continue
-    const input = isRecord(part.tool.input) ? part.tool.input : {}
-    const key =
-      typeof input.id === "string" ? `id:${input.id.trim()}` : `title:${publishTitle(part.tool)}`
-    refused.set(key, publishTitle(part.tool))
+    if (!attempt) continue
+
+    const [first] = published
+    if (first) {
+      refused.delete(attempt.key)
+      folders.set(attempt.key, first)
+    } else if (attempt.failed) {
+      refused.set(attempt.key, attempt.title || folders.get(attempt.key)?.title || attempt.name)
+    }
   }
   return [...new Set(refused.values())]
+}
+
+interface PublishAttempt {
+  /** The artifact or the folder it publishes, else the title of the new one. */
+  readonly key: string
+  /** The title the call gives, when it gives one. */
+  readonly title: string
+  /** What to call it when nothing gave its title. */
+  readonly name: string
+  readonly failed: boolean
+}
+
+function publishAttempt(tool: NormalizedTool): PublishAttempt | null {
+  if (isPublishTool(tool.toolName)) {
+    const title = publishTitle(tool)
+    const id = isRecord(tool.input) && typeof tool.input.id === "string" ? tool.input.id.trim() : ""
+    return { key: id || title, title, name: "", failed: tool.state === "output-error" }
+  }
+  const command = artifactCommand(tool)
+  if (command?.operation !== "publish") return null
+  const ran = tool.state === "output-available" ? coerceBashOutput(tool.output) : null
+  return {
+    key: command.target,
+    title: command.title,
+    name: command.target,
+    failed: tool.state === "output-error" || ran?.ok === false,
+  }
+}
+
+/**
+ * The ids of the artifacts a turn's commands are writing, their result still to come: those a
+ * folder being published holds, as an earlier command of the turn left it.
+ */
+export function artifactsBeingWritten(parts: readonly NormalizedPart[]): string[] {
+  const folders = new Map<string, string>()
+  const writing = new Set<string>()
+  for (const part of parts) {
+    if (part.kind !== "tool") continue
+    const command = artifactCommand(part.tool)
+    if (!command) continue
+
+    if (part.tool.state === "input-available") {
+      const id = command.operation === "publish" ? folders.get(command.target) : undefined
+      if (id) writing.add(id)
+    } else if (command.operation === "pull") {
+      folders.set(command.target, command.artifactId)
+    } else {
+      const [published] = publishedBy(part.tool)
+      if (published) folders.set(command.target, published.artifactId)
+    }
+  }
+  return [...writing]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
