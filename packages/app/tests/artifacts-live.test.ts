@@ -311,6 +311,26 @@ describe("a live artifact", () => {
     expect(keeper.kept.size).toBe(0)
   })
 
+  test("tells the revision its changes were saved as, and rejects while they can't be", async () => {
+    // Reproduce by dropping `offline` from `LiveHub.saved`: it waits for as long as the reader is
+    // away from the network.
+    const server = new FakeServer(ARTIFACT, CANVAS)
+    const alice = tab(server)
+    expect(await alice.hub.saved("art_n0th1nghe1d")).toBeNull()
+    await settle()
+
+    alice.canvas().apply(moveItems(new Map([["ask", { x: 400, y: 600 }]])))
+    await settle()
+    const saved = alice.hub.saved(ARTIFACT)
+    alice.connection().deliver(server.status("saved", 7))
+    expect(await saved).toBe(7)
+
+    alice.canvas().apply(moveItems(new Map([["ask", { x: 500, y: 600 }]])))
+    const waiting = alice.hub.saved(ARTIFACT).catch((error: Error) => error.message)
+    alice.connection().drop()
+    expect(await waiting).toContain("are not saved yet")
+  })
+
   test("leaves once its own changes are written, whatever others left unsaved", async () => {
     // Reproduce by lingering on the room's save state in LiveHub.linger: an artifact Bob keeps
     // changing stays held by Alice's page, which no longer shows it.

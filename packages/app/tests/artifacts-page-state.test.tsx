@@ -125,23 +125,26 @@ function mount(artifactId = PAGE, past = false) {
     posted.push(message)
   }) as never
   /** Posts as a window, the frame's own unless another is named, and lets the answer arrive. */
-  const call = async (data: Record<string, unknown>, source: unknown = frame): Promise<void> => {
+  const post = async (calls: Record<string, unknown>[], source: unknown = frame): Promise<void> => {
     await act(async () => {
-      browser.dispatchEvent(
-        new browser.MessageEvent("message", {
-          data: { protocol: FRAME_PROTOCOL, ...data },
-          source: source as never,
-        })
-      )
+      for (const data of calls) {
+        browser.dispatchEvent(
+          new browser.MessageEvent("message", {
+            data: { protocol: FRAME_PROTOCOL, ...data },
+            source: source as never,
+          })
+        )
+      }
       await Bun.sleep(20)
     })
   }
+  const call = (data: Record<string, unknown>, source?: unknown) => post([data], source)
   const results = () => posted.filter((message) => "result" in message)
   /** Where the frame mounted now loads its page. */
   const source = () => ui.container.querySelector("iframe")?.getAttribute("src")
   /** The count the viewer shows. */
   const count = () => ui.container.querySelector("output")?.textContent
-  return { cache, posted, call, results, source, count }
+  return { cache, posted, call, post, results, source, count }
 }
 
 describe("a page's data", () => {
@@ -296,6 +299,19 @@ describe("a page's data", () => {
     ])
     expect(requests).toEqual(["GET /api/artifacts/art_pa5t000001/state"])
     expect(count()).toBe("1")
+  })
+
+  // Guard proof: assign the values once they are read, not their read, in pastStateAnswers: the
+  // second call starts over from what the reader keeps, and the first one's write is gone.
+  test("answers calls a past page makes at once from the same values", async () => {
+    const { call, post, results } = mount("art_pa5t000002", true)
+    await post([
+      { call: 1, method: "state.set", params: { key: "draft", value: 1 } },
+      { call: 2, method: "state.get", params: { key: "inputs" } },
+    ])
+    await call({ call: 3, method: "state.get", params: { key: "draft" } })
+    expect(results()).toContainEqual({ protocol: FRAME_PROTOCOL, result: 3, value: 1 })
+    expect(requests).toEqual(["GET /api/artifacts/art_pa5t000002/state"])
   })
 
   // Guard proof: keep the observed pages whoever signs in, as one set for the tab; Marc's write,

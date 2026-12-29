@@ -1,11 +1,15 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import { client, type GetArtifactResponse, type GetArtifactVersionResponse } from "@sixb/client"
 import { getAuthSessionQueryKey } from "@sixb/client/hooks"
+import type { ArtifactLiveServerMessage } from "@sixb/core/artifacts/live"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { startTransition, useLayoutEffect, useState } from "react"
 import { MemoryRouter } from "react-router-dom"
 import type { ViewerChrome } from "../src/artifacts/header-parts"
+import { LiveHubProvider } from "../src/artifacts/live/hooks"
+import { LiveHub } from "../src/artifacts/live/session"
+import { artifactChanged } from "../src/artifacts/queries"
 import {
   type ArtifactTarget,
   artifactLink,
@@ -15,6 +19,7 @@ import {
 } from "../src/artifacts/target"
 import { Viewer } from "../src/artifacts/viewer"
 import { installDom } from "./helpers/dom"
+import { canvasOf, FakeServer, settle } from "./helpers/live-server"
 
 installDom([
   "document",
@@ -65,6 +70,8 @@ type Entry = GetArtifactResponse["versions"][number]
  * keeps what it replaced.
  */
 function server(access: GetArtifactResponse["access"] = "owner") {
+  // Each answer waits for the gate of its call, when a test holds one shut.
+  const gates = new Map<string, Promise<void>>()
   const text = new Map<string, string>([
     ["1", "First"],
     ["2", "By the agent"],
@@ -159,7 +166,9 @@ function server(access: GetArtifactResponse["access"] = "owner") {
     const url = new URL(input.url)
     const path = url.pathname.replace(`/api/artifacts/${ID}`, "")
     const body = input.method === "GET" ? undefined : await input.json().catch(() => undefined)
-    requests.push({ call: `${input.method} ${path || "/"}`, ...(body ? { body } : {}) })
+    const call = `${input.method} ${path || "/"}`
+    requests.push({ call, ...(body ? { body } : {}) })
+    await gates.get(call)
 
     const [, ref = "", action] = /^\/versions\/([^/]+)(?:\/(.+))?$/.exec(path) ?? []
     const content = text.get(ref)
@@ -198,6 +207,25 @@ function server(access: GetArtifactResponse["access"] = "owner") {
   })
   return {
     write,
+    /** Forgets a restore point, as a later one does. */
+    prune: (ref: string) => {
+      points.splice(
+        points.findIndex((entry) => `r${entry.revision}` === ref),
+        1
+      )
+      text.delete(ref)
+    },
+    /** Holds a call's answers until the function it returns is called. */
+    hold: (call: string) => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      gates.set(call, promise)
+      return () => {
+        gates.delete(call)
+        resolve()
+      }
+    },
+    /** How often a call was asked. */
+    times: (call: string) => requests.filter((request) => request.call === call).length,
     /** The restores asked for, by what each put back and from which revision. */
     restores: () =>
       requests
@@ -233,7 +261,13 @@ function point(
 const roots: HTMLElement[] = []
 
 /** The viewer on the artifact's own page, or as one of the panel's tabs. */
-function open(place: "page" | "tab", version?: ArtifactTarget["version"]) {
+function open(
+  place: "page" | "tab",
+  version?: ArtifactTarget["version"],
+  hub: LiveHub = new LiveHub(() => {
+    throw new Error("Nothing is held live here.")
+  })
+) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queries.setQueryData(getAuthSessionQueryKey(), {
     authenticated: true,
@@ -263,7 +297,9 @@ function open(place: "page" | "tab", version?: ArtifactTarget["version"]) {
   const ui = render(
     <QueryClientProvider client={queries}>
       <MemoryRouter>
-        <Host />
+        <LiveHubProvider hub={hub}>
+          <Host />
+        </LiveHubProvider>
       </MemoryRouter>
     </QueryClientProvider>
   )
@@ -312,6 +348,8 @@ async function choose(items: readonly HTMLElement[], name: string) {
 
 beforeEach(() => client.setConfig({ baseUrl: "https://api.sixb.test" }))
 afterEach(async () => {
+  // A fake-timer test that times out never reaches its `finally`.
+  jest.useRealTimers()
   cleanup()
   for (const root of roots.splice(0)) root.remove()
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -404,22 +442,147 @@ describe("restoring from the past", () => {
     ])
   })
 
-  // Guard proof: drop `own` from useRestore. A live document saves what Bob typed a moment after he
-  // opened the past, and his restore is refused for his own change.
-  test("goes over what the reader changed themselves right before", async () => {
+  /** The artifact held live, with a change of the reader's that the server has not written yet. */
+  async function typing() {
+    const live = new FakeServer(
+      ID,
+      canvasOf({ items: [{ id: "note", type: "text", x: 0, y: 0, text: "A note" }] })
+    )
+    const hub = new LiveHub(live.open)
+    const artifact = hub.acquire(ID)
+    await settle()
+    const unsaved = live.status("failed", 4)
+    artifact.doc.getMap("notes").set("typed", "by Bob")
+    await settle()
+    const say = (message: ArtifactLiveServerMessage) =>
+      act(async () => {
+        for (const connection of live.connections) connection.deliver(message)
+        await settle()
+      })
+    return {
+      hub,
+      fails: () => say(unsaved),
+      saves: (revision: number) => say(live.status("saved", revision)),
+    }
+  }
+
+  // Guard proof: restore without waiting for `typed` in useRestore. The restore goes from revision
+  // 4, and what Bob typed right before then lands in what he restored.
+  test("waits for what the reader typed right before to be saved, and goes over it", async () => {
+    const api = server()
+    const { hub, saves } = await typing()
+    const viewer = open("page", undefined, hub)
+    await viewer.shows("By the agent")
+    await choose(await viewer.history(), "Before the agent's turn")
+    await viewer.shows("By Bob")
+
+    await viewer.press("Restore")
+    await act(settle)
+    expect(viewer.ui.getByRole("button", { name: "Restore" }).hasAttribute("disabled")).toBe(true)
+    expect(api.restores()).toEqual([])
+
+    api.write("Typed by Bob", bob)
+    await saves(5)
+    await waitFor(() => expect(viewer.bar()?.textContent).toBe("RestoredUndo"))
+    expect(api.restores()).toEqual([["r3", 5]])
+  })
+
+  // Guard proof: resolve, not reject, in LiveHub.saved when the server can't write: the restore
+  // goes on, and the change waiting to be saved lands in it later.
+  test("restores nothing while the reader's own change can't be saved, then once it is", async () => {
+    const api = server()
+    const { hub, saves, fails } = await typing()
+    const viewer = open("page", undefined, hub)
+    await viewer.shows("By the agent")
+    await choose(await viewer.history(), "Before the agent's turn")
+    await viewer.shows("By Bob")
+
+    await fails()
+    await viewer.press("Restore")
+    await waitFor(() =>
+      expect(viewer.bar()?.textContent).toContain("It could not be restored. Try again.")
+    )
+    expect(api.restores()).toEqual([])
+
+    api.write("Typed by Bob", bob)
+    await saves(5)
+    await viewer.press("Restore")
+    await waitFor(() => expect(viewer.bar()?.textContent).toBe("RestoredUndo"))
+    expect(api.restores()).toEqual([["r3", 5]])
+  })
+
+  // Guard proof: count a change by the reader's own user as seen in useRestore. This one was made
+  // elsewhere with Bob's sign-in, such as by the CLI, and he never saw it.
+  test("stops at a change made elsewhere as the reader", async () => {
     const api = server()
     const viewer = open("page")
     await viewer.shows("By the agent")
     await choose(await viewer.history(), "Before the agent's turn")
     await viewer.shows("By Bob")
 
-    api.write("Typed by Bob", bob)
+    api.write("By Bob's CLI", bob)
     await act(async () => {
       await viewer.queries.invalidateQueries()
     })
     await viewer.press("Restore")
-    await waitFor(() => expect(viewer.bar()?.textContent).toBe("RestoredUndo"))
-    expect(api.restores()).toEqual([["r3", 5]])
+    await waitFor(() =>
+      expect(viewer.bar()?.textContent).toContain("It changed while you were looking.")
+    )
+  })
+
+  // Guard proof: drop "gone" from useRestore: every press says to try again, and none can work.
+  test("says when what is on show is no longer kept, and offers no more to restore it", async () => {
+    const api = server()
+    const viewer = open("page")
+    await viewer.shows("By the agent")
+    await choose(await viewer.history(), "Before the agent's turn")
+    await viewer.shows("By Bob")
+
+    api.prune("r3")
+    await viewer.press("Restore")
+    await waitFor(() =>
+      expect(viewer.bar()?.textContent).toBe(
+        "Before the agent's turnThis restore point is no longer keptBack to current"
+      )
+    )
+  })
+
+  // Guard proof: drop `working` from the undo's timer in useRestore: the bar is gone before the
+  // undo fails, and nothing says it did.
+  test("keeps its undo in view until it is done, however long that takes", async () => {
+    const api = server()
+    const viewer = open("page", 1)
+    await viewer.shows("First")
+    const button = (name: string) => viewer.ui.getByRole("button", { name })
+    jest.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(button("Restore"))
+      })
+      for (let turn = 0; turn < 20 && viewer.bar()?.textContent !== "RestoredUndo"; turn += 1) {
+        await act(async () => {
+          jest.advanceTimersByTime(1)
+          await settle()
+        })
+      }
+      expect(viewer.bar()?.textContent).toBe("RestoredUndo")
+
+      const answer = api.hold("POST /versions/r4/restore")
+      await act(async () => {
+        fireEvent.click(button("Undo"))
+        await settle()
+      })
+      await act(async () => {
+        jest.advanceTimersByTime(15_000)
+        await settle()
+      })
+      expect(viewer.bar()?.textContent).toBe("RestoredUndo")
+      answer()
+    } finally {
+      jest.useRealTimers()
+    }
+    await waitFor(() => expect(viewer.bar() === null).toBe(true))
+    await viewer.shows("By the agent")
   })
 
   test("undoes nothing once someone else changed the artifact", async () => {
@@ -455,6 +618,57 @@ describe("restoring from the past", () => {
     await viewer.shows("First")
     expect(viewer.ui.queryByRole("button", { name: "Restore" }) === null).toBe(true)
     expect(viewer.ui.queryByRole("button", { name: "Back to current" }) !== null).toBe(true)
+  })
+})
+
+describe("opening another part of the history", () => {
+  // Guard proof: drop `keepPrevious` from ArtifactView: the header, the history and the bar go
+  // while the version chosen is read, and the focus with them.
+  test("keeps what is open, whole, until the one chosen is read", async () => {
+    const api = server()
+    const viewer = open("page")
+    await viewer.shows("By the agent")
+    const read = api.hold("GET /versions/r3")
+    await choose(await viewer.history(), "Before the agent's turn")
+    await waitFor(() => expect(viewer.ref()).toBe("r3"))
+
+    const pill = await viewer.ui.findByRole("button", { name: "Current · History" })
+    await viewer.shows("By the agent")
+    expect(viewer.bar() === null).toBe(true)
+    expect(viewer.ui.container.querySelector("[aria-busy]") !== null).toBe(true)
+
+    await act(async () => read())
+    await viewer.shows("By Bob")
+    expect(viewer.ui.container.querySelector("[aria-busy]") === null).toBe(true)
+    // The same button, renamed: a keyboard that opened the history from it is still there.
+    expect(pill.isConnected).toBe(true)
+    expect(pill.getAttribute("aria-label")).toBe("Before the agent's turn · History")
+  })
+
+  // Guard proof: drop the focus from Bar: More, which opened the history, is another once the past
+  // shows, and the focus falls to the top of the page.
+  test("takes the focus to the bar when what opened it is gone", async () => {
+    server()
+    const viewer = open("tab")
+    await viewer.shows("By the agent")
+    await choose(await viewer.history(), "Before the agent's turn")
+    await viewer.shows("By Bob")
+    await waitFor(() => expect(document.activeElement === viewer.bar()).toBe(true))
+  })
+
+  // Guard proof: read a frozen version or a restore point again when it goes stale, as any
+  // `staleTime` but "static" does once invalidated.
+  test("reads what can't change once, whatever happens to the artifact", async () => {
+    const api = server()
+    const viewer = open("page", "r3")
+    await viewer.shows("By Bob")
+    const reads = api.times("GET /")
+    api.write("By Alice", alice)
+    await act(async () => {
+      await artifactChanged(viewer.queries, ID)
+    })
+    expect(api.times("GET /")).toBeGreaterThan(reads)
+    expect(api.times("GET /versions/r3")).toBe(1)
   })
 })
 

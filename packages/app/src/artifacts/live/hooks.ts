@@ -24,7 +24,8 @@ export function LiveHubProvider({
   return createElement(LiveHubContext.Provider, { value: hub }, children)
 }
 
-function useLiveHub(): LiveHub {
+/** The hub the views under it hold live artifacts through. */
+export function useLiveHub(): LiveHub {
   const provided = useContext(LiveHubContext)
   if (provided) return provided
   pageHub ??= new LiveHub()

@@ -81,12 +81,14 @@ export function pastStateAnswers(
   queries: QueryClient,
   artifactId: string
 ): (call: StateCall) => Promise<unknown> {
-  let values: Map<string, unknown> | undefined
+  // One read for every call made while it runs, so they all answer from the same values.
+  let values: Promise<Map<string, unknown>> | undefined
   return async (call) => {
+    values ??= keptValues(queries, artifactId).then((kept) => new Map(kept))
     try {
-      values ??= new Map(await keptValues(queries, artifactId))
-      return answerInTab(values, call, () => {})
+      return answerInTab(await values, call, () => {})
     } catch (error) {
+      values = undefined
       throw new Error(reason(error))
     }
   }

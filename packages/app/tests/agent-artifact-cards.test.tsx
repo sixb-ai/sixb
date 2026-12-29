@@ -635,6 +635,47 @@ describe("an artifact a turn revised", () => {
     expect(html).toContain(">Added Charts<")
   })
 
+  test("says all of what a turn changed when someone edited between its writes", () => {
+    // Reproduce by taking the point right after the turn's own in useTurnChange: only what the
+    // turn's first write changed is compared, which left the sheets as they were.
+    const queries = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    const artifactId = "art_preview001"
+    const point = (revision: number, more: { reason: "turn" | "edit"; turnRunId?: string }) => ({
+      artifactId,
+      revision,
+      version: 2,
+      frozen: false,
+      title: "Q3 numbers",
+      author: { type: "user" as const, id: "user-1" },
+      updatedAt: "2026-10-02T12:00:00.000Z",
+      createdAt: "2026-10-02T12:05:00.000Z",
+      ...more,
+    })
+    queries.setQueryData(listArtifactRestorePointsQueryKey({ path: { artifactId } }), {
+      restorePoints: [
+        point(6, { reason: "edit" }),
+        point(5, { reason: "turn", turnRunId: "run_2" }),
+      ],
+    })
+    for (const [ref, sheet] of [
+      ["r5", sheets(["Overview"])],
+      ["r6", sheets(["Overview"])],
+      ["2", { ...sheets(["Overview", "Charts"]), version: 2, revision: 8, frozen: false }],
+    ] as const) {
+      queries.setQueryData(
+        getArtifactVersionQueryKey({ path: { artifactId, version: ref } }),
+        sheet
+      )
+    }
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queries}>
+        <AssistantBody parts={[update(artifactId, 8, "Q3 numbers")]} runId="run_2" />
+      </QueryClientProvider>
+    )
+    expect(html).toContain(">Added Charts<")
+  })
+
   test("says what its version added and removed, read from the structure", () => {
     expect(
       versionChanges(

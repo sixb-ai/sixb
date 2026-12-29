@@ -118,16 +118,24 @@ function ArtifactView({
   // meanwhile is announced over the draft, never shown under it.
   const editedVersion = useState<ArtifactVersion | null>(null)
   const ref = target.version ?? detail?.artifact.latestVersion
-  // The reader looks at what the artifact was, to read or restore it, not to change it.
-  const past = !!detail && ref !== detail.artifact.latestVersion
-  const showCurrent = () => onTargetChange({ type: "artifact", artifactId: target.artifactId })
-  const restore = useRestore(detail, past, showCurrent)
-
   const versionQuery = useArtifactVersion(target.artifactId, ref ?? "latest", {
     enabled: ref !== undefined,
     // The latest version is read again as soon as the artifact is past what it was read at.
-    ...(detail && !past ? { revision: detail.artifact.revision } : {}),
+    ...(detail && ref === detail.artifact.latestVersion
+      ? { revision: detail.artifact.revision }
+      : {}),
+    // What was open stays whole, its header and its bar too, until the version chosen is read.
+    keepPrevious: true,
   })
+  const switching = versionQuery.isPlaceholderData
+  const opened = useRef(target.version)
+  if (!switching) opened.current = target.version
+  // Set while the reader looks at what the artifact was, to read or restore it, not to change it.
+  const pastRef =
+    detail && opened.current !== detail.artifact.latestVersion ? (opened.current ?? null) : null
+  const past = pastRef !== null
+  const showCurrent = () => onTargetChange({ type: "artifact", artifactId: target.artifactId })
+  const restore = useRestore(detail, pastRef, showCurrent)
   const shown = editedVersion[0] ?? versionQuery.data
   // A read again that fails leaves what was read: only an artifact gone, or never read, is an error.
   const error =
@@ -216,6 +224,7 @@ function ArtifactView({
       )}
       {past && !edit.editing ? (
         <PastBar
+          key={pastRef}
           version={version}
           restore={restore}
           canRestore={detail.access !== "read"}
@@ -243,13 +252,22 @@ function ArtifactView({
               revision: detail.artifact.revision,
             }}
           >
-            <ArtifactBody
-              key={bodyKey(version, kind, target.part)}
-              version={version}
-              kind={kind}
-              latestVersion={detail.artifact.latestVersion}
-              part={target.part}
-            />
+            <div
+              aria-busy={switching || undefined}
+              className={cn(
+                "flex min-h-0 min-w-0 flex-1 flex-col",
+                // Only a slow read shows: most are done before it would.
+                switching && "opacity-50 transition-opacity delay-300"
+              )}
+            >
+              <ArtifactBody
+                key={bodyKey(version, kind, target.part)}
+                version={version}
+                kind={kind}
+                latestVersion={detail.artifact.latestVersion}
+                part={target.part}
+              />
+            </div>
           </ArtifactViewProvider>
         </LiveArtifactProvider>
       </EditSessionProvider>
