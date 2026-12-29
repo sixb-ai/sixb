@@ -223,8 +223,8 @@ and count objects per group with `facet`. To match the reader's own groups, use
 The reference grants no access by itself. To show each team its own objects, compare it with
 `currentGroups()` in a [role's condition](../auth/authorization.md#show-each-team-its-own-objects).
 
-- A write can only name a group your project defines. Set it from your code, an action, or a
-  workflow: a projection cannot.
+- Set it from your code, an action, or a workflow, which can only name a group your project defines,
+  or from a projection that [maps a column of group IDs](../projections/overview.md#point-to-groups).
 - A group's ID is what objects store. Changing its label is free. When you remove a group or change
   its ID, objects keep the old one and stay writable, but match no one's groups: `sixb check` counts
   them, so you can name another group.

@@ -332,6 +332,8 @@ function normalizeProjectionDefinition(projection: ProjectionDefinition): JsonVa
             ),
           }
         : {}),
+      // Likewise for groups.
+      ...(projection.groups ? { groups: [...projection.groups].sort(compareStrings) } : {}),
       links: Object.fromEntries(
         Object.entries(projection.links)
           .sort(([left], [right]) => compareStrings(left, right))

@@ -12,25 +12,62 @@ import type { Schema, ValueType } from "./types"
  */
 export type GroupRef = { readonly type: "group"; readonly id: string }
 
+/**
+ * A dataset column that names groups by id, mapped to a `ref.group()` property of a projection, or
+ * to a list of them. Built with `groupRef.fromId(column)`.
+ */
+export interface GroupIdColumn<TColumn extends string = string> {
+  readonly kind: "groupIdColumn"
+  readonly column: TColumn
+}
+
 /** The groups a project defines: the only ones a write may name and a read may match. */
 export interface GroupCatalog {
   getGroupById(groupId: string): GroupDefinition | null
   listGroups(): readonly GroupDefinition[]
 }
 
-/**
- * Build a reference to one group, for writes and query predicates:
- * `where(({ p }) => p.team.eq(groupRef(support)))`. Takes the group's definition, or its id.
- */
-export function groupRef(group: GroupReference | GroupRef): GroupRef {
-  const id = typeof group === "string" ? group : group?.id
-  if (typeof id !== "string" || !id.trim()) {
-    throw new OntologyValidationError(
-      "[Sixb] groupRef() needs a group definition or a nonblank group id."
-    )
-  }
+export const groupRef: {
+  /**
+   * Build a reference to one group, for writes and query predicates:
+   * `where(({ p }) => p.team.eq(groupRef(support)))`. Takes the group's definition, or its id.
+   */
+  (group: GroupReference | GroupRef): GroupRef
+  /**
+   * Map a `ref.group()` property of a projection from a string column holding the group's id, or a
+   * list of them from a json column holding an array of ids:
+   * `.properties({ team: groupRef.fromId("team_id") })`.
+   *
+   * An id the project does not define is kept, and matches no one until a group has it.
+   */
+  fromId<const TColumn extends string>(column: TColumn): GroupIdColumn<TColumn>
+} = Object.assign(
+  (group: GroupReference | GroupRef): GroupRef => {
+    const id = typeof group === "string" ? group : group?.id
+    if (typeof id !== "string" || !id.trim()) {
+      throw new OntologyValidationError(
+        "[Sixb] groupRef() needs a group definition or a nonblank group id."
+      )
+    }
 
-  return Object.freeze({ type: "group" as const, id })
+    return Object.freeze({ type: "group" as const, id })
+  },
+  {
+    fromId<const TColumn extends string>(column: TColumn): GroupIdColumn<TColumn> {
+      if (typeof column !== "string" || !column.trim()) {
+        throw new OntologyValidationError("[Sixb] groupRef.fromId() needs a dataset column name.")
+      }
+
+      return Object.freeze({ kind: "groupIdColumn" as const, column })
+    },
+  }
+)
+
+export function isGroupIdColumn(value: unknown): value is GroupIdColumn {
+  if (typeof value !== "object" || value === null) return false
+
+  const record = value as Record<string, unknown>
+  return record.kind === "groupIdColumn" && typeof record.column === "string"
 }
 
 /** Exactly `{ type: "group", id }` with a nonblank id and no other field. */

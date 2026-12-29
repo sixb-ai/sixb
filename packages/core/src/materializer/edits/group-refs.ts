@@ -4,7 +4,8 @@
  *
  * Groups live in the code, so there is nothing to load before the commit's transaction opens. A
  * value the object already held is never re-checked: removing a group from the code leaves the
- * objects that name it writable.
+ * objects that name it writable. Nor is one its projection holds: a source may name a group the
+ * project does not define, and resetting an edit brings that value back.
  */
 import type { JsonValue } from "../../json"
 import { MaterializationValidationError } from "../../materialization/errors"
@@ -18,13 +19,13 @@ import {
 /**
  * Reject the group references an object operation introduces unless the project defines the group.
  *
- * `before` is the effective object the operation started from; ids it already held under the same
- * property are accepted as they are.
+ * `held` is what the object held before the operation, effective and in its source; ids it already
+ * named under the same property are accepted as they are.
  */
 export function assertIntroducedGroupsDefined(
   ontology: OntologyRegistry,
   objectTypeId: string,
-  before: Readonly<Record<string, JsonValue>> | undefined,
+  held: readonly (Readonly<Record<string, JsonValue>> | undefined)[],
   after: Readonly<Record<string, JsonValue>>,
   groups: GroupCatalog | undefined
 ): void {
@@ -40,15 +41,13 @@ export function assertIntroducedGroupsDefined(
     )
     if (introduced.size === 0) continue
 
-    const held = collectGroupRefIds(
-      property.schema,
-      before?.[property.id],
-      valueTypesById,
-      new Set()
-    )
+    const heldIds = new Set<string>()
+    for (const properties of held) {
+      collectGroupRefIds(property.schema, properties?.[property.id], valueTypesById, heldIds)
+    }
 
     for (const id of introduced) {
-      if (held.has(id) || groups?.getGroupById(id)) continue
+      if (heldIds.has(id) || groups?.getGroupById(id)) continue
 
       throw new MaterializationValidationError(
         groupReferenceProblem(`Property '${objectTypeId}.${property.id}'`, id)

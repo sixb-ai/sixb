@@ -42,6 +42,8 @@ await worker.start()
 - A projection that maps `userRef.fromEmail` or `userRef.fromId` reads the member directory once
   per run, before its first row, so every row of the run resolves against the same members. It
   needs auth storage.
+- `groupRef.fromId` reads nothing: a run stores the ids its column holds, defined or not. A group
+  the code adds later then works without a run, and one it removes needs none either.
 
 ## Vector indexing
 

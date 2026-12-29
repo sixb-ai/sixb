@@ -133,7 +133,7 @@ function applyObjectOperation(
           assertIntroducedGroupsDefined(
             context.ontology,
             operation.ref.objectTypeId,
-            currentEffective?.properties,
+            [currentEffective?.properties, working.source?.assertion.properties],
             resolved.properties,
             context.groups
           )

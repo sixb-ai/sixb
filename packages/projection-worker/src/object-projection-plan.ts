@@ -10,6 +10,7 @@ import {
 } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { parseDatasetTimestamp } from "@sixb/core/internal/projections"
+import { projectGroupIds } from "./group-ids"
 import { type MemberDirectory, resolveMember } from "./member-directory"
 import { resolveProjectionSchema } from "./projection-schema"
 import { normalizeProjectedValue } from "./projection-value-coercion"
@@ -46,6 +47,8 @@ interface ProjectedPropertyPlan {
   readonly schema: Schema
   /** Set when the column names a member: by what, and the members it resolves against. */
   readonly member?: { readonly key: ProjectionUserKey; readonly directory: MemberDirectory }
+  /** Set when the column holds group ids. */
+  readonly groups?: true
 }
 
 type CollectPropertiesResult =
@@ -226,6 +229,7 @@ function buildProjectedPropertyPlans(input: {
         },
       }),
       ...(userKey && members ? { member: { key: userKey, directory: members } } : {}),
+      ...(projection.groups?.includes(propertyId) ? { groups: true as const } : {}),
     })
   }
 
@@ -276,11 +280,13 @@ function collectProperties(
       continue
     }
 
-    const normalized = normalizeProjectedValue({
-      columnType: propertyPlan.columnType,
-      schema: propertyPlan.schema,
-      value,
-    })
+    const normalized = propertyPlan.groups
+      ? projectGroupIds(propertyPlan.schema, value)
+      : normalizeProjectedValue({
+          columnType: propertyPlan.columnType,
+          schema: propertyPlan.schema,
+          value,
+        })
     if (!normalized.ok) {
       return {
         ok: false,
@@ -288,7 +294,8 @@ function collectProperties(
       }
     }
 
-    properties[propertyId] = normalized.value
+    // A blank group id names no group, and leaves the property empty as a null would.
+    if (normalized.value !== undefined) properties[propertyId] = normalized.value
   }
 
   return { ok: true, properties }

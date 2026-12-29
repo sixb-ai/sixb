@@ -11,6 +11,7 @@ import type {
   DatasetColumnTypeOf,
   DatasetDefinition,
 } from "../datasets"
+import { type GroupIdColumn, isGroupIdColumn } from "../ontology/group-ref"
 import type { LinkToken, PropertyToken } from "../ontology/tokens"
 import type {
   ComputedPropertyDefinition,
@@ -129,8 +130,8 @@ type ProjectionSchemaByDatasetColumnType = {
 }
 
 /**
- * A dataset column cannot hold user, group or artifact references, even nested ones: only
- * `userRef.fromEmail` fills a `ref.user()` property, and nothing fills a `ref.group()` or a
+ * A dataset column cannot hold user, group or artifact references, even nested ones: `userRef` and
+ * `groupRef` map the columns that fill a `ref.user()` or `ref.group()` property, and nothing fills a
  * `ref.artifact()` one. Registration rejects the rest too.
  */
 type SchemaContainsRef<TSchema> = TSchema extends "userRef" | "groupRef" | "artifactRef"
@@ -189,6 +190,18 @@ type StringDatasetColumnNameOf<TDataset extends DatasetDefinition> =
           : never
       }[DatasetColumnNameOf<TDataset>]
 
+type JsonDatasetColumnNameOf<TDataset extends DatasetDefinition> =
+  string extends DatasetColumnNameOf<TDataset>
+    ? string
+    : {
+        [TColumnName in DatasetColumnNameOf<TDataset>]: DatasetColumnTypeOf<
+          TDataset,
+          TColumnName
+        > extends "json"
+          ? TColumnName
+          : never
+      }[DatasetColumnNameOf<TDataset>]
+
 type DateLikeDatasetColumnNameOf<TDataset extends DatasetDefinition> =
   string extends DatasetColumnNameOf<TDataset>
     ? string
@@ -223,9 +236,10 @@ type ProjectionMappingFor<TObjectType extends ObjectType, TDataset extends Datas
 }
 
 /**
- * What fills one property: a compatible column, or for a `ref.user()` property a string column of
- * member emails or user ids. A required one is left out, since an email or id no member has leaves
- * it empty.
+ * What fills one property: a compatible column, or
+ * - for a `ref.user()` property, a string column of member emails or user ids. A required one is
+ *   left out, since an email or id no member has leaves it empty;
+ * - for a `ref.group()` property, a string column of group ids, and for a list of them, a json one.
  */
 type ProjectionPropertySource<
   TDataset extends DatasetDefinition,
@@ -236,7 +250,11 @@ type ProjectionPropertySource<
     :
         | UserEmailColumn<StringDatasetColumnNameOf<TDataset>>
         | UserIdColumn<StringDatasetColumnNameOf<TDataset>>
-  : DatasetColumnNameCompatibleWithSchema<TDataset, TProperty["schema"]>
+  : TProperty["schema"] extends "groupRef"
+    ? GroupIdColumn<StringDatasetColumnNameOf<TDataset>>
+    : TProperty["schema"] extends { readonly type: "array"; readonly items: "groupRef" }
+      ? GroupIdColumn<JsonDatasetColumnNameOf<TDataset>>
+      : DatasetColumnNameCompatibleWithSchema<TDataset, TProperty["schema"]>
 
 type ExactProjectionMapping<TObjectType extends ObjectType, TMapping> = TMapping & {
   readonly [TKey in Exclude<keyof TMapping, MappablePropertyIdOf<TObjectType>>]: never
@@ -515,7 +533,7 @@ function buildObjectTypeProjection<const TObjectType extends ObjectType>(
         properties<const TMapping extends ProjectionMappingFor<TObjectType, TDataset>>(
           mapping: ExactProjectionMapping<TObjectType, TMapping>
         ): ObjectProjectionBuilder<TObjectType, TDataset> {
-          const { propertyMapping, users } = lowerPropertyMapping(mapping)
+          const { propertyMapping, users, groups } = lowerPropertyMapping(mapping)
           validatePropertyMapping(objectType, propertyMapping)
 
           return objectProjectionBuilder({
@@ -524,6 +542,7 @@ function buildObjectTypeProjection<const TObjectType extends ObjectType>(
             datasetId,
             propertyMapping,
             users,
+            groups,
             links: {},
             conflictResolution: { strategy: "editsWin" },
           })
@@ -558,14 +577,16 @@ function buildObjectTypeProjection<const TObjectType extends ObjectType>(
 
 /**
  * Splits each `userRef.fromEmail(column)` or `userRef.fromId(column)` into its column and the key it
- * matches members by.
+ * matches members by, and each `groupRef.fromId(column)` into its column and the property it fills.
  */
 function lowerPropertyMapping(mapping: Readonly<Record<string, unknown>>): {
   readonly propertyMapping: Record<string, string>
   readonly users: Record<string, ProjectionUserKey>
+  readonly groups: string[]
 } {
   const propertyMapping: Record<string, string> = {}
   const users: Record<string, ProjectionUserKey> = {}
+  const groups: string[] = []
   for (const [propertyId, source] of Object.entries(mapping)) {
     if (isUserEmailColumn(source)) {
       propertyMapping[propertyId] = source.column
@@ -573,15 +594,18 @@ function lowerPropertyMapping(mapping: Readonly<Record<string, unknown>>): {
     } else if (isUserIdColumn(source)) {
       propertyMapping[propertyId] = source.column
       users[propertyId] = "id"
+    } else if (isGroupIdColumn(source)) {
+      propertyMapping[propertyId] = source.column
+      groups.push(propertyId)
     } else if (typeof source === "string") {
       propertyMapping[propertyId] = source
     } else {
       throw new ProjectionValidationError(
-        `Property '${propertyId}' must map a dataset column name, userRef.fromEmail(column) or userRef.fromId(column).`
+        `Property '${propertyId}' must map a dataset column name, userRef.fromEmail(column), userRef.fromId(column) or groupRef.fromId(column).`
       )
     }
   }
-  return { propertyMapping, users }
+  return { propertyMapping, users, groups }
 }
 
 function objectProjectionBuilder<
@@ -593,6 +617,7 @@ function objectProjectionBuilder<
   readonly datasetId: string
   readonly propertyMapping: Readonly<Record<string, string>>
   readonly users: Readonly<Record<string, ProjectionUserKey>>
+  readonly groups: readonly string[]
   readonly links: Readonly<Record<string, ForeignKeyDescriptor>>
   readonly conflictResolution: SourceEditConflictResolution
   readonly missing?: ObjectProjectionMissingPolicy
@@ -606,6 +631,7 @@ function objectProjectionBuilder<
     datasetId: input.datasetId,
     properties: { ...input.propertyMapping },
     ...(Object.keys(input.users).length > 0 ? { users: { ...input.users } } : {}),
+    ...(input.groups.length > 0 ? { groups: [...input.groups] } : {}),
     links: { ...input.links },
     conflictResolution: { ...input.conflictResolution },
     ...(input.missing ? { missing: input.missing } : {}),
@@ -1038,6 +1064,7 @@ export function isObjectProjectionDefinition(value: unknown): value is ObjectPro
     typeof value.datasetId === "string" &&
     isRecord(value.properties) &&
     (value.users === undefined || isRecord(value.users)) &&
+    (value.groups === undefined || Array.isArray(value.groups)) &&
     isRecord(value.links) &&
     isSourceEditConflictResolution(value.conflictResolution)
   )
