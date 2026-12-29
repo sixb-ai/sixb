@@ -8,7 +8,7 @@ import type {
 
 /**
  * Objects as the objects API answers them, in JSON: dates as ISO text. One owner for what the API
- * sends and what the Agent's layout check serves a page, so a page reads the same rows in both.
+ * sends and what an artifact's queries answer a page with, so a page reads the same rows in both.
  */
 export interface SerializedObject {
   readonly score?: number

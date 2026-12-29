@@ -42,8 +42,7 @@ export const FRAME_CDN_TARGETS: readonly SandboxNetworkTarget[] = FRAME_CDN_ALLO
 /**
  * The files a frame gets besides the version's own, under `__sixb/`, which a version may not use:
  * a kit per layout, the runtime, and a video's runtimes. The server serves them to the app's
- * frames, and the Agent's layout check serves them to its browser, so both lay a version out the
- * same way. Their bodies are in the render keys (`frameKitDigest`): a file with a `layout` is
+ * frames and to the browser that checks a version, so both lay it out the same way. Their bodies are in the render keys (`frameKitDigest`): a file with a `layout` is
  * loaded by that layout's frames alone, and only that layout's keys take it in, so a new
  * HyperFrames release renders every video again, and no deck, page or document.
  */

@@ -99,6 +99,31 @@ sixb artifacts publish work/q3-review
 - A single file has no folder to remember its artifact. Update it with `--id`, and `--revision`, the
   one its publish printed.
 
+#### Check what a reader sees
+
+After it publishes, `sixb` opens the artifact in a headless browser, as its reader would, and adds
+what is wrong to `warnings`: text past a slide's edge, cut off or hard to read, a broken image, a
+script error. `check` in the result says where it left pictures to look at:
+
+| Kind | Pictures |
+| --- | --- |
+| Slides | Each slide |
+| Page, or a [designed document](#design-a-document) | At a desktop's width and at a phone's |
+| Canvas | Each board, and `overview.png`, the canvas as it opens |
+| Video | Frames of each scene |
+
+```bash
+sixb artifacts check art_k3m9q2x7tp              # the latest version, without publishing
+sixb artifacts publish work/q3-review --no-check # publish only
+```
+
+- It needs Node.js and [Playwright](https://playwright.dev) with its Chromium: install Playwright in
+  the folder you run `sixb` from, or set `SIXB_PLAYWRIGHT` to where it is. A video also needs
+  [HyperFrames](https://hyperframes.heygen.com) on your `PATH`. Without them the artifact is
+  published all the same, and `check` says what is missing.
+- Its [queries](#declare-a-query) run as you, so it draws the rows you can read.
+- Sheets, Markdown documents and files are drawn by the app, and need no check.
+
 ### Videos and sounds
 
 Every video and sound file you publish, in any kind of artifact, gets what makes it cheap to show
@@ -176,7 +201,9 @@ point, and one it created is removed. One anyone else changed meanwhile, even be
 reply's writes, or whose version someone created, keeps every change. One it created that someone
 else commented on stays too, with its comments.
 
-The Agent learns the formats from a built-in skill, `sixb-artifacts`.
+The Agent publishes with `sixb artifacts publish`, as you do from
+[the command line](#publish-from-the-command-line), and looks at what it published before it
+answers. It learns the formats from a built-in skill, `sixb-artifacts`.
 
 A file one of your tools returns stays with that tool's step in the conversation. The Agent
 publishes it when it is what you asked for.
@@ -653,13 +680,9 @@ previous and next, an overview of every slide, and present, where the slide fill
   its reader can open; anything else is an empty box. Thumbnails and the overview show each box
   empty, with its `title`.
 - `?part=4` opens a deck at slide 4, and `![…](artifact:…#4)` shows that slide in a document.
-- When the Agent publishes a deck, it lays the deck out in its sandbox's headless browser and
-  gets a warning for each slide with content past its edge or over the footer, overlapping or cut
-  off text, text under 18px or under WCAG AA contrast in light or dark mode (only the mode a
-  deck's `theme.json` pins, with its tokens), or a broken image,
-  with a screenshot of every slide to look at before it revises. This needs the agent image (or a
-  sandbox with Playwright for Node at `/opt/sixb/js/node_modules/playwright`); without a browser
-  the deck still publishes, unchecked, and the Agent is told.
+- [The check](#check-what-a-reader-sees) warns of each slide with content past its edge or over the
+  footer, overlapping or cut off text, text under 18px or under WCAG AA contrast in light or dark
+  mode (only the mode a deck's `theme.json` pins, with its tokens), or a broken image.
 
 ## Write a page
 
@@ -741,11 +764,9 @@ fleet-planner/
 - A link to another artifact (`<a href="artifact:…">`) opens it where the reader is, and
   `<sixb-embed src="artifact:…#chart=revenue">` shows one on the page, as it does on a slide: the
   app draws the artifact over the box and keeps it there as the page scrolls.
-- When the Agent publishes a page, its sandbox's headless browser loads it at 1280px and at a
-  phone's 390px, as it checks a deck, and warns about content past the screen's right edge,
-  overlapping or cut off text, text under 12px, a control under 24px, low contrast, a broken image,
-  or a script error, with a screenshot at each width to look at before it revises. The page's
-  queries run as whoever asked the Agent, so the check draws their rows.
+- [The check](#check-what-a-reader-sees) loads a page at 1280px and at a phone's 390px, and warns of
+  content past the screen's right edge, overlapping or cut off text, text under 12px, a control
+  under 24px, low contrast, a broken image, or a script error.
 
 ## Write a canvas
 
@@ -817,9 +838,9 @@ An opened board zooms as the canvas does, and its page takes the size the reader
   editing if needed, the board takes that size on the canvas as resizing it there does, and Undo
   puts it back.
 
-Publishing warns of boards that overlap and of notes or text on a board. When the Agent publishes a
-canvas, its sandbox's browser opens each board at its own size, as it checks a page, and the Agent
-gets each board's warnings and screenshot, and `overview.png`, the canvas as it opens.
+Publishing warns of boards that overlap and of notes or text on a board.
+[The check](#check-what-a-reader-sees) opens each board at its own size, and warns of what it warns
+of on a page.
 
 Each board also gets a preview: a picture of it in light and dark, or in the mode `theme.json`
 pins, shown in place of the board until it runs, in the reader's mode. Each comes in two sizes:

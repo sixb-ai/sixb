@@ -97,8 +97,7 @@ For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `s
   no files and returns none, and `readOnly` takes its `edit` and `write` away. Otherwise
   `spawn_agent`'s `files` copy paths of the parent's sandbox into the child's; what a child that
   succeeds writes to `out/` comes back as files of `wait`'s result, under `.sixb/agent/children/<key>/` for the turn and in
-  `$SIXB_ATTACHMENTS` after, by their `logicalPath` `<key>/<path>`, and what it published is
-  installed in the parent's `$SIXB_ARTIFACTS` (see
+  `$SIXB_ATTACHMENTS` after, by their `logicalPath` `<key>/<path>` (see
   [runtime design](../agent/docs/runtime-design.md#child-runs)). It returns once they have all
   ended, or one asks a question.
   `message_agent` sends a queued or running child a message, by its key, through the turn's
@@ -159,37 +158,23 @@ Earlier files in the retained conversation are discoverable through the sandbox'
 `$SIXB_ATTACHMENTS` manifest and readable with `read` when materialized. Current user
 attachments and file-producing tool results retain their model-input projections.
 
-`publish_artifact` creates an artifact by its `kind`, or writes the latest version of one by its
-`id` (`../agent/src/artifacts/publish-tool.ts`): the open version's content is replaced, or the
-next version opens after one the user created; only people create versions. An empty id, or
-"null", is no id, which a model sends for nothing. Offered only
-to conversations whose storage holds artifacts, it reads a file or directory from the sandbox,
-stores its bytes against the run's file budget, which counts identical content once, and publishes
-it with the thread and run as its origin, authored by whoever asked for the turn: a new artifact
-for the thread's owner, or an update of one the requester owns or this conversation already
-shares, so a turn never shares someone else's artifact in another conversation. The turn installs,
-revises and refers to artifacts through the requester's own `sixb.artifacts`, so it reaches nothing
-they could not. Validation runs first; the write commits in a transaction that checks the run still
-holds its execution token and asks core's access rule again, so a run another execution took, or
-a requester removed meanwhile, writes nothing. A child writes as its parent's turn:
-the turn's first write to an existing artifact keeps a restore point, and its writes are recorded
-under the turn. The write exists when the tool returns: the conversation shows it mid-turn, a
-cancelled run keeps it, and retrying the run undoes it with the run's messages, unless anyone else
-changed the artifact since the turn's first write to it, between its writes included, or created
-the version that write replaced. After a deck publishes, the
-layout check (`../agent/src/artifacts/layout-check/`) lays it out in the sandbox's Chromium, serving only
-the files the version holds; it bounds every wait on the page and exits before its command's
-timeout, so a deck that hangs costs a partial report rather than a browser left running.
+The Agent publishes by running `sixb artifacts publish` on a folder of its sandbox, and brings one
+back to read or to change with `sixb artifacts pull`, as anyone does on their own computer. The
+requests carry the run's token, so the API publishes them as the run
+([run artifacts](../core/src/agents/README.md#artifacts)): a new artifact is the thread owner's, an
+update is of one the requester owns or this conversation already shares, and each names the thread
+and run as its origin, authored by whoever asked for the turn. What the run stores counts against a
+limit of its own. A child writes as its parent's turn: the turn's first write to an existing
+artifact keeps a restore point, and its writes are recorded under the turn.
 
-Before each conversation run, `../agent/src/artifacts/materialize.ts` installs the latest version of each
-artifact the thread shares under `$SIXB_ARTIFACTS_DIR/<id>/` and lists them in `$SIXB_ARTIFACTS`,
-newest first within a byte budget; an artifact whose files cannot be read is listed without them.
-Each entry names the revision its copy holds, which the next update is based on, and a pinned
-address only for a version the user created. Each publish replaces its artifact's copy and entry,
-so both stay at the latest revision during the run; after `wait`, what the turn's children
-wrote is installed the same way.
-The built-in `sixb-artifacts` skill (`../agent/src/skills/`) describes the formats the publisher accepts; its
-examples are published in the tests.
+A write exists when the command says so: the conversation shows it once the command's output is in,
+a cancelled run keeps it, and retrying the run undoes it with the run's messages, unless anyone else
+changed the artifact since the turn's first write to it, between its writes included, or created the
+version that write replaced.
+
+After a publish, `sixb` opens the version in the sandbox's Chromium and prints what its reader would
+find wrong ([the check](../cli/README.md#checking-an-artifact)). The built-in `sixb-artifacts` skill
+(`../agent/src/skills/`) describes each kind's files; its examples are published in the tests.
 
 ## Memory
 

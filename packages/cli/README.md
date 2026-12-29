@@ -66,6 +66,22 @@ installs; run them there as `bun sixb <command>`. This package runs API, account
 itself, and hands anything else to the project's `sixb`, on Bun, at the version the project pins.
 Outside a project, the error says where the command runs.
 
+## Checking an artifact
+
+`sixb artifacts publish` and `check` open a version in a browser on this computer (`src/check/`):
+
+```text
+POST /api/artifacts/:id/versions/:v/check    what to open: the version's frame, its parts, its theme
+frame-server.ts                              serves that frame on localhost; its queries go to the API
+pages.cjs | video.cjs                        run by Node: Playwright, or HyperFrames for a video
+layout.ts | video.ts                         turn what they saw into pictures and warnings
+```
+
+- The browser script is a child process under a time limit: a page that hangs costs a partial
+  report, never the publish, which is stored before the check starts and said on stderr.
+- The scripts are plain Node, since Playwright does not run on Bun, and are inlined in the bundle as
+  text.
+
 ## In an agent sandbox
 
 The agent runtime writes this package's launcher and bundle (`src/bin/sixb`,

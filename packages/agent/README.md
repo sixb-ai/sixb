@@ -8,7 +8,7 @@ both to the harness.
 runner (the cloud worker today)          harness (@sixb/agent)
 claims the run → AgentRunSession         builds the prompt and tools, runs the loop, finishes
 opens its environment → openSandbox      read · edit · write · glob · grep · bash · wait ·
-                                         stop · publish_artifact · children
+                                         stop · children
 ```
 
 ```text
@@ -21,7 +21,7 @@ SubagentCoordinator          spawn_agent, message_agent, children for wait and s
 
 A run reaches shared state only through its session (see
 [run sessions](../core/src/agents/README.md)): this package never reads storage or the
-broker. `publish_artifact` publishes through the session's `artifacts`, as any runner's.
+broker. The agent publishes artifacts as people do, by running `sixb artifacts publish`.
 
 The environment is a `RunSandbox` ([run-sandbox.ts](./src/run-sandbox.ts)) that the runner opens
 through `openSandbox`: the cloud worker opens a sandbox from its factory, with the run's token

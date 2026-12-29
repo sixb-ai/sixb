@@ -56,13 +56,12 @@ storage error, so a runner checks for one error.
 
 ## Artifacts
 
-A run's artifacts are its conversation's: a child's are its parent's. It reads them through its own
-SDK, bound to its execution as its requester, the way the API binds a request with the run's token.
-What it publishes is owned by the conversation's owner, authored by the requester, and names the
-run and the conversation as its origin. `AgentRunArtifacts.publish` checks the run still holds its
-execution, and a child's parent still runs, before it prepares the version and again in the
-transaction that stores it. The session in a worker and `POST /api/artifacts` with a run token
-both publish through it.
+A run's artifacts are its conversation's: a child's are its parent's. The run publishes them through
+the API, as anyone does: a request with its token reads as its requester, and what it publishes goes
+through `publishRunArtifact` (`run-artifacts.ts`). That is owned by the conversation's owner,
+authored by the requester, and names the run and the conversation as its origin. It checks the run
+still holds its execution, and a child's parent still runs, before it prepares the version and again
+in the transaction that stores it.
 
 ## Operations
 
@@ -92,10 +91,8 @@ context() · checkpoint                 what a run starts from, in one read (run
                                        compaction write, which answers the history that follows
 threads · children                     the conversation's messages and a turn's children; reads
                                        answer only for the run's conversation
-artifacts                              the conversation's artifacts, read as the requester, and
-                                       what the run publishes into it (run-artifacts.ts)
 files                                  where the run's files are stored and read: its attachments,
-                                       its tools' and children's files, its artifacts' files
+                                       its tools' and its children's files
 authorization · workspace              for a runner that binds the project in its own process: the
                                        execution's authority, and a persistent workspace's moves
 finish                                 messages and the run's end in one transaction, then the
