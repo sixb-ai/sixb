@@ -2323,10 +2323,37 @@ import { basename as basename4, join as join7, resolve as resolve2 } from "node:
 
 // src/artifact-folder.ts
 import { createHash as createHash2, randomUUID as randomUUID5 } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir as mkdir3, readdir, readFile as readFile6, rename as rename3, rm as rm5, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
+import { createReadStream, rmSync } from "node:fs";
+import { mkdir as mkdir3, readdir, readFile as readFile6, rename as rename3, rm as rm5, rmdir, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
 import { basename as basename2, dirname as dirname5, isAbsolute as isAbsolute2, join as join5, relative } from "node:path";
+
+// src/interrupt.ts
+var SIGNALS = ["SIGINT", "SIGTERM"];
+var cleanups = new Set;
+function stop(signal) {
+  for (const cleanup of [...cleanups].reverse())
+    cleanup();
+  cleanups.clear();
+  for (const each of SIGNALS)
+    process.off(each, stop);
+  process.kill(process.pid, signal);
+}
+function onInterrupt(cleanup) {
+  if (cleanups.size === 0)
+    for (const signal of SIGNALS)
+      process.on(signal, stop);
+  cleanups.add(cleanup);
+  return () => {
+    if (cleanups.delete(cleanup) && cleanups.size === 0) {
+      for (const signal of SIGNALS)
+        process.off(signal, stop);
+    }
+  };
+}
+
+// src/artifact-folder.ts
 var ARTIFACT_FOLDER_FILE = ".sixb-artifact.json";
+var STAGING_FOLDER = /^\.sixb-[\w-]+\.tmp$/;
 var MAX_ARTIFACT_FILES = 500;
 async function readArtifactFolder(folder) {
   const path = join5(folder, ARTIFACT_FOLDER_FILE);
@@ -2389,6 +2416,9 @@ async function listFolder(folder) {
 async function holdsFile(local, stored) {
   return local.sizeBytes === stored.sizeBytes && await fileDigest(local.source) === stored.digest;
 }
+function isHidden({ path }) {
+  return path.split("/").some((name) => name.startsWith("."));
+}
 function isRecording({ file }) {
   return typeof file.mediaType === "string" && /^(video|audio)\//.test(file.mediaType);
 }
@@ -2409,27 +2439,20 @@ async function installFiles(api, folder, next, present, onFile) {
   const holds = new Map(present.map(({ path, file }) => [path, file.digest]));
   const files = next.files.map(({ path, file }) => {
     const here = holds.get(path) === file.digest;
-    const remote = !here && next.kind === "video" && isRecording({ path, file });
+    const recording = next.kind === "video" && isRecording({ path, file });
+    const remote = !here && (recording || isHidden({ path }));
     return { path, file, ...remote ? { remote } : {} };
   });
   const missing = files.filter(({ path, file, remote }) => !remote && holds.get(path) !== file.digest);
   for (const { path } of missing)
     checkVersionPath(path);
-  if (missing.length > 0)
-    await fetchFiles(api, folder, next, missing, onFile);
   const kept = new Set(files.filter(({ remote }) => !remote).map(({ path }) => path));
-  for (const { path } of present) {
-    if (!kept.has(path))
-      await rm5(join5(folder, checkVersionPath(path)), { force: true });
-  }
-  const held = { ...next, files };
-  await writeArtifactFolder(folder, held);
-  return held;
-}
-async function fetchFiles(api, folder, next, missing, onFile) {
+  const dropped = present.map(({ path }) => path).filter((path) => !kept.has(path));
   const staging = join5(folder, `.sixb-${randomUUID5()}.tmp`);
+  const clear = onInterrupt(() => rmSync(staging, { recursive: true, force: true }));
   try {
-    await mkdir3(staging, { recursive: true });
+    if (missing.length > 0)
+      await mkdir3(staging, { recursive: true });
     for (const [index, { path, file }] of missing.entries()) {
       onFile?.(index, missing.length);
       const staged = join5(staging, String(index));
@@ -2442,14 +2465,36 @@ async function fetchFiles(api, folder, next, missing, onFile) {
         }, EXIT_API);
       }
     }
+    for (const path of dropped)
+      await removeFile(folder, checkVersionPath(path));
     for (const [index, { path }] of missing.entries()) {
       const target = join5(folder, path);
       await mkdir3(dirname5(target), { recursive: true });
       await rename3(join5(staging, String(index)), target);
     }
   } finally {
+    clear();
     await rm5(staging, { recursive: true, force: true });
   }
+  const held = { ...next, files };
+  await writeArtifactFolder(folder, held);
+  return held;
+}
+async function removeFile(folder, path) {
+  await rm5(join5(folder, path), { force: true });
+  for (let parent = dirname5(path);parent !== "."; parent = dirname5(parent)) {
+    try {
+      await rmdir(join5(folder, parent));
+    } catch {
+      return;
+    }
+  }
+}
+async function clearStaging(folder, names) {
+  const left = names.filter((name) => STAGING_FOLDER.test(name));
+  for (const name of left)
+    await rm5(join5(folder, name), { recursive: true, force: true });
+  return names.filter((name) => !left.includes(name));
 }
 function versionFiles(value) {
   if (!Array.isArray(value))
@@ -2490,6 +2535,7 @@ async function fileDigest(path) {
 
 // src/check/index.ts
 import { spawn } from "node:child_process";
+import { rmSync as rmSync2 } from "node:fs";
 import { access, mkdir as mkdir4, mkdtemp, rm as rm6, symlink, writeFile as writeFile5 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname as dirname6, join as join6, relative as relative2 } from "node:path";
@@ -2978,6 +3024,8 @@ function pagesWarnings(layout, report) {
 }
 function pagesLook(layout, report) {
   const pictures = report.screenshots?.length ?? 0;
+  if (pictures === 0)
+    return "No picture could be taken: the warnings say why.";
   const theme = "in light mode or the mode its theme.json pins";
   const next = "fix what the warnings name, and publish it again";
   switch (layout) {
@@ -4351,6 +4399,7 @@ function oneLine(text) {
 var PAGES_DEADLINE_MS = 90000;
 var VIDEO_DEADLINE_MS = 200000;
 var GRACE_MS = 15000;
+var STOP_MS = 3000;
 var FETCH_MS = 60000;
 var FETCHES_AT_ONCE = 4;
 async function checkArtifact(api, input) {
@@ -4371,6 +4420,7 @@ async function checkArtifact(api, input) {
     recordings
   });
   const work = await mkdtemp(join6(tmpdir(), "sixb-check-"));
+  const clear = onInterrupt(() => rmSync2(work, { recursive: true, force: true }));
   try {
     progress.show("Checking…");
     const pictures = await picturesFolder(`${input.id}-r${revision}`);
@@ -4387,6 +4437,7 @@ async function checkArtifact(api, input) {
   } finally {
     progress.clear();
     frame.close();
+    clear();
     await rm6(work, { recursive: true, force: true });
   }
 }
@@ -4493,12 +4544,17 @@ function runNode(args, timeoutMs) {
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
     });
+    let killing;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      child.kill("SIGTERM");
+      killing = setTimeout(() => child.kill("SIGKILL"), STOP_MS);
     }, timeoutMs);
+    const clear = onInterrupt(() => child.kill("SIGTERM"));
     const end = (missing) => {
       clearTimeout(timer);
+      clearTimeout(killing);
+      clear();
       resolve({ stdout, stderr, missing, timedOut });
     };
     child.on("error", () => end(true));
@@ -4732,7 +4788,7 @@ async function publishArtifact(api, args) {
   for (const { path } of attached)
     paths.add(path);
   const before = "held" in target ? target.held : [];
-  const kept = await keptRecordings(files, before, paths);
+  const kept = await keptInSixb(files, before, paths);
   const sent = await storeFiles(api, files, before);
   const content = {
     kind: kindOf(target),
@@ -4820,15 +4876,15 @@ async function attachments(asked, taken) {
     return file;
   });
 }
-async function keptRecordings(files, held, taken) {
+async function keptInSixb(files, held, taken) {
   const remote = held.filter((file) => file.remote && !taken.has(file.path));
   if (remote.length === 0)
     return [];
   const pages = files.filter(({ path }) => /\.html?$/i.test(path));
   const html = (await Promise.all(pages.map(({ source }) => readFile7(source, "utf8")))).join(`
 `);
-  const named = (path) => [path, encodeURI(path)].some((written) => html.includes(written) || html.includes(written.replaceAll("&", "&amp;")));
-  return remote.filter(({ path }) => named(path)).map(({ path, file }) => ({ path, file }));
+  const named = ({ path }) => [basename4(path), encodeURI(basename4(path))].some((written) => html.includes(written) || html.includes(written.replaceAll("&", "&amp;")));
+  return remote.filter((file) => isHidden(file) || named(file)).map(({ path, file }) => ({ path, file }));
 }
 async function pullArtifact(api, args) {
   const { positionals, options } = parseCommandArgs(args, { "--discard": "boolean" }, "artifacts pull", 2);
@@ -4885,7 +4941,12 @@ async function publishTarget(api, input) {
   if (baseRevision === undefined) {
     fail("artifacts publish --id requires --revision, the revision your files were made from.", "invalid_arguments", `Or run \`sixb artifacts pull ${id} <folder>\`, change its files, and publish that folder.`);
   }
-  const artifact = await readArtifact(api, id);
+  const artifact = await readArtifact(api, id).catch((error) => {
+    const gone = held && error instanceof CliError && error.body.status === 404;
+    if (!gone)
+      throw error;
+    throw withHint(error, `It was deleted, or is no longer shared with you. To publish this folder as a new artifact, delete its ${ARTIFACT_FOLDER_FILE} and pass --kind and --title.`);
+  });
   if (artifact.access === "read") {
     fail(`You can read artifact '${id}', but not change it.`, "not_allowed");
   }
@@ -4938,7 +4999,7 @@ async function keepFolder(api, folder, published, sent) {
 async function pulledBefore(folder, id, discard) {
   let names;
   try {
-    names = await readdir2(folder);
+    names = await clearStaging(folder, await readdir2(folder));
   } catch (error) {
     if (isFileError2(error, "ENOENT"))
       return [];
@@ -5021,10 +5082,10 @@ function isMoved(error) {
   return error instanceof CliError && error.body.code === "artifact_moved";
 }
 function movedError(error, id) {
-  return new CliError({
-    ...error.body,
-    hint: `Nothing was published. Run \`sixb artifacts pull ${id} <another-folder>\`, make your changes there, and publish that folder.`
-  }, error.exitCode);
+  return withHint(error, `Nothing was published. Run \`sixb artifacts pull ${id} <another-folder>\`, make your changes there, and publish that folder.`);
+}
+function withHint(error, hint) {
+  return new CliError({ ...error.body, hint }, error.exitCode);
 }
 async function isFolder(source) {
   const info = await stat5(source).catch((error) => {

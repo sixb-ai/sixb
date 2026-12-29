@@ -3,11 +3,14 @@ import { basename, join, resolve } from "node:path"
 import type { ApiClient } from "../api-client"
 import { enumValue, integerInRange, parseCommandArgs } from "../arguments"
 import {
+  ARTIFACT_FOLDER_FILE,
   type ArtifactFolder,
   changedFiles,
+  clearStaging,
   type FolderFile,
   holdsFile,
   installFiles,
+  isHidden,
   isRecording,
   type LocalFile,
   listFolder,
@@ -37,8 +40,11 @@ export const ARTIFACT_KINDS = [
   "file",
 ] as const
 
-/** The kinds several people edit at once, whose updates merge instead of being refused. */
-const MERGED_KINDS: readonly string[] = ["document", "canvas", "video"]
+/**
+ * The kinds several people edit at once, whose updates merge instead of being refused:
+ * `keepsDocument` in `@sixb/core`, which a test holds this to.
+ */
+export const MERGED_KINDS: readonly string[] = ["document", "canvas", "video"]
 
 /** How many files are sent at once. */
 const UPLOADS_AT_ONCE = 4
@@ -104,7 +110,7 @@ export async function publishArtifact(api: ApiClient, args: readonly string[]): 
   const attached = await attachments(options["--attach"] ?? [], paths)
   for (const { path } of attached) paths.add(path)
   const before = "held" in target ? target.held : []
-  const kept = await keptRecordings(files, before, paths)
+  const kept = await keptInSixb(files, before, paths)
 
   const sent = await storeFiles(api, files, before)
   const content = {
@@ -226,10 +232,12 @@ async function attachments(
 }
 
 /**
- * The recordings a pulled video left in Sixb that its HTML still names: an update keeps those, and
- * one no scene names any more goes, as a file deleted from the folder does.
+ * What a pull left in Sixb that an update keeps: a file under a name that starts with a dot, and a
+ * video's recording while its HTML still names it. One no scene names any more goes, as a file
+ * deleted from the folder does. A scene may write a path from its own folder or from the video's,
+ * so the recording's file name is what is looked for: at worst, one too many is kept.
  */
-async function keptRecordings(
+async function keptInSixb(
   files: readonly LocalFile[],
   held: readonly FolderFile[],
   taken: ReadonlySet<string>
@@ -239,11 +247,13 @@ async function keptRecordings(
 
   const pages = files.filter(({ path }) => /\.html?$/i.test(path))
   const html = (await Promise.all(pages.map(({ source }) => readFile(source, "utf8")))).join("\n")
-  const named = (path: string) =>
-    [path, encodeURI(path)].some(
+  const named = ({ path }: VersionFile) =>
+    [basename(path), encodeURI(basename(path))].some(
       (written) => html.includes(written) || html.includes(written.replaceAll("&", "&amp;"))
     )
-  return remote.filter(({ path }) => named(path)).map(({ path, file }) => ({ path, file }))
+  return remote
+    .filter((file) => isHidden(file) || named(file))
+    .map(({ path, file }) => ({ path, file }))
 }
 
 /**
@@ -339,7 +349,14 @@ async function publishTarget(
     )
   }
 
-  const artifact = await readArtifact(api, id)
+  const artifact = await readArtifact(api, id).catch((error: unknown) => {
+    const gone = held && error instanceof CliError && error.body.status === 404
+    if (!gone) throw error
+    throw withHint(
+      error,
+      `It was deleted, or is no longer shared with you. To publish this folder as a new artifact, delete its ${ARTIFACT_FOLDER_FILE} and pass --kind and --title.`
+    )
+  })
   if (artifact.access === "read") {
     fail(`You can read artifact '${id}', but not change it.`, "not_allowed")
   }
@@ -422,7 +439,7 @@ async function pulledBefore(
 ): Promise<readonly VersionFile[]> {
   let names: string[]
   try {
-    names = await readdir(folder)
+    names = await clearStaging(folder, await readdir(folder))
   } catch (error) {
     if (isFileError(error, "ENOENT")) return []
     if (isFileError(error, "ENOTDIR")) fail(`'${shownPath(folder)}' is a file, not a folder.`)
@@ -533,13 +550,14 @@ function isMoved(error: unknown): error is CliError {
 
 /** The API's refusal of an update whose artifact moved on, with what to do about it. */
 function movedError(error: CliError, id: string): CliError {
-  return new CliError(
-    {
-      ...error.body,
-      hint: `Nothing was published. Run \`sixb artifacts pull ${id} <another-folder>\`, make your changes there, and publish that folder.`,
-    },
-    error.exitCode
+  return withHint(
+    error,
+    `Nothing was published. Run \`sixb artifacts pull ${id} <another-folder>\`, make your changes there, and publish that folder.`
   )
+}
+
+function withHint(error: CliError, hint: string): CliError {
+  return new CliError({ ...error.body, hint }, error.exitCode)
 }
 
 async function isFolder(source: string): Promise<boolean> {

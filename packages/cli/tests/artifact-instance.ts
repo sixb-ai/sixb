@@ -28,6 +28,8 @@ export interface ArtifactInstance {
   readonly host: SixbHost
   /** A client signed in as Ava. */
   readonly api: ApiClient
+  /** What signs a command in its own process in as Ava. */
+  readonly env: Readonly<Record<string, string>>
   /** Runs `sixb artifacts …` and returns the JSON it printed. */
   run(...args: string[]): Promise<PrintedJson>
   /** What the last command wrote to stderr. */
@@ -90,15 +92,15 @@ export async function startArtifactInstance(
     createdAt: new Date("2026-12-01T10:00:00.000Z"),
     expiresAt: new Date("2099-12-01T10:00:00.000Z"),
   })
-  const api = createInstanceApiClient({
-    baseUrl: `http://127.0.0.1:${server.getPort()}`,
-    token: credential.tokenValue,
-  })
+  const baseUrl = `http://127.0.0.1:${server.getPort()}`
+  const token = credential.tokenValue
+  const api = createInstanceApiClient({ baseUrl, token })
 
   let written = ""
   return {
     host,
     api,
+    env: { SIXB_API_URL: baseUrl, SIXB_API_TOKEN: token },
     stderr: () => written,
     async run(...args) {
       const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
