@@ -2,7 +2,7 @@
 // lays out, so HyperFrames checks it, on the files its export renders, which the command laid out
 // as a project.
 //
-//   node video.cjs <job.json>
+//   node hyperframes.cjs <job.json>
 //
 // The job holds the project's folder, where the video's frame is served, the seconds to picture with
 // the scenes playing at each, the seconds to look at the media, the same way, the probe that looks,

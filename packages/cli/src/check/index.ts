@@ -25,7 +25,7 @@ import {
   videoInstants,
   videoLook,
 } from "./video"
-import videoScript from "./video.cjs" with { type: "text" }
+import videoScript from "./hyperframes.cjs" with { type: "text" }
 
 // `sixb artifacts check`, which a publish runs too: opens a version as its reader sees it in a
 // headless browser on this computer, pictures it, and says what a reader would find wrong. The API
