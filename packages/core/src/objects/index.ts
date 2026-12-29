@@ -20,7 +20,7 @@ export { removeLink, upsertLink, upsertLinkBatch } from "./link"
 export { deleteObject, restoreObject, upsertObject, upsertObjectBatch } from "./object"
 // SDK adapters (typed ObjectSet / ObjectByIdHandle)
 export { createObjectSet } from "./sdk"
-// The objects API's JSON, which the Agent's layout check serves too
+// The objects API's JSON, which an artifact's queries answer with too
 // Types too: the server's routes return them, so its declarations name them from here.
 export {
   type SerializedExpandedObject,

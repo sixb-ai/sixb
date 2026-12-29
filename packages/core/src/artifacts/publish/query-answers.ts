@@ -10,7 +10,7 @@ import {
 } from "../queries"
 import { serializeArtifactQueryResult } from "../serialize-query"
 
-// A page opened outside the app, by the Agent's layout check or to picture a canvas's boards, reads
+// A page opened outside the app, by a check of it or to picture a canvas's boards, reads
 // its queries from answers read beforehand: each as the query route serves it to whoever read it,
 // or why it failed for them, which the page's `sixb.query` rejects with.
 

@@ -114,7 +114,7 @@ turn N's last request sent, on every storage:
   stored objects back in its own key order. Tool outputs, synthesized call arguments and Anthropic
   `tool_use` inputs; opaque provider items replay as stored, since the provider parses them.
 - **A projected tool output replays as the model read it.** When a tool's `toModelOutput` differs
-  from its output (`read` showing a file, `publish_artifact`, `wait`, project tools returning files), the
+  from its output (`read` showing a file, `wait`, project tools returning files), the
   tool-call part keeps it as `modelOutput`, and `toModelMessages` sends it verbatim. The HTTP API
   leaves it out. Its files are materialized again where that output named them: `tool-files/` of
   the call that stored one, `children/<key>/` for `wait`, or the path a file it showed already
@@ -303,8 +303,8 @@ Each child:
   time zone and locale, and the memory its conversation reads (the project's alone once it is
   shared, `agentRunConversationShared`), which the API refuses to let it save;
 - gets the conversation prompt's data rules, never its rules for talking to the user;
-- publishes artifacts into its conversation (`conversationThreadId`) as its own run, so a retry of
-  the parent removes them with the parent's own;
+- publishes artifacts into its conversation (`conversationThreadId`, its `$SIXB_THREAD_ID`) as its
+  own run, so a retry of the parent removes them with the parent's own;
 - in a sandbox of its own, gets the files its parent passed in `spawn_agent`'s `files`, at their
   paths in the parent's sandbox, listed in its task and in `$SIXB_ATTACHMENTS`, and returns what it
   writes to `out/`;
@@ -626,8 +626,8 @@ Files travel through blob storage, never through the model (`src/child-files.ts`
   key used with other inputs are read before any file is: a refused spawn reads and stores none.
   The files are then read and stored one at a time, against the parent's run file budget, and
   their FileRefs go in the child's spec, so a replayed key with the same files is the same child.
-  The child's environment writes them at the same relative paths, after its own artifacts, so a
-  copy the parent edited keeps its changes; its project tools open them by that path.
+  The child's environment writes them at the same relative paths; its project tools open them by
+  that path.
 - **Back to the parent.** A child that succeeds stores what it wrote to `out/` in its result, except
   a file it was handed there and left unchanged, against a budget of its own, apart from what it
   published. Past the same limits none comes back and the result's `filesError` says why and what
@@ -642,9 +642,8 @@ Files travel through blob storage, never through the model (`src/child-files.ts`
   unique, so later turns and the app pair them without their order. A child's files are in the first result that
   lists them, and a result holds at most the attachment limits of them, whole children only: one
   that does not fit, or whose files cannot be copied, says so in `filesNote` and comes with the
-  next wait. It also installs the latest version of each artifact the waited children published a
-  version of in the parent's `$SIXB_ARTIFACTS`, so the parent revises it as its own, and says in
-  `artifactsError` when one could not be.
+  next wait. What a child published is not among them: the parent pulls it, as it does any artifact
+  of the conversation.
 
 ## Child threads
 
