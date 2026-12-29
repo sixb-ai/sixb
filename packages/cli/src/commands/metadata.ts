@@ -70,6 +70,9 @@ Threads and memory:
   sixb memory get|pull|save ...
 
 Artifacts:
+  sixb artifacts publish <folder>     Publish a folder, new or changed, as an artifact
+  sixb artifacts pull <artifact-id> <folder>
+                                      Download an artifact's files, to read or change
   sixb artifacts list|get|version|freeze|delete ...
   sixb artifacts comments list <artifact-id>
                                       Open comments, as threads with where each is
@@ -443,6 +446,10 @@ exact email, ignoring case, and finds suspended members too. Each member is
 {"id","label","description"}; a group parameter takes {"type":"group","id":"<id>"}. Reading members
 and groups requires can.view(project.users).`,
   artifacts: `Usage:
+  sixb artifacts publish <folder|file> --kind <kind> --title <title>
+  sixb artifacts publish <folder> [--title <title>]
+  sixb artifacts publish <folder|file> --id <artifact-id> --revision <n> [--title <title>]
+  sixb artifacts pull <artifact-id> <folder> [--discard]
   sixb artifacts list [--limit <n>] [--offset <n>]
   sixb artifacts get <artifact-id>
   sixb artifacts version <artifact-id> <version>
@@ -455,7 +462,18 @@ and groups requires can.view(project.users).`,
   sixb artifacts media <artifact-id> --path <file-path> [--version <n|latest>] [--retry]
   sixb artifacts media <artifact-id> --path <file-path> --part <part> --output <local-path>
 
-\`list\` prints {"threads"}, open ones by default: each comment with its anchor (board, element
+\`publish\` makes a new artifact from --kind (document, sheet, slides, page, canvas, video or file)
+and --title, and prints its id, version, revision and {"warnings"} to fix. The folder remembers its
+artifact in .sixb-artifact.json: publish it again to update that artifact, whose files the folder's
+replace. Files and folders whose names start with a dot are not published. When someone else
+changed the artifact since, your changes to a document, a canvas or a video are merged, and the
+folder gets the result; any other kind is refused with artifact_moved. A file on its own has no
+folder to remember it: update it with --id, and --revision, the one it was made from.
+
+\`pull\` downloads an artifact's latest version into a new folder, or brings one that holds it up to
+date. It refuses to lose changes you have not published, unless --discard says so.
+
+\`comments list\` prints {"threads"}, open ones by default: each comment with its anchor (board, element
 address and label on a canvas; at, in milliseconds, and scene on a video; revision), its body,
 authorName and its replies. A message quoting comments
 names each one's id as \`comment <id>\`. Resolve a comment once the change it asks for is made;

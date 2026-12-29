@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // src/main.ts
-import { readFile as readFile7 } from "node:fs/promises";
+import { readFile as readFile8 } from "node:fs/promises";
 
 // src/output.ts
 var INSTANCE_CLI_VERSION = "1";
@@ -41,6 +41,22 @@ function writeRequestResult(value) {
   const status = typeof value === "object" && value !== null ? Reflect.get(value, "status") : null;
   if (status === "awaiting_approval")
     throw new CliExit(EXIT_AWAITING_APPROVAL);
+}
+function statusLine() {
+  let shown = "";
+  return {
+    show(line) {
+      if (process.stderr.isTTY !== true || line === shown)
+        return;
+      shown = line;
+      process.stderr.write(`\r\x1B[2K${line}`);
+    },
+    clear() {
+      if (shown)
+        process.stderr.write("\r\x1B[2K");
+      shown = "";
+    }
+  };
 }
 function writeText(value) {
   process.stdout.write(value.endsWith(`
@@ -983,6 +999,9 @@ class ApiClient {
   async post(path, body, options = {}) {
     return this.request("POST", path, { body, signal: options.signal });
   }
+  async putJson(path, body) {
+    return this.request("PUT", path, { body });
+  }
   async put(path, body, sizeBytes) {
     return this.json(this.url(path), {
       method: "PUT",
@@ -1513,6 +1532,9 @@ Threads and memory:
   sixb memory get|pull|save ...
 
 Artifacts:
+  sixb artifacts publish <folder>     Publish a folder, new or changed, as an artifact
+  sixb artifacts pull <artifact-id> <folder>
+                                      Download an artifact's files, to read or change
   sixb artifacts list|get|version|freeze|delete ...
   sixb artifacts comments list <artifact-id>
                                       Open comments, as threads with where each is
@@ -1821,6 +1843,10 @@ exact email, ignoring case, and finds suspended members too. Each member is
 {"id","label","description"}; a group parameter takes {"type":"group","id":"<id>"}. Reading members
 and groups requires can.view(project.users).`,
   artifacts: `Usage:
+  sixb artifacts publish <folder|file> --kind <kind> --title <title>
+  sixb artifacts publish <folder> [--title <title>]
+  sixb artifacts publish <folder|file> --id <artifact-id> --revision <n> [--title <title>]
+  sixb artifacts pull <artifact-id> <folder> [--discard]
   sixb artifacts list [--limit <n>] [--offset <n>]
   sixb artifacts get <artifact-id>
   sixb artifacts version <artifact-id> <version>
@@ -1833,7 +1859,18 @@ and groups requires can.view(project.users).`,
   sixb artifacts media <artifact-id> --path <file-path> [--version <n|latest>] [--retry]
   sixb artifacts media <artifact-id> --path <file-path> --part <part> --output <local-path>
 
-\`list\` prints {"threads"}, open ones by default: each comment with its anchor (board, element
+\`publish\` makes a new artifact from --kind (document, sheet, slides, page, canvas, video or file)
+and --title, and prints its id, version, revision and {"warnings"} to fix. The folder remembers its
+artifact in .sixb-artifact.json: publish it again to update that artifact, whose files the folder's
+replace. Files and folders whose names start with a dot are not published. When someone else
+changed the artifact since, your changes to a document, a canvas or a video are merged, and the
+folder gets the result; any other kind is refused with artifact_moved. A file on its own has no
+folder to remember it: update it with --id, and --revision, the one it was made from.
+
+\`pull\` downloads an artifact's latest version into a new folder, or brings one that holds it up to
+date. It refuses to lose changes you have not published, unless --discard says so.
+
+\`comments list\` prints {"threads"}, open ones by default: each comment with its anchor (board, element
 address and label on a canvas; at, in milliseconds, and scene on a video; revision), its body,
 authorName and its replies. A message quoting comments
 names each one's id as \`comment <id>\`. Resolve a comment once the change it asks for is made;
@@ -2198,6 +2235,554 @@ function withSubjectHint(error) {
   }, error.exitCode);
 }
 
+// src/commands/artifact-publish.ts
+import { mkdir as mkdir4, readdir as readdir2, stat as stat4 } from "node:fs/promises";
+import { basename as basename4, resolve as resolve2 } from "node:path";
+
+// src/artifact-folder.ts
+import { createHash as createHash2, randomUUID as randomUUID5 } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir as mkdir3, readdir, readFile as readFile6, rename as rename3, rm as rm5, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
+import { basename as basename2, dirname as dirname5, join as join5 } from "node:path";
+var ARTIFACT_FOLDER_FILE = ".sixb-artifact.json";
+var MAX_ARTIFACT_FILES = 500;
+async function readArtifactFolder(folder) {
+  const path = join5(folder, ARTIFACT_FOLDER_FILE);
+  let text;
+  try {
+    text = await readFile6(path, "utf8");
+  } catch (error) {
+    if (isFileError2(error, "ENOENT"))
+      return;
+    throw error;
+  }
+  let held = {};
+  try {
+    held = asRecord5(JSON.parse(text));
+  } catch {}
+  const files = versionFiles(held.files);
+  if (typeof held.id !== "string" || typeof held.kind !== "string" || typeof held.version !== "number" || typeof held.revision !== "number" || !files) {
+    fail(`'${path}' does not say which artifact this folder holds.`, "invalid_artifact_folder", "Pull the artifact to a new folder, or delete that file to publish this one as a new artifact.");
+  }
+  const { id, kind, version, revision } = held;
+  return { id, kind, version, revision, files };
+}
+async function writeArtifactFolder(folder, held) {
+  const { id, kind, version, revision, files } = held;
+  await writeFile4(join5(folder, ARTIFACT_FOLDER_FILE), `${JSON.stringify({ id, kind, version, revision, files }, null, 2)}
+`);
+}
+async function listFolder(folder) {
+  const files = [];
+  const visit = async (directory, prefix) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith("."))
+        continue;
+      const source = join5(directory, entry.name);
+      const path = `${prefix}${entry.name}`;
+      if (entry.isDirectory()) {
+        await visit(source, `${path}/`);
+        continue;
+      }
+      if (entry.isSymbolicLink()) {
+        fail(`'${source}' is a link. Put the file itself in the folder to publish it.`);
+      }
+      if (!entry.isFile())
+        continue;
+      if (files.length === MAX_ARTIFACT_FILES) {
+        fail(`'${folder}' holds more than ${MAX_ARTIFACT_FILES} files, the most a version holds.`);
+      }
+      files.push({ path, source, sizeBytes: (await stat2(source)).size });
+    }
+  };
+  await visit(folder, "");
+  return files.sort((left, right) => left.path < right.path ? -1 : 1);
+}
+async function holdsFile(local, stored) {
+  return local.sizeBytes === stored.sizeBytes && await fileDigest(local.source) === stored.digest;
+}
+async function changedFiles(folder, held) {
+  const local = new Map((await listFolder(folder)).map((file) => [file.path, file]));
+  const changed = [];
+  for (const { path, file } of held.files) {
+    const found = local.get(path);
+    if (!found || !await holdsFile(found, file))
+      changed.push(path);
+    local.delete(path);
+  }
+  return [...changed, ...local.keys()].sort();
+}
+async function installFiles(api, folder, next, present, onFile) {
+  const holds = new Map(present.map(({ path, file }) => [path, file.digest]));
+  const missing = next.files.filter(({ path, file }) => holds.get(path) !== file.digest);
+  for (const { path } of missing)
+    checkVersionPath(path);
+  if (missing.length > 0)
+    await fetchFiles(api, folder, next, missing, onFile);
+  const kept = new Set(next.files.map(({ path }) => path));
+  for (const { path } of present) {
+    if (!kept.has(path))
+      await rm5(join5(folder, checkVersionPath(path)), { force: true });
+  }
+  await writeArtifactFolder(folder, next);
+}
+async function fetchFiles(api, folder, next, missing, onFile) {
+  const staging = join5(folder, `.sixb-${randomUUID5()}.tmp`);
+  try {
+    await mkdir3(staging, { recursive: true });
+    for (const [index, { path, file }] of missing.entries()) {
+      onFile?.(index, missing.length);
+      const staged = join5(staging, String(index));
+      await api.download(`/api/artifacts/${idSegment(next.id)}/versions/${next.version}/content`, staged, { path });
+      if (await fileDigest(staged) !== file.digest) {
+        throw new CliError({
+          code: "artifact_moved",
+          message: `'${path}' changed while it was downloaded.`,
+          hint: "Run the command again to get the artifact as it is now."
+        }, EXIT_API);
+      }
+    }
+    for (const [index, { path }] of missing.entries()) {
+      const target = join5(folder, path);
+      await mkdir3(dirname5(target), { recursive: true });
+      await rename3(join5(staging, String(index)), target);
+    }
+  } finally {
+    await rm5(staging, { recursive: true, force: true });
+  }
+}
+function versionFiles(value) {
+  if (!Array.isArray(value))
+    return;
+  const files = [];
+  for (const entry of value.map(asRecord5)) {
+    const file = asRecord5(entry.file);
+    const { digest, sizeBytes } = file;
+    if (typeof entry.path !== "string")
+      return;
+    if (typeof digest !== "string" || typeof sizeBytes !== "number")
+      return;
+    files.push({ path: entry.path, file: { ...file, digest, sizeBytes } });
+  }
+  return files;
+}
+function singleFilePath(kind, source) {
+  if (kind !== "document")
+    return basename2(source);
+  return /\.html?$/i.test(source) ? "document.html" : "document.md";
+}
+function checkVersionPath(path) {
+  const inside = !path.startsWith("/") && !path.includes("\\") && path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+  if (!inside)
+    fail(`The artifact lists a file at '${path}', outside its folder.`, "invalid_path");
+  return path;
+}
+async function fileDigest(path) {
+  const hash = createHash2("sha256");
+  for await (const chunk of createReadStream(path))
+    hash.update(chunk);
+  return `sha256:${hash.digest("hex")}`;
+}
+
+// src/upload.ts
+import { createHash as createHash3 } from "node:crypto";
+import { createReadStream as createReadStream2, openAsBlob } from "node:fs";
+import { stat as stat3 } from "node:fs/promises";
+import { basename as basename3 } from "node:path";
+import { Readable as Readable2 } from "node:stream";
+var SIMPLE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+var READ_CHUNK_BYTES = 1024 * 1024;
+async function uploadFile(api, source, options = {}) {
+  const sizeBytes = await regularFileSize(source);
+  if (sizeBytes <= SIMPLE_UPLOAD_MAX_BYTES) {
+    const fileRef = await api.upload("/api/files", source, options.logicalPath, options.mediaType);
+    options.onProgress?.({ stage: "upload", loadedBytes: sizeBytes, totalBytes: sizeBytes });
+    return fileRef;
+  }
+  const progress = (stage, loadedBytes) => options.onProgress?.({ stage, loadedBytes, totalBytes: sizeBytes });
+  const digest = await fileDigest2(source, (hashedBytes) => progress("hash", hashedBytes));
+  const upload = stagedUpload(await api.post("/api/files/uploads", {
+    fileName: basename3(source),
+    ...options.mediaType ? { mediaType: options.mediaType } : {},
+    sizeBytes,
+    digest,
+    ...options.logicalPath ? { logicalPath: options.logicalPath } : {}
+  }));
+  try {
+    progress("upload", 0);
+    const parts = await sendContent(api, upload, source, sizeBytes, (sentBytes) => progress("upload", sentBytes));
+    return await api.post(`/api/files/uploads/${encodeURIComponent(upload.uploadId)}/complete`, {
+      digest,
+      sizeBytes,
+      ...parts ? { parts } : {}
+    });
+  } catch (error) {
+    await api.post(`/api/files/uploads/${encodeURIComponent(upload.uploadId)}/abort`, {}).catch(() => {});
+    throw error;
+  }
+}
+async function sendContent(api, upload, source, sizeBytes, onSent) {
+  if (upload.strategy === "server") {
+    await api.put(upload.url, fileStream(source, { onBytes: onSent }), sizeBytes);
+    return;
+  }
+  const file = await openAsBlob(source);
+  if (upload.strategy === "direct-put") {
+    await signedPut(upload.url, upload.headers, file);
+    onSent(sizeBytes);
+    return;
+  }
+  const parts = [];
+  for (let offset = 0, partNumber = 1;offset < sizeBytes; partNumber += 1) {
+    const end = Math.min(sizeBytes, offset + upload.partSizeBytes);
+    const signed = signedPart(await api.post(`/api/files/uploads/${encodeURIComponent(upload.uploadId)}/parts/${partNumber}`, {}));
+    const etag = await signedPut(signed.url, signed.headers, file.slice(offset, end));
+    if (upload.partReceipt === "etag" && !etag) {
+      throw uploadFailed(`Part ${partNumber} of the upload returned no ETag.`);
+    }
+    parts.push(upload.partReceipt === "etag" && etag ? { partNumber, etag } : { partNumber });
+    onSent(end);
+    offset = end;
+  }
+  return parts;
+}
+async function signedPut(url, headers, body) {
+  let response;
+  try {
+    response = await fetch(url, { method: "PUT", headers, body });
+  } catch {
+    throw uploadFailed("Blob storage could not be reached to upload the file.");
+  }
+  if (!response.ok) {
+    throw uploadFailed(`Blob storage refused the upload with HTTP ${response.status}.`);
+  }
+  return response.headers.get("etag");
+}
+async function regularFileSize(source) {
+  const info = await stat3(source).catch(() => null);
+  if (!info)
+    fail(`Upload file '${source}' does not exist.`);
+  if (!info.isFile())
+    fail(`Upload file '${source}' is not a regular file.`);
+  return info.size;
+}
+async function fileDigest2(source, onBytes) {
+  const hash = createHash3("sha256");
+  let hashedBytes = 0;
+  for await (const chunk of createReadStream2(source, { highWaterMark: READ_CHUNK_BYTES })) {
+    hash.update(chunk);
+    hashedBytes += chunk.byteLength;
+    onBytes(hashedBytes);
+  }
+  return `sha256:${hash.digest("hex")}`;
+}
+function fileStream(source, options) {
+  const stream = Readable2.toWeb(createReadStream2(source, { highWaterMark: READ_CHUNK_BYTES }));
+  let readBytes = 0;
+  return stream.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      readBytes += chunk.byteLength;
+      options.onBytes(readBytes);
+      controller.enqueue(chunk);
+    }
+  }));
+}
+function stagedUpload(value) {
+  const upload = value;
+  const uploadId = upload?.uploadId;
+  if (typeof uploadId !== "string")
+    throw invalidResponse();
+  if (upload?.strategy === "server" && typeof upload.url === "string") {
+    return { strategy: "server", uploadId, url: upload.url };
+  }
+  if (upload?.strategy === "direct-put" && typeof upload.url === "string") {
+    return {
+      strategy: "direct-put",
+      uploadId,
+      url: upload.url,
+      headers: stringRecord(upload.headers)
+    };
+  }
+  if (upload?.strategy === "multipart" && typeof upload.partSizeBytes === "number" && upload.partSizeBytes > 0) {
+    return {
+      strategy: "multipart",
+      uploadId,
+      partSizeBytes: upload.partSizeBytes,
+      partReceipt: upload.partReceipt === "none" ? "none" : "etag"
+    };
+  }
+  throw invalidResponse();
+}
+function signedPart(value) {
+  const part = value;
+  if (typeof part?.url !== "string")
+    throw invalidResponse();
+  return { url: part.url, headers: stringRecord(part.headers) };
+}
+function stringRecord(value) {
+  if (typeof value !== "object" || value === null)
+    return {};
+  return Object.fromEntries(Object.entries(value).filter((entry) => typeof entry[1] === "string"));
+}
+function invalidResponse() {
+  return new CliError({
+    code: "invalid_api_response",
+    message: "The Sixb API described the upload in a way the CLI does not know."
+  }, EXIT_API);
+}
+function uploadFailed(message) {
+  return new CliError({ code: "upload_failed", message }, EXIT_API);
+}
+
+// src/commands/artifact-publish.ts
+var ARTIFACT_KINDS = [
+  "document",
+  "sheet",
+  "slides",
+  "page",
+  "canvas",
+  "video",
+  "file"
+];
+var MERGED_KINDS = ["document", "canvas", "video"];
+var UPLOADS_AT_ONCE = 4;
+async function publishArtifact(api, args) {
+  const { positionals, options } = parseCommandArgs(args, { "--kind": "string", "--title": "string", "--id": "string", "--revision": "string" }, "artifacts publish", 1);
+  const source = resolve2(positionals[0] ?? "");
+  const kind = options["--kind"] && enumValue("--kind", options["--kind"], ARTIFACT_KINDS);
+  const title = options["--title"]?.trim();
+  const id = options["--id"]?.trim();
+  const revision = options["--revision"] === undefined ? undefined : integerInRange("--revision", options["--revision"], 1, Number.MAX_SAFE_INTEGER);
+  const folder = await isFolder(source) ? source : undefined;
+  const held = folder ? await readArtifactFolder(folder) : undefined;
+  const target = await publishTarget(api, { kind, title, id, revision, held });
+  const files = folder ? await listFolder(folder) : [await singleFile(source, kindOf(target))];
+  if (files.length === 0)
+    fail(`'${source}' holds no files to publish.`);
+  const sent = await storeFiles(api, files, "held" in target ? target.held : []);
+  const content = { kind: kindOf(target), title: target.title, files: sent };
+  const answer = asRecord5("artifact" in target ? await updateArtifact(api, target, content) : await api.post("/api/artifacts", content));
+  const published = publishedVersion(answer);
+  const merged = answer.merged === true;
+  const warnings = Array.isArray(answer.warnings) ? [...answer.warnings] : [];
+  if (folder) {
+    const kept = await keepFolder(api, folder, published, sent);
+    if (kept)
+      warnings.push(kept);
+  }
+  return writeJson({
+    id: published.id,
+    kind: published.kind,
+    title: published.title,
+    version: published.version,
+    revision: published.revision,
+    created: !("artifact" in target),
+    ...merged ? { merged: true } : {},
+    warnings
+  });
+}
+async function pullArtifact(api, args) {
+  const { positionals, options } = parseCommandArgs(args, { "--discard": "boolean" }, "artifacts pull", 2);
+  const id = positionals[0]?.trim() ?? "";
+  const folder = resolve2(positionals[1] ?? "");
+  const held = await pulledBefore(folder, id, options["--discard"] === true);
+  const artifact = await readArtifact(api, id);
+  const version = asRecord5(await api.get(`/api/artifacts/${idSegment(id)}/versions/${artifact.latestVersion}`));
+  const next = { ...folderState({ ...version, kind: artifact.kind }), id: artifact.id };
+  await mkdir4(folder, { recursive: true });
+  const progress = statusLine();
+  try {
+    await installFiles(api, folder, next, held, (done, total) => progress.show(`Downloading… ${done} of ${total} files`));
+  } finally {
+    progress.clear();
+  }
+  return writeJson({
+    id: artifact.id,
+    kind: artifact.kind,
+    title: artifact.title,
+    version: next.version,
+    revision: next.revision,
+    access: artifact.access,
+    folder,
+    files: next.files.map(({ path }) => path)
+  });
+}
+async function publishTarget(api, input) {
+  const { kind, title, held } = input;
+  if (held && input.id && input.id !== held.id) {
+    fail(`This folder holds artifact '${held.id}', not '${input.id}'.`);
+  }
+  const id = held?.id ?? input.id;
+  if (!id) {
+    if (input.revision !== undefined)
+      fail("--revision is for an update: pass --id with it.");
+    if (!kind) {
+      fail("artifacts publish requires --kind and --title for a new artifact.", "invalid_arguments", "To update one, run `sixb artifacts pull <artifact-id> <folder>` and publish that folder.");
+    }
+    if (!title)
+      fail("artifacts publish requires --title for a new artifact.");
+    return { kind, title };
+  }
+  const baseRevision = held?.revision ?? input.revision;
+  if (baseRevision === undefined) {
+    fail("artifacts publish --id requires --revision, the revision your files were made from.", "invalid_arguments", `Or run \`sixb artifacts pull ${id} <folder>\`, change its files, and publish that folder.`);
+  }
+  const artifact = await readArtifact(api, id);
+  if (artifact.access === "read") {
+    fail(`You can read artifact '${id}', but not change it.`, "not_allowed");
+  }
+  if (kind && kind !== artifact.kind) {
+    fail(`Artifact '${id}' is a ${artifact.kind}, and an update keeps its kind.`);
+  }
+  return { artifact, title: title || artifact.title, baseRevision, held: held?.files ?? [] };
+}
+function kindOf(target) {
+  return "artifact" in target ? target.artifact.kind : target.kind;
+}
+async function storeFiles(api, files, held) {
+  const known = new Map(held.map(({ path, file }) => [path, file]));
+  const stored = [];
+  const waiting = [...files.entries()];
+  const progress = statusLine();
+  let done = 0;
+  const work = async () => {
+    for (let next = waiting.shift();next; next = waiting.shift()) {
+      const [index, file] = next;
+      const same = known.get(file.path);
+      const ref = same && await holdsFile(file, same) ? same : await uploadFile(api, file.source);
+      const [entry] = versionFiles([{ path: file.path, file: ref }]) ?? [];
+      if (!entry)
+        throw unreadable("the file it stored");
+      stored[index] = entry;
+      done += 1;
+      progress.show(`Uploading… ${done} of ${files.length} files`);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(UPLOADS_AT_ONCE, files.length) }, work));
+  } finally {
+    waiting.length = 0;
+    progress.clear();
+  }
+  return stored;
+}
+async function keepFolder(api, folder, published, sent) {
+  try {
+    await installFiles(api, folder, published, sent);
+    return;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      code: "folder_not_updated",
+      message: `It is published, but the folder could not be brought up to date: ${reason} Pull it to a new folder before you change it again.`
+    };
+  }
+}
+async function pulledBefore(folder, id, discard) {
+  let names;
+  try {
+    names = await readdir2(folder);
+  } catch (error) {
+    if (isFileError2(error, "ENOENT"))
+      return [];
+    if (isFileError2(error, "ENOTDIR"))
+      fail(`'${folder}' is a file, not a folder.`);
+    throw error;
+  }
+  const held = await readArtifactFolder(folder);
+  if (!held) {
+    if (names.length > 0)
+      fail(`'${folder}' holds other files. Pull into a new folder.`);
+    return [];
+  }
+  if (held.id !== id)
+    fail(`'${folder}' holds artifact '${held.id}'. Pull into another folder.`);
+  const changed = await changedFiles(folder, held);
+  if (changed.length === 0)
+    return held.files;
+  if (!discard) {
+    fail(`'${folder}' has changes that are not published: ${changed.join(", ")}.`, "unpublished_changes", "Publish the folder, pull into another one, or pass --discard to lose the changes.");
+  }
+  const unchanged = held.files.filter(({ path }) => !changed.includes(path));
+  return [
+    ...unchanged,
+    ...changed.map((path) => ({ path, file: { digest: "changed", sizeBytes: 0 } }))
+  ];
+}
+async function readArtifact(api, id) {
+  const answer = asRecord5(await api.get(`/api/artifacts/${idSegment(id)}`));
+  const { kind, title, latestVersion } = asRecord5(answer.artifact);
+  if (typeof kind !== "string" || typeof title !== "string" || typeof latestVersion !== "number") {
+    throw unreadable("the artifact");
+  }
+  return {
+    id,
+    kind,
+    title,
+    latestVersion,
+    ...typeof answer.access === "string" ? { access: answer.access } : {}
+  };
+}
+function publishedVersion(answer) {
+  const artifact = asRecord5(answer.artifact);
+  const version = asRecord5(answer.version);
+  if (typeof version.title !== "string")
+    throw unreadable("what was published");
+  return { ...folderState({ ...version, kind: artifact.kind }), title: version.title };
+}
+function folderState(version) {
+  const { artifactId, kind, version: number, revision } = version;
+  const files = versionFiles(version.files);
+  if (typeof artifactId !== "string" || typeof kind !== "string" || typeof number !== "number" || typeof revision !== "number" || !files) {
+    throw unreadable("the version");
+  }
+  return { id: artifactId, kind, version: number, revision, files };
+}
+async function updateArtifact(api, target, content) {
+  const route = `/api/artifacts/${idSegment(target.artifact.id)}/content`;
+  const update = { ...content, baseRevision: target.baseRevision };
+  try {
+    return await api.putJson(route, update);
+  } catch (error) {
+    if (!isMoved(error))
+      throw error;
+    if (!MERGED_KINDS.includes(content.kind) || target.held.length === 0) {
+      throw movedError(error, target.artifact.id);
+    }
+    return await api.putJson(route, { ...update, baseFiles: target.held }).catch((failed) => {
+      const unknown = failed instanceof CliError && failed.body.status === 400;
+      throw unknown || isMoved(failed) ? movedError(error, target.artifact.id) : failed;
+    });
+  }
+}
+function isMoved(error) {
+  return error instanceof CliError && error.body.code === "artifact_moved";
+}
+function movedError(error, id) {
+  return new CliError({
+    ...error.body,
+    hint: `Nothing was published. Run \`sixb artifacts pull ${id} <another-folder>\`, make your changes there, and publish that folder.`
+  }, error.exitCode);
+}
+async function isFolder(source) {
+  const info = await stat4(source).catch((error) => {
+    if (isFileError2(error, "ENOENT"))
+      fail(`There is no file or folder at '${source}'.`);
+    throw error;
+  });
+  return info.isDirectory();
+}
+async function singleFile(source, kind) {
+  const { size } = await stat4(source);
+  return { path: singleFilePath(kind, basename4(source)), source, sizeBytes: size };
+}
+function unreadable(what) {
+  return new CliError({
+    code: "invalid_api_response",
+    message: `The Sixb API described ${what} in a way the CLI does not know.`
+  }, EXIT_API);
+}
+
 // src/commands/artifacts.ts
 var STATUSES = ["open", "resolved", "all"];
 var MAX_BODY_LENGTH = 4000;
@@ -2212,6 +2797,10 @@ async function artifacts(api, args) {
       ...options["--offset"] ? { offset: options["--offset"] } : {}
     }));
   }
+  if (group === "publish")
+    return publishArtifact(api, args.slice(1));
+  if (group === "pull")
+    return pullArtifact(api, args.slice(1));
   if (group === "get") {
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts get", 1);
     return writeJson(await api.get(`/api/artifacts/${idSegment(positionals[0]?.trim())}`));
@@ -2757,159 +3346,7 @@ function columnList(value) {
 }
 
 // src/commands/files.ts
-import { basename as basename3 } from "node:path";
-
-// src/upload.ts
-import { createHash as createHash2 } from "node:crypto";
-import { createReadStream, openAsBlob } from "node:fs";
-import { stat as stat2 } from "node:fs/promises";
-import { basename as basename2 } from "node:path";
-import { Readable as Readable2 } from "node:stream";
-var SIMPLE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
-var READ_CHUNK_BYTES = 1024 * 1024;
-async function uploadFile(api, source, options = {}) {
-  const sizeBytes = await regularFileSize(source);
-  if (sizeBytes <= SIMPLE_UPLOAD_MAX_BYTES) {
-    const fileRef = await api.upload("/api/files", source, options.logicalPath, options.mediaType);
-    options.onProgress?.({ stage: "upload", loadedBytes: sizeBytes, totalBytes: sizeBytes });
-    return fileRef;
-  }
-  const progress = (stage, loadedBytes) => options.onProgress?.({ stage, loadedBytes, totalBytes: sizeBytes });
-  const digest = await fileDigest(source, (hashedBytes) => progress("hash", hashedBytes));
-  const upload = stagedUpload(await api.post("/api/files/uploads", {
-    fileName: basename2(source),
-    ...options.mediaType ? { mediaType: options.mediaType } : {},
-    sizeBytes,
-    digest,
-    ...options.logicalPath ? { logicalPath: options.logicalPath } : {}
-  }));
-  try {
-    progress("upload", 0);
-    const parts = await sendContent(api, upload, source, sizeBytes, (sentBytes) => progress("upload", sentBytes));
-    return await api.post(`/api/files/uploads/${encodeURIComponent(upload.uploadId)}/complete`, {
-      digest,
-      sizeBytes,
-      ...parts ? { parts } : {}
-    });
-  } catch (error) {
-    await api.post(`/api/files/uploads/${encodeURIComponent(upload.uploadId)}/abort`, {}).catch(() => {});
-    throw error;
-  }
-}
-async function sendContent(api, upload, source, sizeBytes, onSent) {
-  if (upload.strategy === "server") {
-    await api.put(upload.url, fileStream(source, { onBytes: onSent }), sizeBytes);
-    return;
-  }
-  const file = await openAsBlob(source);
-  if (upload.strategy === "direct-put") {
-    await signedPut(upload.url, upload.headers, file);
-    onSent(sizeBytes);
-    return;
-  }
-  const parts = [];
-  for (let offset = 0, partNumber = 1;offset < sizeBytes; partNumber += 1) {
-    const end = Math.min(sizeBytes, offset + upload.partSizeBytes);
-    const signed = signedPart(await api.post(`/api/files/uploads/${encodeURIComponent(upload.uploadId)}/parts/${partNumber}`, {}));
-    const etag = await signedPut(signed.url, signed.headers, file.slice(offset, end));
-    if (upload.partReceipt === "etag" && !etag) {
-      throw uploadFailed(`Part ${partNumber} of the upload returned no ETag.`);
-    }
-    parts.push(upload.partReceipt === "etag" && etag ? { partNumber, etag } : { partNumber });
-    onSent(end);
-    offset = end;
-  }
-  return parts;
-}
-async function signedPut(url, headers, body) {
-  let response;
-  try {
-    response = await fetch(url, { method: "PUT", headers, body });
-  } catch {
-    throw uploadFailed("Blob storage could not be reached to upload the file.");
-  }
-  if (!response.ok) {
-    throw uploadFailed(`Blob storage refused the upload with HTTP ${response.status}.`);
-  }
-  return response.headers.get("etag");
-}
-async function regularFileSize(source) {
-  const info = await stat2(source).catch(() => null);
-  if (!info)
-    fail(`Upload file '${source}' does not exist.`);
-  if (!info.isFile())
-    fail(`Upload file '${source}' is not a regular file.`);
-  return info.size;
-}
-async function fileDigest(source, onBytes) {
-  const hash = createHash2("sha256");
-  let hashedBytes = 0;
-  for await (const chunk of createReadStream(source, { highWaterMark: READ_CHUNK_BYTES })) {
-    hash.update(chunk);
-    hashedBytes += chunk.byteLength;
-    onBytes(hashedBytes);
-  }
-  return `sha256:${hash.digest("hex")}`;
-}
-function fileStream(source, options) {
-  const stream = Readable2.toWeb(createReadStream(source, { highWaterMark: READ_CHUNK_BYTES }));
-  let readBytes = 0;
-  return stream.pipeThrough(new TransformStream({
-    transform(chunk, controller) {
-      readBytes += chunk.byteLength;
-      options.onBytes(readBytes);
-      controller.enqueue(chunk);
-    }
-  }));
-}
-function stagedUpload(value) {
-  const upload = value;
-  const uploadId = upload?.uploadId;
-  if (typeof uploadId !== "string")
-    throw invalidResponse();
-  if (upload?.strategy === "server" && typeof upload.url === "string") {
-    return { strategy: "server", uploadId, url: upload.url };
-  }
-  if (upload?.strategy === "direct-put" && typeof upload.url === "string") {
-    return {
-      strategy: "direct-put",
-      uploadId,
-      url: upload.url,
-      headers: stringRecord(upload.headers)
-    };
-  }
-  if (upload?.strategy === "multipart" && typeof upload.partSizeBytes === "number" && upload.partSizeBytes > 0) {
-    return {
-      strategy: "multipart",
-      uploadId,
-      partSizeBytes: upload.partSizeBytes,
-      partReceipt: upload.partReceipt === "none" ? "none" : "etag"
-    };
-  }
-  throw invalidResponse();
-}
-function signedPart(value) {
-  const part = value;
-  if (typeof part?.url !== "string")
-    throw invalidResponse();
-  return { url: part.url, headers: stringRecord(part.headers) };
-}
-function stringRecord(value) {
-  if (typeof value !== "object" || value === null)
-    return {};
-  return Object.fromEntries(Object.entries(value).filter((entry) => typeof entry[1] === "string"));
-}
-function invalidResponse() {
-  return new CliError({
-    code: "invalid_api_response",
-    message: "The Sixb API described the upload in a way the CLI does not know."
-  }, EXIT_API);
-}
-function uploadFailed(message) {
-  return new CliError({ code: "upload_failed", message }, EXIT_API);
-}
-
-// src/commands/files.ts
+import { basename as basename5 } from "node:path";
 async function files(api, args) {
   const [sub, ...rest] = args;
   if (!sub || isHelp(sub) || requestsHelp(rest))
@@ -2919,7 +3356,7 @@ async function files(api, args) {
     const source = positionals[0] ?? "";
     const logicalPath = options["--logical-path"];
     const mediaType = options["--media-type"];
-    const progress = process.stderr.isTTY ? progressLine(basename3(source)) : undefined;
+    const progress = process.stderr.isTTY ? progressLine(basename5(source)) : undefined;
     try {
       const fileRef = await uploadFile(api, source, {
         ...logicalPath ? { logicalPath } : {},
@@ -3009,18 +3446,18 @@ function parseContentUrl(value) {
 }
 
 // src/commands/memory.ts
-import { lstat, mkdir as mkdir3, readdir, readFile as readFile6, rm as rm5, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname5, join as join5 } from "node:path";
+import { lstat, mkdir as mkdir5, readdir as readdir3, readFile as readFile7, rm as rm6, writeFile as writeFile5 } from "node:fs/promises";
+import { dirname as dirname6, join as join6 } from "node:path";
 
 // src/memory.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 var AGENT_MEMORY_MANIFEST = "context/memory.json";
 var AGENT_MEMORY_ENTRY = "MEMORY.md";
 var AGENT_MEMORY_STARTER = `# Memory
 
 `;
 function agentMemoryFileHash(contents) {
-  return createHash3("sha256").update(contents).digest("hex");
+  return createHash4("sha256").update(contents).digest("hex");
 }
 
 // src/commands/memory.ts
@@ -3188,13 +3625,13 @@ function localMemory(explicitDir) {
   if (!root) {
     fail("Specify --dir <path> or set SIXB_MEMORY_DIR.", "invalid_arguments", "Run 'sixb memory get user' to read memory without a local directory.");
   }
-  const manifestPath = contextDir ? join5(contextDir, ...AGENT_MEMORY_MANIFEST.split("/")) : join5(root, LOCAL_MANIFEST_NAME);
-  const fileOf = (repo, path) => join5(root, repo, ...path.split("/"));
+  const manifestPath = contextDir ? join6(contextDir, ...AGENT_MEMORY_MANIFEST.split("/")) : join6(root, LOCAL_MANIFEST_NAME);
+  const fileOf = (repo, path) => join6(root, repo, ...path.split("/"));
   return {
     async readManifest() {
       let text;
       try {
-        text = await readFile6(manifestPath, "utf8");
+        text = await readFile7(manifestPath, "utf8");
       } catch (error) {
         if (isFileError2(error, "ENOENT"))
           return { repos: {} };
@@ -3207,8 +3644,8 @@ function localMemory(explicitDir) {
       }
     },
     async writeManifest(manifest) {
-      await mkdir3(dirname5(manifestPath), { recursive: true });
-      await writeFile4(manifestPath, `${JSON.stringify(manifest, null, 2)}
+      await mkdir5(dirname6(manifestPath), { recursive: true });
+      await writeFile5(manifestPath, `${JSON.stringify(manifest, null, 2)}
 `);
     },
     async readRepo(repo) {
@@ -3216,7 +3653,7 @@ function localMemory(explicitDir) {
       const walk = async (directory, prefix) => {
         let entries;
         try {
-          entries = await readdir(directory);
+          entries = await readdir3(directory);
         } catch (error) {
           if (isFileError2(error, "ENOENT"))
             return;
@@ -3224,26 +3661,26 @@ function localMemory(explicitDir) {
         }
         for (const name of entries) {
           const path = prefix ? `${prefix}/${name}` : name;
-          const stats = await lstat(join5(directory, name));
+          const stats = await lstat(join6(directory, name));
           if (stats.isDirectory())
-            await walk(join5(directory, name), path);
+            await walk(join6(directory, name), path);
           else if (stats.isFile())
-            files.set(path, await readFile6(join5(directory, name), "utf8"));
+            files.set(path, await readFile7(join6(directory, name), "utf8"));
           else
             fail(`Memory file '${repo}/${path}' is not a regular file.`);
         }
       };
-      await walk(join5(root, repo), "");
+      await walk(join6(root, repo), "");
       return files;
     },
     async write(repo, path, contents) {
       const file = fileOf(repo, path);
       if (contents === undefined) {
-        await rm5(file, { force: true });
+        await rm6(file, { force: true });
         return;
       }
-      await mkdir3(dirname5(file), { recursive: true });
-      await writeFile4(file, contents);
+      await mkdir5(dirname6(file), { recursive: true });
+      await writeFile5(file, contents);
     }
   };
 }
@@ -3312,8 +3749,8 @@ function parseManifest(value) {
 }
 
 // src/commands/models.ts
-import { access, mkdir as mkdir4, stat as stat3 } from "node:fs/promises";
-import { dirname as dirname6, extname, join as join6, parse } from "node:path";
+import { access, mkdir as mkdir6, stat as stat5 } from "node:fs/promises";
+import { dirname as dirname7, extname, join as join7, parse } from "node:path";
 var MODEL_KINDS = ["language", "image", "video", "speech", "transcription"];
 async function models(api, args) {
   const [sub, ...rest] = args;
@@ -3663,17 +4100,17 @@ async function savedResult(api, result, output) {
   };
 }
 async function saveFiles(api, callId, files, output) {
-  const directory = output.endsWith("/") || (await stat3(output).catch(() => null))?.isDirectory();
+  const directory = output.endsWith("/") || (await stat5(output).catch(() => null))?.isDirectory();
   const paths = files.map((file, index) => {
     const number = files.length > 1 ? `-${index + 1}` : "";
     const extension = (file.mediaType && EXTENSIONS[file.mediaType]) ?? "";
     if (directory)
-      return join6(output, `${callId}${number}${extension || ".bin"}`);
+      return join7(output, `${callId}${number}${extension || ".bin"}`);
     const { dir, name, ext } = parse(output);
-    return join6(dir, `${name}${number}${extension || ext}`);
+    return join7(dir, `${name}${number}${extension || ext}`);
   });
   for (const [index, path] of paths.entries()) {
-    await mkdir4(dirname6(path), { recursive: true });
+    await mkdir6(dirname7(path), { recursive: true });
     await api.download(`/api/ai/model-calls/${idSegment(callId)}/files/content`, path, {
       path: `/files/${index}`
     });
@@ -5280,7 +5717,7 @@ function isRecord2(value) {
 }
 
 // src/commands/workflows.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 async function workflows(api, args) {
   const [sub, ...rest] = args;
   if (!sub || isHelp(sub) || requestsHelp(rest))
@@ -5310,7 +5747,7 @@ async function workflows(api, args) {
       fail("Workflow input must be a JSON object.");
     }
     const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? []);
-    const runId = options["--run-id"] ?? `run_${randomUUID5()}`;
+    const runId = options["--run-id"] ?? `run_${randomUUID6()}`;
     return writeRequestResult(await api.post(`/api/workflows/${idSegment(workflowId)}/runs`, {
       input,
       runId,
@@ -5859,7 +6296,7 @@ async function main(args) {
   fail(`Unknown ${command?.startsWith("-") ? "option" : "command"} '${command}'. Run 'sixb --help'.`);
 }
 async function versionLine() {
-  const manifest = await readFile7(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
+  const manifest = await readFile8(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
   return manifest?.name === "@sixb/cli" ? `sixb v${manifest.version}` : `sixb CLI ${INSTANCE_CLI_VERSION}`;
 }
 var args = process.argv.slice(2);

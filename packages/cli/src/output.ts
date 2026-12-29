@@ -52,6 +52,28 @@ export function writeRequestResult(value: unknown): void {
   if (status === "awaiting_approval") throw new CliExit(EXIT_AWAITING_APPROVAL)
 }
 
+/**
+ * One line on a terminal's stderr that says how far a long command is, cleared once it ends:
+ * stdout keeps only the result, and nothing is drawn where no one watches.
+ */
+export function statusLine(): {
+  readonly show: (line: string) => void
+  readonly clear: () => void
+} {
+  let shown = ""
+  return {
+    show(line) {
+      if (process.stderr.isTTY !== true || line === shown) return
+      shown = line
+      process.stderr.write(`\r\x1b[2K${line}`)
+    },
+    clear() {
+      if (shown) process.stderr.write("\r\x1b[2K")
+      shown = ""
+    },
+  }
+}
+
 export function writeText(value: string): void {
   process.stdout.write(value.endsWith("\n") ? value : `${value}\n`)
 }
