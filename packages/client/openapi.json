@@ -69868,6 +69868,11 @@
                         "required": ["code", "message"],
                         "additionalProperties": false
                       }
+                    },
+                    "merged": {
+                      "type": "boolean",
+                      "enum": [true],
+                      "description": "Set when the update was merged with what others wrote since its baseRevision: the version holds more than the files sent"
                     }
                   },
                   "required": ["artifact", "version", "warnings"],
@@ -74949,7 +74954,7 @@
     "/api/artifacts/{artifactId}/content": {
       "put": {
         "summary": "Update an artifact",
-        "description": "Writes the artifact's latest version: its content is replaced while the version is open, and the next version opens when it is frozen. Either way the revision grows. The kind must be the artifact's. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since. With a run token, only an artifact the run's conversation shares, its requester owns, or an object its requester edits holds; it is shared in that conversation, and the turn's first write to it keeps a restore point. A run that lost its execution gets 409 execution_lost.",
+        "description": "Writes the artifact's latest version: its content is replaced while the version is open, and the next version opens when it is frozen. Either way the revision grows. The kind must be the artifact's. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since; a document, a canvas or a video is merged instead when that revision's files are known, as with baseFiles. With a run token, only an artifact the run's conversation shares, its requester owns, or an object its requester edits holds; it is shared in that conversation, and the turn's first write to it keeps a restore point. A run that lost its execution gets 409 execution_lost.",
         "tags": ["Artifacts"],
         "operationId": "updateArtifact",
         "security": [
@@ -75037,6 +75042,50 @@
                     "exclusiveMinimum": true,
                     "minimum": 0,
                     "description": "The revision this was made from. When the artifact changed since, it is refused with 409 artifact_moved, naming the revision and who last wrote the latest version."
+                  },
+                  "baseFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The file's path inside the artifact, such as figures/revenue.svg"
+                        },
+                        "file": {
+                          "type": "object",
+                          "properties": {
+                            "blobId": {
+                              "type": "string"
+                            },
+                            "digest": {
+                              "type": "string",
+                              "pattern": "^sha256:[a-f0-9]{64}$"
+                            },
+                            "sizeBytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "fileName": {
+                              "type": "string"
+                            },
+                            "mediaType": {
+                              "type": "string"
+                            },
+                            "logicalPath": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["blobId", "digest", "sizeBytes"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["path", "file"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "description": "The files of baseRevision, as that revision listed them. With them, an update to a document, a canvas or a video that changed since is merged rather than refused, even when Sixb no longer keeps that revision."
                   }
                 },
                 "required": ["kind", "title", "files"],
@@ -75103,6 +75152,50 @@
                     "exclusiveMinimum": true,
                     "minimum": 0,
                     "description": "The revision this was made from. When the artifact changed since, it is refused with 409 artifact_moved, naming the revision and who last wrote the latest version."
+                  },
+                  "baseFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The file's path inside the artifact, such as figures/revenue.svg"
+                        },
+                        "file": {
+                          "type": "object",
+                          "properties": {
+                            "blobId": {
+                              "type": "string"
+                            },
+                            "digest": {
+                              "type": "string",
+                              "pattern": "^sha256:[a-f0-9]{64}$"
+                            },
+                            "sizeBytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "fileName": {
+                              "type": "string"
+                            },
+                            "mediaType": {
+                              "type": "string"
+                            },
+                            "logicalPath": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["blobId", "digest", "sizeBytes"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["path", "file"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "description": "The files of baseRevision, as that revision listed them. With them, an update to a document, a canvas or a video that changed since is merged rather than refused, even when Sixb no longer keeps that revision."
                   }
                 },
                 "required": ["kind", "title", "files"],
@@ -75169,6 +75262,50 @@
                     "exclusiveMinimum": true,
                     "minimum": 0,
                     "description": "The revision this was made from. When the artifact changed since, it is refused with 409 artifact_moved, naming the revision and who last wrote the latest version."
+                  },
+                  "baseFiles": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The file's path inside the artifact, such as figures/revenue.svg"
+                        },
+                        "file": {
+                          "type": "object",
+                          "properties": {
+                            "blobId": {
+                              "type": "string"
+                            },
+                            "digest": {
+                              "type": "string",
+                              "pattern": "^sha256:[a-f0-9]{64}$"
+                            },
+                            "sizeBytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "fileName": {
+                              "type": "string"
+                            },
+                            "mediaType": {
+                              "type": "string"
+                            },
+                            "logicalPath": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["blobId", "digest", "sizeBytes"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["path", "file"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "description": "The files of baseRevision, as that revision listed them. With them, an update to a document, a canvas or a video that changed since is merged rather than refused, even when Sixb no longer keeps that revision."
                   }
                 },
                 "required": ["kind", "title", "files"],
@@ -75775,6 +75912,11 @@
                         "required": ["code", "message"],
                         "additionalProperties": false
                       }
+                    },
+                    "merged": {
+                      "type": "boolean",
+                      "enum": [true],
+                      "description": "Set when the update was merged with what others wrote since its baseRevision: the version holds more than the files sent"
                     }
                   },
                   "required": ["artifact", "version", "warnings"],

@@ -26,6 +26,7 @@ import {
   boardPreviewStatuses,
   boardPreviews,
   boardsReadLiveData,
+  checkArtifactFiles,
   documentPdfKey,
   playTogether,
   type VideoStill,
@@ -35,6 +36,7 @@ import {
 import type {
   ArtifactAccessEntry,
   ArtifactCommentRecord,
+  ArtifactFile,
   ArtifactRestorePointRecord,
   PublishedArtifactVersion,
 } from "@sixb/core/storage"
@@ -256,6 +258,7 @@ async function serializePublished(host: SixbHostView, published: PublishedArtifa
     artifact: artifactBody(published.artifact),
     version: await versionResponse(host, published.version),
     warnings: published.warnings,
+    ...(published.merged ? { merged: true } : {}),
   })
 }
 
@@ -265,19 +268,21 @@ function contentInput(body: {
   readonly title: string
   readonly files: readonly { readonly path: string; readonly file: unknown }[]
 }): ArtifactContentInput {
-  return {
-    kind: body.kind,
-    title: body.title,
-    files: body.files.map(({ path, file }) => {
-      if (!isFileRef(file)) {
-        throw new ArtifactRequestError(
-          "invalid_artifact",
-          `[SixbServer] '${path}' does not have a valid file reference.`
-        )
-      }
-      return { path, file }
-    }),
-  }
+  return { kind: body.kind, title: body.title, files: storedFiles(body.files) }
+}
+
+function storedFiles(
+  files: readonly { readonly path: string; readonly file: unknown }[]
+): ArtifactFile[] {
+  return files.map(({ path, file }) => {
+    if (!isFileRef(file)) {
+      throw new ArtifactRequestError(
+        "invalid_artifact",
+        `[SixbServer] '${path}' does not have a valid file reference.`
+      )
+    }
+    return { path, file }
+  })
 }
 
 /**
@@ -1480,9 +1485,14 @@ export function registerArtifactRoutes(
         try {
           const body = UpdateArtifactBodySchema.parse(context.body)
           const { artifactId } = context.params
+          // A merge reads these before the version is checked, so they are checked first.
+          const baseFiles = body.baseFiles && storedFiles(body.baseFiles)
+          if (baseFiles) await checkArtifactFiles(host.blobStorage, body.kind, baseFiles)
+
           const content = {
             ...contentInput(body),
             ...(body.baseRevision === undefined ? {} : { baseRevision: body.baseRevision }),
+            ...(baseFiles ? { baseFiles } : {}),
           }
           const run = await runTokenArtifacts(host, context)
           const published = run
@@ -1500,7 +1510,7 @@ export function registerArtifactRoutes(
         detail: {
           summary: "Update an artifact",
           description:
-            "Writes the artifact's latest version: its content is replaced while the version is open, and the next version opens when it is frozen. Either way the revision grows. The kind must be the artifact's. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since. With a run token, only an artifact the run's conversation shares, its requester owns, or an object its requester edits holds; it is shared in that conversation, and the turn's first write to it keeps a restore point. A run that lost its execution gets 409 execution_lost.",
+            "Writes the artifact's latest version: its content is replaced while the version is open, and the next version opens when it is frozen. Either way the revision grows. The kind must be the artifact's. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since; a document, a canvas or a video is merged instead when that revision's files are known, as with baseFiles. With a run token, only an artifact the run's conversation shares, its requester owns, or an object its requester edits holds; it is shared in that conversation, and the turn's first write to it keeps a restore point. A run that lost its execution gets 409 execution_lost.",
           tags: [OPENAPI_TAGS.artifacts.name],
           operationId: "updateArtifact",
           security: accessTokenSecurityRequirement("updateArtifact"),

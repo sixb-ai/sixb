@@ -544,6 +544,13 @@ const BaseRevisionSchema = z
 
 export const UpdateArtifactBodySchema = PublishArtifactBodySchema.extend({
   baseRevision: BaseRevisionSchema,
+  baseFiles: z
+    .array(ArtifactFileSchema)
+    .min(1)
+    .optional()
+    .describe(
+      "The files of baseRevision, as that revision listed them. With them, an update to a document, a canvas or a video that changed since is merged rather than refused, even when Sixb no longer keeps that revision."
+    ),
 })
 
 export const FreezeArtifactBodySchema = z
@@ -722,6 +729,12 @@ export const PublishedArtifactResponseSchema = z.object({
   artifact: ArtifactSchema,
   version: ArtifactVersionSchema,
   warnings: z.array(ArtifactWarningSchema),
+  merged: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set when the update was merged with what others wrote since its baseRevision: the version holds more than the files sent"
+    ),
 })
 
 export const DeleteArtifactResponseSchema = z.object({ deleted: z.literal(true) })
