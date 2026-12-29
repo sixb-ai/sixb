@@ -399,6 +399,18 @@ test("a shared link's reads plan only the partitions of the types it reaches", a
   }
 })
 
+test("a scope without roots opens no type's partition", async () => {
+  const empty = compilePgSelectedObjectReadSource(
+    projectId,
+    compileSelectedObjectReadScope({ kind: "selected", roots: [] }),
+    100
+  )
+  const opened = await openedPartitions(empty, (reader) => reader.list({ projectId }))
+
+  expect(opened.length).toBeGreaterThan(0)
+  for (const partitions of opened) expect(partitions).toEqual(["objects_default"])
+})
+
 test("a shared link without links plans only its own type's partition", async () => {
   // Its scope has no link target. Joining an empty list of types would still open every partition.
   const [opened] = await openedPartitions(sharedTask([]), (reader) =>

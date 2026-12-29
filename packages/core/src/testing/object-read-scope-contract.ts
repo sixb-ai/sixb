@@ -687,6 +687,8 @@ export function runObjectReadScopeContractSuite<TStorage extends Storage>(
               category: "far",
             }),
             object(LineItem.id, "item-far", { id: "item-far", name: "One link too far" }),
+            // Shares its id with the linked product, and nothing links to it.
+            object(LineItem.id, "product-review", { id: "product-review" }),
           ],
           links: [
             toSecond,
@@ -913,7 +915,7 @@ function proposalScope(): SelectedObjectReadScope {
 
 /**
  * A proposal, the proposals it links to with their attachments, and the proposals those link to;
- * beside it a product, and an item that does not exist.
+ * beside it a product, and an item that does not exist, though a proposal has its id.
  */
 function cyclicScope(): SelectedObjectReadScope {
   const link = (linkId: string, targetObjectTypeIds: readonly string[]) => [
@@ -961,7 +963,7 @@ function cyclicScope(): SelectedObjectReadScope {
         node: { objects: [{ objectTypeId: Product.id, propertyIds: ["internal"] }], links: [] },
       },
       {
-        anchor: { objectTypeId: LineItem.id, primaryId: "item-missing" },
+        anchor: { objectTypeId: LineItem.id, primaryId: "proposal-2" },
         node: { objects: [{ objectTypeId: LineItem.id, propertyIds: ["id"] }], links: [] },
       },
     ],

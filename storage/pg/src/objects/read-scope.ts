@@ -303,14 +303,16 @@ interface ObjectKey {
  * dozen reads at once filled the server's lock table. A branch reads one partition, and only for
  * the rows of its type. A list of the types on the join plans as little, but PostgreSQL goes
  * through the list again for every row: 31 types and 9,000 objects read 2.7 times slower than
- * without it.
+ * without it. A branch costs each row a check of its type too, only a cheaper one.
  *
  * `types` must hold each type once, or its objects come back twice, and every type the key can
  * have, or they do not come back at all. A type it holds for nothing widens nothing: each branch
  * matches the whole key.
  */
 function objectAtKey(types: readonly string[], key: ObjectKey): CompiledReadScopeCte {
-  if (types.length === 0) return { sql: "SELECT * FROM objects WHERE false", args: [] }
+  // A scope without roots has no type. No object has the empty one, so naming it opens the default
+  // partition alone, where `WHERE false` would open them all.
+  const named = types.length > 0 ? types : [""]
 
   const branch = `
     SELECT *
@@ -321,8 +323,8 @@ function objectAtKey(types: readonly string[], key: ObjectKey): CompiledReadScop
       AND ${key.objectTypeId} = ?::text
   `
   return {
-    sql: types.map(() => branch).join(" UNION ALL "),
-    args: types.flatMap((type) => [...key.projectId.args, type, type]),
+    sql: named.map(() => branch).join(" UNION ALL "),
+    args: named.flatMap((type) => [...key.projectId.args, type, type]),
   }
 }
 
