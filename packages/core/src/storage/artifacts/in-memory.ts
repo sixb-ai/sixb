@@ -25,7 +25,6 @@ import type {
   ArtifactPdfKeyInput,
   ArtifactPdfRecord,
   ArtifactRecord,
-  ArtifactRestorePointReason,
   ArtifactRestorePointRecord,
   ArtifactSharedWith,
   ArtifactStateEntry,
