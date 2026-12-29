@@ -399,6 +399,14 @@ test("a shared link's reads plan only the partitions of the types it reaches", a
   }
 })
 
+test("a shared link to many types plans only their partitions", async () => {
+  const many = unrelated.slice(0, 20)
+  const source = sharedTask(many.map((type, index) => linkFromTask(`many${index}`, type.id)))
+
+  const named = [Task, ...many].map((type) => objectPartitionName(type.id)).sort()
+  expect(await plannedPartitions(source.traversalProbe)).toEqual(named)
+})
+
 test("a scope without roots opens no type's partition", async () => {
   const empty = compilePgSelectedObjectReadSource(
     projectId,

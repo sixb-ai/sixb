@@ -169,6 +169,74 @@ describe("PgObjectStorage selected reader invariants", () => {
     }
   })
 
+  test("finds each linked object once among many types, by its own type and id", async () => {
+    const { storage } = await createTestStorage()
+    try {
+      const sql = sqlOf(storage)
+      // Drop a type in `objectAtKey`, or its check of the key's type, and the objects differ.
+      const types = Array.from({ length: 22 }, (_, index) => `PgScopeMany${index}`)
+      await insertObject(sql, RootType, "root-1", { id: "root-1" })
+      for (const [index, type] of types.entries()) {
+        await insertObject(sql, type, `linked-${index}`, { id: `linked-${index}`, hidden: "no" })
+        // The id the next type's linked object has: only that one is linked.
+        await insertObject(sql, type, `linked-${index + 1}`, { id: `linked-${index + 1}` })
+        await insertLink(sql, "root-1", "items", `linked-${index}`, undefined, projectId, type)
+      }
+      await insertLink(sql, "root-1", "items", "linked-0", undefined, projectId, types[5])
+
+      const scope: SelectedObjectReadScope = {
+        kind: "selected",
+        roots: [
+          {
+            ...rootSelection("root-1"),
+            node: {
+              objects: [{ objectTypeId: RootType, propertyIds: ["id"] }],
+              links: [
+                {
+                  definitions: [
+                    {
+                      sourceObjectTypeId: RootType,
+                      linkId: "items",
+                      targetObjectTypeIds: types,
+                      propertyIds: [],
+                    },
+                  ],
+                  target: {
+                    objects: types.map((objectTypeId) => ({ objectTypeId, propertyIds: ["id"] })),
+                    links: [],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      }
+      const facts = 1 + types.length
+      const reader = createReader(storage, scope, { ...generousLimits, maxTraversalFacts: facts })
+      const { objects } = await reader.list({ projectId, limit: 100 })
+
+      expect(
+        objects.map((row) => [row.objectTypeId, row.primaryId, row.properties]).sort()
+      ).toEqual(
+        [
+          [RootType, "root-1", { id: "root-1" }],
+          ...types.map((type, index) => [type, `linked-${index}`, { id: `linked-${index}` }]),
+        ].sort()
+      )
+
+      const overBudget = createReader(storage, scope, {
+        ...generousLimits,
+        maxTraversalFacts: facts - 1,
+      })
+      await expect(overBudget.list({ projectId })).rejects.toMatchObject({
+        code: "object_read_limit_exceeded",
+        metric: "traversalFacts",
+      })
+    } finally {
+      await disposeTestStorage(storage)
+    }
+  })
+
   test("keeps 22k-item batches bounded and link cursors deterministic", async () => {
     const { storage } = await createTestStorage()
     try {
@@ -478,7 +546,8 @@ async function insertLink(
   linkId: string,
   targetId: string,
   properties?: Readonly<Record<string, unknown>>,
-  rowProjectId = projectId
+  rowProjectId = projectId,
+  targetType = TargetType
 ): Promise<void> {
   await sql.unsafe(
     `
@@ -492,7 +561,7 @@ async function insertLink(
       RootType,
       sourceId,
       linkId,
-      TargetType,
+      targetType,
       targetId,
       properties === undefined ? null : JSON.stringify(properties),
       timestamp,

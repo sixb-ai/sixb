@@ -217,7 +217,8 @@ export function compilePgObjectQuery(
       compiled = { ...compiled, ...source.wrapStatement(rows.sql, rows.args) }
     }
   }
-  const traversal = !options.correlatedTraversal && boundedTraversal(query)
+  const traversal =
+    !options.correlatedTraversal && !source.traversesByHash && boundedTraversal(query)
   const traversalProbe = traversal ? compileTraversalProbe(projectId, traversal, source) : undefined
   return {
     ...compiled,
@@ -254,6 +255,12 @@ export interface PgObjectQuerySource {
    */
   readonly linksBetweenVisibleObjectsTable?: string
   readonly objectPropertyPermissionsTable?: string
+  /**
+   * Whether a traversal looks its endpoints up in hashes built once. The relations of a selected
+   * scope have no statistics, so PostgreSQL expects one row of each and joins them in nested
+   * loops: 300 linked objects compared 13 million rows. Stored tables have indexes to use instead.
+   */
+  readonly traversesByHash?: boolean
   /**
    * Where to read one concrete type's objects, when the source can say it more precisely than
    * `objectsTable`: a table and that type's own filter over its `properties`. A statement that
@@ -919,6 +926,26 @@ function compileTraversalRelation(
   const parent = incoming ? "target" : "source"
   const endpoint = incoming ? "source" : "target"
   const endpointType = compileEndpointTypes("selected", linkEndpointObjectTypeIds(traversal))
+
+  // `IS TRUE` keeps each IN a lookup in a hash: a bare one becomes a join again.
+  if (source.traversesByHash) {
+    return {
+      sql: `FROM ${source.objectsTable} AS selected
+        WHERE selected.project_id = ?
+        ${endpointType.sql}
+        ${endpointPredicate ? `AND (${endpointPredicate})` : ""}
+        AND ((selected.object_type_id, selected.primary_id) IN (
+          SELECT edge.${endpoint}_type_id, edge.${endpoint}_id
+          FROM ${source.linksTable} AS edge
+          WHERE edge.project_id = ?
+            AND edge.link_id = ?
+            AND ((edge.${parent}_type_id, edge.${parent}_id) IN (
+              SELECT input.object_type_id, input.primary_id FROM (${input.sql}) AS input
+            )) IS TRUE
+        )) IS TRUE`,
+      args: [projectId, ...endpointType.args, projectId, traversal.linkId, ...input.args],
+    }
+  }
 
   // The input rows were read through the source and `selected` is too, so both ends of every
   // edge read here are visible.
