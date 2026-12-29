@@ -649,6 +649,7 @@ export type {
   RevokeFileDownloadGrantInput,
 } from "./file-download-grants"
 export type {
+  CountRunUploadInput,
   CreateFileUploadSessionInput,
   FileUploadSession,
   FileUploadSessionErrorReason,

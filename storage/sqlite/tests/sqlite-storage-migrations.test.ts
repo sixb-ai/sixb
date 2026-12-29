@@ -260,6 +260,7 @@ const shippedMigrationIds = [
   "144-event-log-upgrade",
   "145-run-logs",
   "146-artifact-comment-edits",
+  "147-agent-run-uploads",
 ]
 
 afterEach(async () => {

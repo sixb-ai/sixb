@@ -5,7 +5,11 @@ import {
   fileUploadSessionReapAt,
   parseFileUploadSessionRow,
 } from "@sixb/core/internal/file-upload-session-storage-provider"
-import type { FileUploadSession, ListAbandonedFileUploadSessionsInput } from "@sixb/core/storage"
+import type {
+  CountRunUploadInput,
+  FileUploadSession,
+  ListAbandonedFileUploadSessionsInput,
+} from "@sixb/core/storage"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgFileUploadSessionStorage extends DurableFileUploadSessions {
@@ -98,6 +102,22 @@ class PgFileUploadSessionPersistence implements FileUploadSessionPersistence {
       LIMIT ${input.limit}
     `
     return rows.map(sessionFromRow)
+  }
+
+  async countRunUpload(input: CountRunUploadInput, now: Date): Promise<boolean> {
+    const rows = await this.sql`
+      INSERT INTO agent_run_uploads AS counted (project_id, run_id, size_bytes, updated_at)
+      VALUES (${input.projectId}, ${input.runId}, ${input.sizeBytes}, ${now})
+      ON CONFLICT (project_id, run_id) DO UPDATE
+      SET size_bytes = counted.size_bytes + EXCLUDED.size_bytes, updated_at = EXCLUDED.updated_at
+      WHERE counted.size_bytes + EXCLUDED.size_bytes <= ${input.maxBytes}::bigint
+      RETURNING run_id
+    `
+    return rows.length === 1
+  }
+
+  async deleteRunCounts(until: Date): Promise<void> {
+    await this.sql`DELETE FROM agent_run_uploads WHERE updated_at <= ${until}`
   }
 
   async deleteReapable(now: Date): Promise<number> {

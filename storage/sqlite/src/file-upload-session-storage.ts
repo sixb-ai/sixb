@@ -6,7 +6,11 @@ import {
   fileUploadSessionReapAt,
   parseFileUploadSessionRow,
 } from "@sixb/core/internal/file-upload-session-storage-provider"
-import type { FileUploadSession, ListAbandonedFileUploadSessionsInput } from "@sixb/core/storage"
+import type {
+  CountRunUploadInput,
+  FileUploadSession,
+  ListAbandonedFileUploadSessionsInput,
+} from "@sixb/core/storage"
 import { isUniqueConstraintError } from "./storage-errors"
 import { runImmediateTransactionAsync, type SqliteStoreConnection } from "./transactions"
 
@@ -102,6 +106,23 @@ class SqliteFileUploadSessionPersistence implements FileUploadSessionPersistence
       )
       .all(input.projectId, input.now.toISOString(), input.limit)
     return rows.map((row) => parseFileUploadSessionRow(row as Record<string, unknown>))
+  }
+
+  async countRunUpload(input: CountRunUploadInput, now: Date): Promise<boolean> {
+    const written = this.db
+      .query(
+        `INSERT INTO agent_run_uploads (project_id, run_id, size_bytes, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (project_id, run_id) DO UPDATE
+         SET size_bytes = size_bytes + excluded.size_bytes, updated_at = excluded.updated_at
+         WHERE size_bytes + excluded.size_bytes <= ?`
+      )
+      .run(input.projectId, input.runId, input.sizeBytes, now.toISOString(), input.maxBytes)
+    return written.changes === 1
+  }
+
+  async deleteRunCounts(until: Date): Promise<void> {
+    this.db.query("DELETE FROM agent_run_uploads WHERE updated_at <= ?").run(until.toISOString())
   }
 
   async deleteReapable(now: Date): Promise<number> {

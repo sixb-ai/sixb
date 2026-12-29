@@ -93,6 +93,7 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "share_sessions",
   "file_download_grants",
   "file_upload_sessions",
+  "agent_run_uploads",
   "connector_connections",
   "connector_authorizations",
   "connector_authorization_attempts",

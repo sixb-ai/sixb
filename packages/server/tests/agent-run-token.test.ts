@@ -397,6 +397,37 @@ describe("run tokens", () => {
     await expect(created.json()).resolves.toMatchObject({ strategy: "server" })
   })
 
+  // Removal proof: drop either `runUploadRefusal` in routes/files.ts, and its request below is taken.
+  test("stops a run's uploads at its limit, small and staged ones together", async () => {
+    const { app, apiBaseUrl } = await createRunTokenRuntime()
+    const staged = (sizeBytes: number) =>
+      app.fetch(
+        new Request(`${apiBaseUrl}/api/files/uploads`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ fileName: "take.mov", sizeBytes }),
+        })
+      )
+    const small = (sizeBytes: number) => {
+      const form = new FormData()
+      form.set("file", new File([new Uint8Array(sizeBytes)], "note.bin"))
+      return app.fetch(new Request(`${apiBaseUrl}/api/files`, { method: "POST", body: form }))
+    }
+
+    const limit = 10 * 1024 ** 3
+    const largest = 2 * 1024 ** 3
+    for (const sizeBytes of [largest, largest, largest, largest, largest - 5]) {
+      expect((await staged(sizeBytes)).status).toBe(201)
+    }
+
+    const refused = [await staged(6), await small(6)]
+    expect(refused.map((response) => response.status)).toEqual([413, 413])
+    expect(await refused[1]?.json()).toEqual({
+      error: `This run may store ${limit} bytes in all, and this file would pass that.`,
+    })
+    expect((await small(5)).status).toBe(200)
+  })
+
   test("exposes files, links, action history, and authorized workflow runs", async () => {
     const { app, apiBaseUrl } = await createRunTokenRuntime()
 

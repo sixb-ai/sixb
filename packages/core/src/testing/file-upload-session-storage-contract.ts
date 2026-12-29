@@ -3,6 +3,7 @@ import type { Principal } from "../auth"
 import type { BlobUploadSession, FileRef, SignedBlobUploadPart } from "../blob-storage"
 import {
   type CreateFileUploadSessionInput,
+  DEFAULT_FILE_UPLOAD_RUN_COUNT_TTL_MS,
   DEFAULT_FILE_UPLOAD_TERMINAL_SESSION_TTL_MS,
   type FileUploadSessionStore,
 } from "../storage/file-upload-sessions"
@@ -259,6 +260,41 @@ export function runFileUploadSessionStorageContractSuite<TStorage extends FileUp
           reason: "not_found",
         })
         expect((await storage.getForPrincipal("upload_live", principal)).status).toBe("pending")
+      })
+    })
+
+    test("counts what a run uploads up to its limit, together and per run", async () => {
+      await withStorage(async (storage) => {
+        const count = (runId: string, sizeBytes: number, project = projectId) =>
+          storage.countRunUpload({ projectId: project, runId, sizeBytes, maxBytes: 10 })
+
+        // Sent at once, only as many are taken as fit together. Removal proof: read the count
+        // before writing it, outside the transaction, and more than two pass.
+        const taken = await Promise.all([1, 2, 3, 4].map(() => count("run_1", 4)))
+        expect(taken.filter(Boolean)).toHaveLength(2)
+
+        // A refused file is not counted: one that fits is still taken, up to the limit itself.
+        expect(await count("run_1", 3)).toBe(false)
+        expect(await count("run_1", 2)).toBe(true)
+        expect(await count("run_1", 1)).toBe(false)
+        expect(await count("run_1", 0)).toBe(true)
+
+        expect(await count("run_2", 11)).toBe(false)
+        expect(await count("run_2", 10)).toBe(true)
+        expect(await count("run_1", 10, "other-project")).toBe(true)
+      })
+    })
+
+    test("forgets what a run uploaded a day after its last upload", async () => {
+      await withStorage(async (storage) => {
+        const count = () =>
+          storage.countRunUpload({ projectId, runId: "run_1", sizeBytes: 10, maxBytes: 10 })
+        expect(await count()).toBe(true)
+
+        await storage.cleanupExpired(later(DEFAULT_FILE_UPLOAD_RUN_COUNT_TTL_MS - 60_000))
+        expect(await count()).toBe(false)
+        await storage.cleanupExpired(later(DEFAULT_FILE_UPLOAD_RUN_COUNT_TTL_MS + 60_000))
+        expect(await count()).toBe(true)
       })
     })
 

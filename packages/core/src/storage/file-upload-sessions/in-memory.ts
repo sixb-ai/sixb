@@ -4,13 +4,23 @@ import {
   type FileUploadSessionPersistenceBackend,
 } from "./provider"
 import type {
+  CountRunUploadInput,
   CreateFileUploadSessionInput,
   FileUploadSession,
   ListAbandonedFileUploadSessionsInput,
 } from "./types"
 import { isAbandonedFileUploadSession, shouldDeleteFileUploadSession } from "./utils"
 
-export type InMemoryFileUploadSessionsSnapshot = Map<string, FileUploadSession>
+/** What a run stored, and when it last did. */
+interface RunCount {
+  readonly sizeBytes: number
+  readonly updatedAt: Date
+}
+
+export interface InMemoryFileUploadSessionsSnapshot {
+  readonly sessions: ReadonlyMap<string, FileUploadSession>
+  readonly runCounts: ReadonlyMap<string, RunCount>
+}
 
 /**
  * In-memory {@link FileUploadSessionStore}: the shared durable state machine over a Map.
@@ -21,11 +31,14 @@ export type InMemoryFileUploadSessionsSnapshot = Map<string, FileUploadSession>
  */
 export class InMemoryFileUploadSessions extends DurableFileUploadSessions {
   private readonly sessionsById: Map<string, FileUploadSession>
+  private readonly runCounts: Map<string, RunCount>
 
   constructor() {
     const sessionsById = new Map<string, FileUploadSession>()
-    super(new InMemoryFileUploadSessionBackend(sessionsById))
+    const runCounts = new Map<string, RunCount>()
+    super(new InMemoryFileUploadSessionBackend(sessionsById, runCounts))
     this.sessionsById = sessionsById
+    this.runCounts = runCounts
   }
 
   override async create(input: CreateFileUploadSessionInput): Promise<FileUploadSession> {
@@ -34,14 +47,16 @@ export class InMemoryFileUploadSessions extends DurableFileUploadSessions {
   }
 
   snapshot(): InMemoryFileUploadSessionsSnapshot {
-    return structuredClone(this.sessionsById)
+    return structuredClone({ sessions: this.sessionsById, runCounts: this.runCounts })
   }
 
   restore(snapshot: InMemoryFileUploadSessionsSnapshot): void {
     this.sessionsById.clear()
-    for (const [id, session] of snapshot) {
+    for (const [id, session] of snapshot.sessions) {
       this.sessionsById.set(id, structuredClone(session))
     }
+    this.runCounts.clear()
+    for (const [id, count] of snapshot.runCounts) this.runCounts.set(id, structuredClone(count))
   }
 }
 
@@ -50,8 +65,8 @@ class InMemoryFileUploadSessionBackend implements FileUploadSessionPersistenceBa
   // Every await yields; chaining transactions keeps read-modify-write atomic.
   private tail: Promise<unknown> = Promise.resolve()
 
-  constructor(sessionsById: Map<string, FileUploadSession>) {
-    this.persistence = new InMemoryFileUploadSessionPersistence(sessionsById)
+  constructor(sessionsById: Map<string, FileUploadSession>, runCounts: Map<string, RunCount>) {
+    this.persistence = new InMemoryFileUploadSessionPersistence(sessionsById, runCounts)
   }
 
   read<T>(run: (persistence: FileUploadSessionPersistence) => Promise<T>): Promise<T> {
@@ -66,7 +81,10 @@ class InMemoryFileUploadSessionBackend implements FileUploadSessionPersistenceBa
 }
 
 class InMemoryFileUploadSessionPersistence implements FileUploadSessionPersistence {
-  constructor(private readonly sessionsById: Map<string, FileUploadSession>) {}
+  constructor(
+    private readonly sessionsById: Map<string, FileUploadSession>,
+    private readonly runCounts: Map<string, RunCount>
+  ) {}
 
   async now(): Promise<Date> {
     return new Date()
@@ -97,6 +115,21 @@ class InMemoryFileUploadSessionPersistence implements FileUploadSessionPersisten
       )
       .sort((left, right) => left.expiresAt.getTime() - right.expiresAt.getTime())
       .slice(0, input.limit)
+  }
+
+  async countRunUpload(input: CountRunUploadInput, now: Date): Promise<boolean> {
+    const key = JSON.stringify([input.projectId, input.runId])
+    const sizeBytes = (this.runCounts.get(key)?.sizeBytes ?? 0) + input.sizeBytes
+    if (sizeBytes > input.maxBytes) return false
+
+    this.runCounts.set(key, { sizeBytes, updatedAt: now })
+    return true
+  }
+
+  async deleteRunCounts(until: Date): Promise<void> {
+    for (const [key, count] of this.runCounts) {
+      if (count.updatedAt.getTime() <= until.getTime()) this.runCounts.delete(key)
+    }
   }
 
   async deleteReapable(now: Date): Promise<number> {
