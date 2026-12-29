@@ -121,6 +121,56 @@ describe("an in-process run session", () => {
     stuck.close()
   })
 
+  // Guard proof: call withTurnArtifacts once, before finishWithRetries; the saved reply lists nothing.
+  test("saves what a command left running publishes before the turn's end is stored", async () => {
+    const { host, storage, run } = await seedAgentRun()
+    const session = await claimAgentRun(host, { run, leaseExpiresAt: LEASE })
+    if (!session) throw new Error("Expected the run to be claimed.")
+    const owner = { type: "user", id: "user-1" } as const
+    const transaction = storage.transaction.bind(storage)
+    storage.transaction = async () => {
+      storage.transaction = transaction
+      await storage.artifacts.create({
+        projectId: run.projectId,
+        id: "art_late000001",
+        kind: "document",
+        owner,
+        turnRunId: run.id,
+        version: {
+          title: "Q3 review",
+          entry: "document.md",
+          files: [],
+          outline: { kind: "document", headings: [] },
+          references: [],
+          author: owner,
+          origin: { threadId: run.threadId, runId: run.id },
+          updatedAt: new Date("2026-12-29T09:00:00.000Z"),
+        },
+      })
+      throw new Error("storage blip")
+    }
+
+    await session.finish({ status: "succeeded" }, [
+      {
+        id: "message-answer",
+        projectId: run.projectId,
+        threadId: run.threadId,
+        runId: run.id,
+        role: "assistant",
+        parts: [{ type: "text", text: "Done." }],
+      },
+    ])
+    const saved = await storage.agents.messages.getById({
+      projectId: run.projectId,
+      id: "message-answer",
+    })
+    expect(saved?.parts).toMatchObject([
+      { type: "text" },
+      { type: "artifacts", artifacts: [{ artifactId: "art_late000001" }] },
+    ])
+    session.close()
+  })
+
   // The worker asks for its model inside its preparation, which retries a blip in place. Cache the
   // rejected read of the run's model-call accounting in the session; the second ask fails too.
   test("reads the run's model-call accounting on first use, again after a failed read", async () => {

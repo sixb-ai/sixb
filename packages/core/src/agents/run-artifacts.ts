@@ -38,19 +38,19 @@ import { conversationThreadId } from "./thread-access"
 // sandbox, lands there, owned by the conversation's owner. It reads any its requester reads, through
 // the API as they do.
 
-/** A version a run publishes: of a new artifact of `kind`, or of the artifact `artifactId`. */
+/** A version a run publishes: of a new artifact, or of the artifact `artifactId`. */
 export type AgentRunArtifactPublish = {
+  /** The artifact's kind: an update that names another is refused. */
+  readonly kind: ArtifactKind
   readonly title: string
   readonly files: readonly ArtifactFile[]
 } & (
-  | { readonly kind: ArtifactKind }
+  | object
   | {
       readonly artifactId: string
-      /** The artifact's kind, when the caller names one: another is refused. */
-      readonly kind?: ArtifactKind
       /**
        * The revision this content was made from: publishing fails with `artifact_moved` past it,
-       * unless it is a canvas's, which takes what changed from `baseFiles` into what it holds now.
+       * unless its kind merges, which takes what changed from `baseFiles` into what it holds now.
        */
       readonly baseRevision?: number
       /** The files of `baseRevision`: the copy the run started from. */
@@ -103,7 +103,7 @@ export async function publishRunArtifact(
   const author = execution.requestedBy ?? owner
   await assertAgentRunOwned(requireAgents(storage), fence)
 
-  let kind = input.kind
+  const { kind } = input
   if ("artifactId" in input) {
     // One the requester owns, or that the conversation shares and they take part in. Another is
     // refused, even one they could update elsewhere: writing it here would share it in this one.
@@ -115,9 +115,7 @@ export async function publishRunArtifact(
         `[Sixb] There is no artifact '${input.artifactId}' in this conversation.`
       )
     }
-    kind ??= artifact.kind
   }
-  if (!kind) throw new Error("[Sixb] A new artifact needs a kind.")
 
   // Validation reads the files back and parses them, so it runs before the transaction, which
   // checks again that the run holds its conversation and the requester may still publish.
@@ -177,7 +175,7 @@ export async function publishRunArtifact(
       ? await latestVersionOf(requireArtifacts(storage), projectId, input.artifactId)
       : null
 
-  // A canvas written since the copy the run started from is merged into, not refused.
+  // One of a kind that merges, written since the copy the run started from, is not refused.
   const { prepared, stored, merged } =
     "artifactId" in input
       ? await withMergedWrite(
