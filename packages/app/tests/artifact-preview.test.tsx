@@ -5,7 +5,7 @@ import { SMALL_BOARD_PREVIEW_WIDTH } from "@sixb/core/artifacts"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, render, waitFor } from "@testing-library/react"
 import { ArtifactPreview } from "../src"
-import { artifactVersion, textFiles } from "./helpers/artifacts"
+import { artifactVersion, seedVersion, textFiles } from "./helpers/artifacts"
 import { installDom } from "./helpers/dom"
 
 // `ArtifactPreview` as a project's page mounts it: an id in, everything else read from the API.
@@ -315,6 +315,33 @@ describe("an artifact's preview on a page of the project's", () => {
     box = { width: SMALL_BOARD_PREVIEW_WIDTH * 2, height: SMALL_BOARD_PREVIEW_WIDTH }
     // The full size is the address's default.
     expect(await picture()).toBeNull()
+  })
+
+  // Reproduce by dropping the key on what the preview shows: the second video's poster, missing,
+  // leaves the first on its dark screen when it is shown again.
+  test("starts afresh for another artifact, whatever the last one was missing", async () => {
+    signedIn()
+    const cache = new QueryClient()
+    const other = artifactVersion({ ...SAMPLES.video.version, artifactId: "art_other_video" })
+    for (const version of [SAMPLES.video.version, other]) {
+      seedVersion(cache, version, {}, { as: "latest" })
+    }
+    const page = (artifactId: string) => (
+      <QueryClientProvider client={cache}>
+        <ArtifactPreview artifactId={artifactId} />
+      </QueryClientProvider>
+    )
+    const { container, rerender } = render(page("art_other_video"))
+    const missing = container.querySelector("img")
+    expect(missing?.getAttribute("src")).toContain("/art_other_video/versions/1/poster")
+
+    act(() => void missing?.dispatchEvent(new Event("error")))
+    expect(loads(container)).toEqual([])
+
+    rerender(page("art_video"))
+    expect(loads(container).map((address) => new URL(address).pathname)).toEqual([
+      "/api/artifacts/art_video/versions/1/poster",
+    ])
   })
 
   // Reproduce by building an address without `withSharedAccess`, such as a board's: an `<img>`

@@ -1,5 +1,5 @@
 import { cn } from "@sixb/ui/lib/utils"
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import { usePreviewTheme } from "./card-content"
 import { CanvasPreview, CardPreview, SlideFace } from "./card-preview"
 import { ArtifactFrame } from "./frame"
@@ -35,15 +35,18 @@ export function ArtifactPreview({ artifactId }: ArtifactPreviewProps) {
     <div
       ref={box}
       aria-hidden="true"
-      className="pointer-events-none relative size-full overflow-hidden bg-card text-left text-card-foreground select-none"
+      className="pointer-events-none relative size-full overflow-hidden bg-card text-left font-normal tracking-normal whitespace-normal text-card-foreground normal-case not-italic select-none"
     >
-      {problem ? (
-        <Unavailable problem={problem} />
-      ) : version?.outline.kind === "canvas" ? (
-        <SharpCanvas version={version} />
-      ) : (
-        <PreviewPane version={version} kind={version?.outline.kind ?? "file"} loading={loading} />
-      )}
+      {/* Keyed, so another artifact starts afresh: a poster the last one lacked is not its own. */}
+      <Fragment key={artifactId}>
+        {problem ? (
+          <Unavailable problem={problem} />
+        ) : version?.outline.kind === "canvas" ? (
+          <SharpCanvas version={version} />
+        ) : (
+          <PreviewPane version={version} kind={version?.outline.kind ?? "file"} loading={loading} />
+        )}
+      </Fragment>
     </div>
   )
 }
