@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { type ReactNode, useLayoutEffect } from "react"
 import { versionSummary } from "../src/artifacts/card-details"
-import { ArtifactPreview } from "../src/artifacts/card-preview"
+import { CardPreview } from "../src/artifacts/card-preview"
 import { CommentModeHint } from "../src/artifacts/comments/commenting"
 import type { ArtifactComment, CommentThread } from "../src/artifacts/comments/comments"
 import { frameLinkKey } from "../src/artifacts/frame"
@@ -899,7 +899,7 @@ describe("a video's card and words", () => {
   test("is a dark screen on its card, its scenes along its length", () => {
     const view = render(
       <Wrap cache={new QueryClient()}>
-        <ArtifactPreview version={FILM} kind="video" loading={false} />
+        <CardPreview version={FILM} kind="video" loading={false} />
       </Wrap>
     )
     const scenes = [...view.container.querySelectorAll<HTMLElement>("[style*='left']")]

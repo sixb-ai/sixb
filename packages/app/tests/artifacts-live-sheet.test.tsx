@@ -10,7 +10,7 @@ import { ARTIFACT_LIMITS, parseCsv, parseWorkbook } from "@sixb/core/artifacts"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
-import { ArtifactPreview } from "../src/artifacts/card-preview"
+import { CardPreview } from "../src/artifacts/card-preview"
 import { en } from "../src/artifacts/messages"
 import { artifactQueryKey } from "../src/artifacts/queries"
 import {
@@ -526,7 +526,7 @@ describe("a live sheet's figures over locked values", () => {
     const card = async (answer: GetArtifactQueryResponse) => {
       const ui = render(
         <QueryClientProvider client={cache(answer)}>
-          <ArtifactPreview version={version} kind="sheet" loading={false} />
+          <CardPreview version={version} kind="sheet" loading={false} />
         </QueryClientProvider>
       )
       await settle()

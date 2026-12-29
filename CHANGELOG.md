@@ -14,6 +14,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 - With `sixb deploy`, a worker that runs out of memory stops alone. Each one has its own memory limit,
   and the app and the orchestrator keep running while it restarts. Before, the whole deployment could
   stop with it. Workers also give way to the app when the server's CPU is busy.
+- Show an artifact's preview on a page of your own with `ArtifactPreview` from `@sixb/app`, as its card
+  in the gallery shows it: `<ArtifactPreview artifactId={plan.id} />`. It takes every kind of artifact
+  and fills the box you put it in
+  ([Show its preview](docs/apps/overview.md#show-its-preview)).
 
 ### Upgrade notes
 

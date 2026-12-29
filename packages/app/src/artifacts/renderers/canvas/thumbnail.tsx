@@ -24,15 +24,7 @@ export function CanvasThumbnail({
   /** How much heavier its lines are than on a card, for one drawn smaller than that. */
   readonly weight?: number
 }) {
-  const extent = canvasExtent(canvas)
-  // A margin around everything, a twentieth of the larger side.
-  const margin = Math.max(extent.width, extent.height) / 20
-  const view = {
-    x: extent.x - margin,
-    y: extent.y - margin,
-    width: extent.width + margin * 2,
-    height: extent.height + margin * 2,
-  }
+  const view = thumbnailView(canvas)
   const boxes = new Map(
     canvas.items.flatMap((item): [string, Box][] => {
       const box = approximateBox(item)
@@ -62,6 +54,30 @@ export function CanvasThumbnail({
       ))}
     </svg>
   )
+}
+
+/** What a thumbnail shows of a canvas: all of it, in a margin of a twentieth of its larger side. */
+function thumbnailView(canvas: Canvas): Box {
+  const extent = canvasExtent(canvas)
+  const margin = Math.max(extent.width, extent.height) / 20
+  return {
+    x: extent.x - margin,
+    y: extent.y - margin,
+    width: extent.width + margin * 2,
+    height: extent.height + margin * 2,
+  }
+}
+
+/** The space a thumbnail is drawn in, in CSS pixels. */
+export interface PaneSize {
+  readonly width: number
+  readonly height: number
+}
+
+/** How large a thumbnail draws a canvas in a pane, against the canvas's own pixels. */
+export function thumbnailScale(canvas: Canvas, pane: PaneSize): number {
+  const view = thumbnailView(canvas)
+  return Math.min(pane.width / view.width, pane.height / view.height)
 }
 
 /** The most boards a card draws as their pictures: a hundred would fetch a hundred pictures. */

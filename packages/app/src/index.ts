@@ -110,6 +110,7 @@ export type {
   AgentThreadSandboxParams,
   LanguageModel,
 } from "./agent/types"
+export { ArtifactPreview, type ArtifactPreviewProps } from "./artifacts/artifact-preview"
 export { ArtifactViewer, type ArtifactViewerProps } from "./artifacts/artifact-viewer"
 export type { ArtifactTarget } from "./artifacts/target"
 export type { AuthExperienceActions, AuthExperienceProps, AuthExperienceState } from "./auth"

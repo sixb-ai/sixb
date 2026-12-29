@@ -13,7 +13,8 @@ import { useArtifactThemeAttributes } from "../../theme"
 import { ViewerLoading, ViewerNotice } from "../notice"
 import { canvasFiles } from "./draft"
 import type { CanvasEditor } from "./edit-mode"
-import { boardPreviewUrl, useBoardPreviews } from "./previews"
+import { boardPreviewSize, boardPreviewUrl, useBoardPreviews } from "./previews"
+import { type PaneSize, thumbnailScale } from "./thumbnail"
 
 const CanvasBoard = lazy(() => import("./canvas"))
 
@@ -55,8 +56,14 @@ export function useBoardMode(version: ArtifactVersion): "light" | "dark" {
   return theme.className === "dark" || theme.className === "light" ? theme.className : app
 }
 
-/** What a canvas is drawn small from: its `canvas.json`, and its boards' small pictures. */
-export function useCanvasPreview(version: ArtifactVersion): {
+/**
+ * What a canvas is drawn small from: its `canvas.json`, and its boards' small pictures. In a `pane`
+ * of a known size, a board drawn wider than its small picture has its full one.
+ */
+export function useCanvasPreview(
+  version: ArtifactVersion,
+  pane?: PaneSize
+): {
   /** Undefined until it is read, and null when it cannot be read. */
   readonly canvas: Canvas | null | undefined
   readonly pictures: ReadonlyMap<string, string>
@@ -64,16 +71,24 @@ export function useCanvasPreview(version: ArtifactVersion): {
   const canvas = useCanvas(version)
   const previews = useBoardPreviews(version)
   const mode = useBoardMode(version)
-
-  const pictures = useMemo(
-    () =>
-      new Map(
-        Object.entries(previews).flatMap(([board, status]) =>
-          status === "ready" ? [[board, boardPreviewUrl(version, board, mode, "small")]] : []
-        )
-      ),
-    [previews, version, mode]
+  // How many screen pixels each of the canvas's own takes: none counted without a pane.
+  const scale = useMemo(
+    () => (canvas && pane ? thumbnailScale(canvas, pane) * (globalThis.devicePixelRatio ?? 1) : 0),
+    [canvas, pane]
   )
+
+  const pictures = useMemo(() => {
+    const widths = new Map(
+      canvas?.items.flatMap((item) => (item.type === "board" ? [[item.id, item.w]] : []))
+    )
+    return new Map(
+      Object.entries(previews).flatMap(([board, status]) => {
+        if (status !== "ready") return []
+        const size = boardPreviewSize(widths.get(board) ?? 0, scale)
+        return [[board, boardPreviewUrl(version, board, mode, size)]]
+      })
+    )
+  }, [canvas, previews, version, mode, scale])
   return { canvas, pictures }
 }
 
