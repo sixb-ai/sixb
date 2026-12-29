@@ -166,7 +166,7 @@ media?.parts.poster // { status: "ready", file, atMs: 1520 }, or "pending" while
   one. Creating it twice changes nothing.
 - Every change counts in the artifact's `revision`, which only grows. Content read at one revision
   stays that revision's.
-- The artifact keeps a **restore point** of what it held before something replaces it: its last 50.
+- The artifact keeps **restore points** of what it held before, at the moments below: its last 50.
 - Restoring a version or a restore point writes it back as a change, which can itself be undone.
 
 ```text
@@ -175,6 +175,9 @@ a restore point is kept before
   a restore
   the first edit by anyone else after the Agent's, or after 30 minutes without a change
 ```
+
+The changes that follow in the same turn, or the same stretch of edits, keep none. So when someone
+edits while a turn is still writing, the turn's next change keeps no point of what they wrote.
 
 A restore point is named by `r` and the revision it holds, next to the version numbers, and is read
 as a version is:

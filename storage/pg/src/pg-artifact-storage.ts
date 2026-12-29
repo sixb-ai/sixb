@@ -304,22 +304,22 @@ export class PgArtifactStorage implements ArtifactStorage {
       if (!current) throw artifactStorageErrors.notFound(input.artifactId)
       const { artifact } = current
 
-      const point = restorePointRevision(input.from)
+      const { from } = input
       const [row] =
-        point === null
+        typeof from === "number"
           ? await tx<PgRow[]>`
               SELECT ${tx.unsafe(VERSION_COLUMNS)} FROM artifact_versions
               WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
-                AND version = ${input.from}
+                AND version = ${from}
             `
           : await tx<PgRow[]>`
               SELECT ${tx.unsafe(RESTORE_POINT_COLUMNS)} FROM artifact_restore_points
               WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
-                AND revision = ${point}
+                AND revision = ${restorePointRevision(from)}
             `
-      if (!row) throw artifactStorageErrors.restoredNotFound(input.artifactId, input.from)
+      if (!row) throw artifactStorageErrors.restoredNotFound(input.artifactId, from)
       const restored =
-        point === null ? parseArtifactVersionRow(row) : parseArtifactRestorePointRow(row)
+        typeof from === "number" ? parseArtifactVersionRow(row) : parseArtifactRestorePointRow(row)
 
       const latest = await latestVersion(tx, artifact)
       assertBase(artifact, latest, input.baseRevision)
