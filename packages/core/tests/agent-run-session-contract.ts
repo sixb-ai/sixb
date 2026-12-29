@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
   AgentToolPublicError,
-  ArtifactRequestError,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -938,97 +937,6 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       // Ended already: returned as it is.
       expect((await otherTurn.children.cancel(queued.id)).status).toBe("cancelled")
       otherTurn.close()
-    })
-  })
-
-  describe("a run's artifacts", () => {
-    // Guard proof: drop `origin` from what AgentRunArtifacts.publish prepares; the version names
-    // no conversation, and the conversation lists nothing.
-    test("publishes into its conversation, owned by its owner, and reads it back", async () => {
-      const { turn, open, documentFile } = await seedConversation(claim)
-      const session = await open(await turn("run-a", "m1"))
-
-      const published = await session.artifacts.publish({
-        kind: "document",
-        title: "Plan",
-        files: await documentFile("# Plan\n"),
-      })
-
-      expect(published.artifact.owner).toEqual(alice)
-      expect(published.version.origin).toEqual({ threadId: "thr_1", runId: "run-a" })
-      expect((await session.artifacts.list({ limit: 10 })).map((each) => each.id)).toEqual([
-        published.artifact.id,
-      ])
-      expect(await session.artifacts.updatable(published.artifact.id)).toMatchObject({
-        id: published.artifact.id,
-      })
-      // No link reaches it; the run's own tests prove one that does.
-      expect(await session.artifacts.linked([published.artifact.id])).toEqual([])
-      expect(await session.artifacts.get(published.artifact.id)).toMatchObject({
-        id: published.artifact.id,
-        createdAt: expect.any(Date),
-      })
-      session.close()
-    })
-
-    // Guard proof: drop the ownership check from the publish transaction and the one before it;
-    // the fenced-out session's version lands.
-    test("publishes nothing once another session holds the run", async () => {
-      const { storage, turn, open, documentFile } = await seedConversation(claim)
-      const first = await open(await turn("run-a", "m1"), LAPSED)
-      const second = await open(first.run)
-
-      const refused = await first.artifacts
-        .publish({ kind: "document", title: "Late", files: await documentFile("# Late\n") })
-        .catch((error: unknown) => error)
-
-      expect(refused).toBeInstanceOf(AgentExecutionLostError)
-      expect((await storage.artifacts.list({ projectId: PROJECT_ID })).total).toBe(0)
-      first.close()
-      second.close()
-    })
-
-    // Guard proof: drop assertParentActive from the publish transaction, or its cancel check; the
-    // child's version lands after its turn ended, or was cancelled.
-    test("a child publishes into its parent's conversation, and nothing once its parent ended", async () => {
-      const { storage, turn, open, documentFile } = await seedConversation(claim)
-      const parent = await open(await turn("run-a", "m1"))
-      const child = await open(await spawnChild(storage, parent))
-
-      const published = await child.artifacts.publish({
-        kind: "document",
-        title: "West",
-        files: await documentFile("# West\n"),
-      })
-      expect(published.version.origin).toEqual({ threadId: "thr_1", runId: child.run.id })
-      const again = async () =>
-        child.artifacts
-          .publish({
-            artifactId: published.artifact.id,
-            title: "West again",
-            files: await documentFile("# West again\n"),
-          })
-          .catch((error: unknown) => error)
-
-      // Refused by the publish, or over HTTP before it: a stopped run's session serves only its end.
-      const refusal = (error: unknown) => {
-        if (error instanceof ArtifactRequestError) return error.code
-        return error instanceof Error ? error.name : String(error)
-      }
-
-      // A cancel recorded on the parent ends it already, as the run token reads it.
-      await storage.agents.runs.requestCancel({ projectId: PROJECT_ID, id: parent.run.id })
-      expect(["not_allowed", "AbortError"]).toContain(refusal(await again()))
-
-      await parent.finish({ status: "succeeded" })
-      expect(["not_allowed", "AbortError"]).toContain(refusal(await again()))
-      const { total } = await storage.artifacts.listVersions({
-        projectId: PROJECT_ID,
-        artifactId: published.artifact.id,
-      })
-      expect(total).toBe(1)
-      parent.close()
-      child.close()
     })
   })
 

@@ -197,10 +197,6 @@ export interface WaitForSubagentsOutput {
   readonly questions?: readonly WaitedQuestion[]
   /** The files no earlier result held, in the order of `results`. */
   readonly files: readonly InstalledChildFile[]
-  /** Why what the children published is not all in `$SIXB_ARTIFACTS`. */
-  readonly artifactsError?: string
-  /** The folders the Agent published from that took what the children wrote. */
-  readonly artifactsNote?: string
   /** What to do about a question or a held call, said only when the result has one. */
   readonly next?: string
 }
@@ -402,8 +398,8 @@ export class SubagentCoordinator {
           ? [renderSubagentModelGuide(this.models), ...modelChoice(this.models).advice]
           : []),
         lendsWorkspace
-          ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
-          : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir}. Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
+          ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). What it publishes is in this conversation: `sixb artifacts pull <id>` to change it."
+          : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir}. What it publishes is in this conversation: \`sixb artifacts pull <id>\` to change it.`,
         `At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
       ].join("\n"),
       inputSchema: spawnInputSchema(this.models, { lendsWorkspace }),
@@ -1111,12 +1107,6 @@ export class SubagentCoordinator {
           })),
           ...(listed.length > 0 ? { questions: listed } : {}),
           files: delivered.attached,
-          ...(delivered.artifactsError === undefined
-            ? {}
-            : { artifactsError: delivered.artifactsError }),
-          ...(delivered.artifactsNote === undefined
-            ? {}
-            : { artifactsNote: delivered.artifactsNote }),
           ...waitNext(
             listed.length > 0,
             children.some((run) => (awaiting.get(run.id)?.length ?? 0) > 0)
@@ -1216,10 +1206,9 @@ export class SubagentCoordinator {
   }
 
   /**
-   * Copy what each finished child wrote under `out/` into the parent's sandbox, once, and install
-   * the artifacts the children wrote in its `$SIXB_ARTIFACTS`, as the parent's own. A result holds at
-   * most the attachment limits of new files, a child's whole or not at all; a child that does not
-   * fit, or whose files cannot be copied, says so, and its files come with a later wait.
+   * Copy what each finished child wrote under `out/` into the parent's sandbox, once. A result holds
+   * at most the attachment limits of new files, a child's whole or not at all; a child that does
+   * not fit, or whose files cannot be copied, says so, and its files come with a later wait.
    */
   private async deliverFiles(
     children: readonly SubagentRunRecord[],
@@ -1227,8 +1216,6 @@ export class SubagentCoordinator {
   ): Promise<{
     readonly byChild: ReadonlyMap<string, ChildFiles>
     readonly attached: readonly InstalledChildFile[]
-    readonly artifactsError?: string
-    readonly artifactsNote?: string
   }> {
     const byChild = new Map<string, ChildFiles>()
     const attached: InstalledChildFile[] = []
@@ -1290,23 +1277,7 @@ export class SubagentCoordinator {
       }
     }
 
-    let artifactsError: string | undefined
-    let artifactsNote: string | undefined
-    try {
-      const folders = (await this.#runFiles?.installTurnArtifacts(signal)) ?? []
-      if (folders.length > 0) {
-        artifactsNote = `What these children wrote is installed in $SIXB_ARTIFACTS and written into the folders you published those artifacts from: ${folders.join(", ")}. Update from them as they are now.`
-      }
-    } catch (error) {
-      if (signal.aborted) throw error
-      artifactsError = `What these children wrote could not all be installed in $SIXB_ARTIFACTS (${errorMessage(error)}). The addresses in their answers still work.`
-    }
-    return {
-      byChild,
-      attached,
-      ...(artifactsError === undefined ? {} : { artifactsError }),
-      ...(artifactsNote === undefined ? {} : { artifactsNote }),
-    }
+    return { byChild, attached }
   }
 
   /** Whether the turn lends its children its workspace: never before its environment started. */

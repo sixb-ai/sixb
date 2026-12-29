@@ -1,3 +1,5 @@
+import { type ArtifactTheme, type ArtifactThemeMode, artifactThemeModes } from "../theme"
+
 const FONTS = {
   "--font-sans":
     '"SF Pro Text", "SF Pro Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif',
@@ -8,8 +10,8 @@ const FONTS = {
 /**
  * Sixb's default theme, light and dark: the values `@sixb/ui`'s globals.css gives the tokens the
  * app sends into a frame, which an artifact's theme may set. The kit starts from the light one
- * until the app's arrive, and the layout check measures a deck in both, since a deck follows the
- * app's mode and the project's own theme is out of the sandbox's reach.
+ * until the app's arrive, and a page opened with no app around it, to check it or to picture it,
+ * is given both.
  */
 export const FRAME_DEFAULT_THEMES = {
   light: {
@@ -62,6 +64,27 @@ export const FRAME_DEFAULT_THEMES = {
 } as const
 
 const LIGHT = FRAME_DEFAULT_THEMES.light.tokens
+
+/** What a frame is sent to draw in a mode: whether it is dark, and the value of each token. */
+export interface FrameTheme {
+  readonly dark: boolean
+  readonly tokens: Readonly<Record<string, string>>
+}
+
+/**
+ * The themes a reader sees a version in, first the one it is pictured in: light and dark, or only
+ * the mode its `theme.json` pins, each with the version's tokens over Sixb's.
+ */
+export function frameThemes(
+  theme: ArtifactTheme | undefined
+): Readonly<Partial<Record<ArtifactThemeMode, FrameTheme>>> {
+  return Object.fromEntries(
+    artifactThemeModes(theme).map((mode) => {
+      const base = FRAME_DEFAULT_THEMES[mode]
+      return [mode, { ...base, tokens: { ...base.tokens, ...theme?.tokens } }]
+    })
+  )
+}
 
 /**
  * What every frame's kit starts from: the theme's tokens, with the light defaults until the app's

@@ -216,11 +216,8 @@ export {
   afterAgentRunFinished,
   repairAgentInboxes,
 } from "./run-after-finish"
-export type {
-  AgentRunArtifactPublish,
-  AgentRunArtifacts,
-} from "./run-artifacts"
-export { agentRunArtifacts } from "./run-artifacts"
+export type { AgentRunArtifactPublish } from "./run-artifacts"
+export { publishRunArtifact } from "./run-artifacts"
 export {
   AgentExecutionLostError,
   AgentRunRefusedError,

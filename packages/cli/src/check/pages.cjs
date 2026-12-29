@@ -1,58 +1,40 @@
-// The Agent's layout check, run in the sandbox by publish_artifact: it serves a deck, a page, or a
-// canvas's boards as the API serves its frame, with the kit and the runtime, and opens them in the
-// sandbox's headless Chromium. A deck shows at 1280×720 with each slide filling the page, and every
-// slide is measured in each of its themes with the layout probe and screenshot in the first. A page
-// loads at 1280px and at a phone's 390px, is measured whole in each theme, its top 4000px, and
-// screenshot at each width. A canvas's boards load each at its own size, four at a time, measured
-// in each theme as a page is and screenshot in the first as boards/<id>.png; the pictures readers
-// see are the render worker's to take. With overview.html, the whole canvas as it opens is
-// screenshot as overview.png. A designed document loads as one sheet
-// at its paper's width, and is measured whole, as a page is, but not for what only a screen has,
-// small text and small controls; without paper, that sheet is screenshot as document.png. It is
-// measured the same way at a phone's 390px, as the app shows it there, and screenshot as
-// phone.png. With paper, it is then cut into its pages, each checked for what runs past its edge,
-// and screenshot as page-NN.png. It writes one line of JSON:
+// Looks at a version as its reader sees it, in a headless browser: `sixb artifacts check` runs it.
+//
+//   node pages.cjs <job.json>
+//
+// The job holds where the version's frame is served, how it is laid out, the themes to send it, the
+// probe that measures a page, the folder its pictures go to, and the time the check has.
+//
+// A deck shows at 1280×720 with each slide filling the page, and every slide is measured in each
+// theme and pictured in the first. A page loads at 1280px and at a phone's 390px, is measured in
+// each theme, its top 4000px, and pictured at each width. A canvas's boards load each at its own
+// size, four at a time, measured as a page is and pictured as boards/<id>.png; then the whole canvas
+// as it opens is pictured as overview.png. A designed document loads as one sheet at its paper's
+// width, and is measured whole, but not for what only a screen has, small text and small controls;
+// without paper, that sheet is pictured as document.png. It is measured the same way at a phone's
+// 390px, as the app shows it there, and pictured as phone.png. With paper, it is then cut into its
+// pages, each checked for what runs past its edge, and pictured as page-NN.png.
+//
+// It writes one line of JSON:
 // { layout, slides, pages?, problems, errors, screenshots, oversized, stalls, overview?, stopped? }
-// or
-// { skipped }.
+// or { skipped }.
 //
-//   node check.cjs <directory> <output directory> <library directory> <deadline in ms> <layout>
-//
-// The library holds what the worker installs beside this script: deck.css, page.css,
-// document.css, runtime.js, probe.js. The output directory holds entries.json, each page the check opens by its path, with
-// the kit and runtime in it; boards.json, a canvas's boards and their sizes; overview.html and
-// overview.json, a canvas's page of itself and the window it opens in; files.json,
-// the paths the version publishes: only those are served, since the reader gets only those; and
-// themes.json, the themes the reader sees it in: Sixb's light and dark, or the mode its
-// theme.json pins, with its tokens; and queries.json, the version's queries by name with the
-// status each is served with, its answer in queries/<name>.json: the page reads them at
-// __sixb/queries/<name>.json, as the runtime does with no app around it.
-//
-// A deck or a page can stop answering, with a script that never yields or a font that never
-// loads, and a browser outlives a node that is killed. So every wait on the page is bounded, and
-// when one runs out, or the deadline passes, the check reports what it found so far and exits:
-// Playwright kills the browser it launched when node exits.
+// A page can stop answering, with a script that never yields or a font that never loads. So every
+// wait on it is bounded, and when one runs out, or the deadline passes, the check reports what it
+// found so far and exits: Playwright kills the browser it launched when node exits.
 "use strict"
 
-const http = require("node:http")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
+const { launchBrowser, report } = require("./browser.cjs")
 
-const [deck, out, lib, deadline, layout = "deck"] = process.argv.slice(2)
-const DEADLINE_MS = Number(deadline) || 100_000
+const job = JSON.parse(fs.readFileSync(process.argv[2], "utf8"))
+const { layout, url, entry, out, probe, themes, deadlineMs } = job
+
 /** The most one step waits on the page: its fonts, a slide's measure, a screenshot. */
 const STEP_MS = 10_000
 const PROTOCOL = "sixb-frame/1"
-/** The frame's own files, served from the library as the API serves them beside a version's. */
-const FRAME_FILES = new Set([
-  "/__sixb/deck.css",
-  "/__sixb/page.css",
-  "/__sixb/document.css",
-  "/__sixb/runtime.js",
-])
-/** Where the runtime reads a query when it is opened on its own. */
-const QUERY_PATH = /^\/__sixb\/queries\/([a-z0-9][a-z0-9-]{0,63})\.json$/
 /** A phone's screen, where pages and designed documents are checked too. */
 const PHONE = { name: "phone", width: 390, height: 844 }
 /** The widths a page is checked at: a laptop's, and a phone's. */
@@ -64,24 +46,6 @@ const DOCUMENT_HEIGHT = 16_000
 const MAX_PAGES = 40
 /** What the probe judges of a screen, which paper does not have. */
 const SCREEN_ONLY = new Set(["small_text", "small_target"])
-const TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".avif": "image/avif",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-}
 
 /**
  * How large a board's page draws, in CSS pixels: its document's scroll size, or its largest
@@ -111,7 +75,7 @@ const PAGE_OPTIONS = {
   deviceScaleFactor: 1,
   reducedMotion: "reduce",
 }
-const NOUN = { canvas: "the canvas", page: "the page", document: "the document" }[layout] ?? "the deck"
+const NOUN = `the ${layout}`
 
 /** What the check has found so far, which a check that stops early reports. */
 const found = {
@@ -120,9 +84,9 @@ const found = {
   problems: [],
   errors: [],
   screenshots: [],
-  // A canvas's: the boards that stopped answering, and the whole canvas as it opens.
   // A canvas's boards whose page draws larger than the board shows.
   oversized: [],
+  // A canvas's boards that stopped answering, which the check went on without.
   stalls: [],
   overview: undefined,
 }
@@ -140,14 +104,6 @@ const findings = () => ({
 })
 const shotBoard = (file) => path.basename(file, ".png")
 
-let reported = false
-/** Writes the report, then exits once it is written. */
-function report(result, code = 0) {
-  if (reported) return process.exit(code)
-  reported = true
-  process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(code))
-}
-
 class Stalled extends Error {}
 
 /** `promise`, or a {@link Stalled} naming `what` once it has taken `ms`. */
@@ -164,18 +120,6 @@ function within(what, promise, ms = STEP_MS) {
   ]).finally(() => clearTimeout(timer))
 }
 
-function loadPlaywright() {
-  for (const candidate of [process.env.SIXB_PLAYWRIGHT, "/opt/sixb/js/node_modules/playwright"]) {
-    if (!candidate) continue
-    try {
-      return require(candidate)
-    } catch {
-      // The next candidate, then none.
-    }
-  }
-  return null
-}
-
 /** A stall: a bound of the check's, or one of Playwright's, ran out. */
 function isStall(error) {
   return error instanceof Stalled || error?.name === "TimeoutError"
@@ -187,15 +131,12 @@ function isStall(error) {
  */
 function openTab(page, stepOf) {
   const { errors } = found
-  // What failed to load since the page last loaded: a picture of it would show it broken.
-  const failures = []
-  const failed = (message) => {
-    errors.push(message)
-    failures.push(message)
-  }
+  const failed = (message) => errors.push(message)
   page.on("pageerror", (error) => errors.push(error.message))
   // A file that fails names itself; Chromium's console line for it does not.
-  const local = (url) => url.replace(/^http:\/\/127\.0\.0\.1:\d+\//, "")
+  const local = (address) => address.replace(url, "")
+  // The command serves the version's queries, and says itself which failed.
+  const isQuery = (address) => local(address).startsWith("__sixb/queries/")
   page.on("console", (message) => {
     if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
       errors.push(message.text())
@@ -203,16 +144,15 @@ function openTab(page, stepOf) {
   })
   page.on("requestfailed", (request) => failed(`${local(request.url())} did not load`))
   page.on("response", (response) => {
-    if (response.status() >= 400) {
+    if (response.status() >= 400 && !isQuery(response.url())) {
       failed(`${local(response.url())} did not load (${response.status()})`)
     }
   })
 
   // A font or a library from a CDN may be out of reach; the entry is measured as it loaded.
-  const load = async (url) => {
-    failures.length = 0
+  const load = async (path) => {
     await page
-      .goto(url, { waitUntil: "load", timeout: 15_000 })
+      .goto(`${url}${path}`, { waitUntil: "load", timeout: 15_000 })
       .catch((error) => failed(`${NOUN} did not finish loading: ${error.message}`))
     // Each theme is measured as it settles, not on its way there.
     await within(
@@ -237,17 +177,17 @@ function openTab(page, stepOf) {
         { protocol: PROTOCOL, method, params }
       )
     )
-  return { page, load, settle, send, failures }
+  return { page, load, settle, send }
 }
 
 /**
  * A canvas's boards, each at its own size in each theme, a few at once. Each lane is a browser
  * context of its own, so a board that stops answering costs only its lane, which goes on in a new
- * one. A board's first theme is screenshot as boards/<id>.png. Then the whole canvas as it opens,
- * when overview.html says how. Returns whether a board stalled.
+ * one. A board's first theme is screenshot as boards/<id>.png. Then the whole canvas as it opens.
+ * Returns whether a board stalled.
  */
-async function checkCanvas(browser, port, probe, themes) {
-  const boards = JSON.parse(fs.readFileSync(path.join(out, "boards.json"), "utf8"))
+async function checkCanvas(browser) {
+  const { boards } = job
   boardOrder = new Map(boards.map((board, index) => [board.id, index]))
   fs.mkdirSync(path.join(out, "boards"), { recursive: true })
 
@@ -265,7 +205,7 @@ async function checkCanvas(browser, port, probe, themes) {
   const checkBoard = async (tab, board) => {
     tab.at(`board '${board.id}'`)
     await tab.page.setViewportSize({ width: board.w, height: Math.min(board.h, PAGE_HEIGHT) })
-    await tab.load(`http://127.0.0.1:${port}/${board.file.split("/").map(encodeURIComponent).join("/")}`)
+    await tab.load(board.file.split("/").map(encodeURIComponent).join("/"))
 
     for (const [index, name] of names.entries()) {
       const step = tab.at(`board '${board.id}' in ${name} mode`)
@@ -311,91 +251,41 @@ async function checkCanvas(browser, port, probe, themes) {
 }
 
 /**
- * overview.html, the whole canvas as the app opens it with each board its picture, screenshot
- * as overview.png at the size overview.json gives. One that fails leaves the check as it is.
+ * The whole canvas as the app opens it, with each board its picture, screenshot as overview.png.
+ * One that fails leaves the check as it is.
  */
 async function overview(browser) {
-  const html = path.join(out, "overview.html")
-  if (!fs.existsSync(html)) return
+  if (!job.overview) return
 
-  const viewport = JSON.parse(fs.readFileSync(path.join(out, "overview.json"), "utf8"))
+  const { html, width, height } = job.overview
+  const source = path.join(out, "overview.html")
+  fs.writeFileSync(source, html)
   let context
   try {
-    context = await within("the overview", browser.newContext({ viewport, deviceScaleFactor: 1 }))
+    const options = { viewport: { width, height }, deviceScaleFactor: 1 }
+    context = await within("the overview", browser.newContext(options))
     const page = await within("the overview", context.newPage())
-    await page.goto(pathToFileURL(html).href, { waitUntil: "load", timeout: 15_000 })
+    await page.goto(pathToFileURL(source).href, { waitUntil: "load", timeout: 15_000 })
     const file = path.join(out, "overview.png")
     await page.screenshot({ path: file, timeout: STEP_MS })
     found.overview = file
   } catch {
-    // Without its overview, the Agent still has each board's screenshot.
+    // Without it, there is still each board's picture.
   } finally {
+    fs.rmSync(source, { force: true })
     if (context) await within("the browser", context.close(), 5_000).catch(() => {})
   }
 }
 
-function serve() {
-  // Each page the check opens, with the kit and the runtime in it, by its path in the version.
-  const entries = JSON.parse(fs.readFileSync(path.join(out, "entries.json"), "utf8"))
-  const published = new Set(JSON.parse(fs.readFileSync(path.join(out, "files.json"), "utf8")))
-  const queries = fs.existsSync(path.join(out, "queries.json"))
-    ? JSON.parse(fs.readFileSync(path.join(out, "queries.json"), "utf8"))
-    : {}
-  const root = path.resolve(deck)
-  const server = http.createServer((request, response) => {
-    const pathname = decodeURIComponent(new URL(request.url, "http://deck").pathname)
-    let body = null
-    let file = null
-    let status = 200
-    if (pathname === "/favicon.ico") {
-      response.writeHead(204).end()
-      return
-    }
-    const entry = entries[pathname === "/" ? "index.html" : pathname.slice(1)]
-    const query = QUERY_PATH.exec(pathname)?.[1]
-    if (entry) file = path.join(out, entry)
-    else if (FRAME_FILES.has(pathname)) file = path.join(lib, pathname.slice("/__sixb/".length))
-    else if (query && Object.hasOwn(queries, query)) {
-      file = path.join(out, "queries", `${query}.json`)
-      status = queries[query]
-    } else if (published.has(pathname.slice(1))) file = path.join(root, pathname.slice(1))
-    try {
-      if (file) body = fs.readFileSync(file)
-    } catch {
-      body = null
-    }
-    if (body === null) {
-      response.writeHead(404).end()
-      return
-    }
-    const type = TYPES[path.extname(file).toLowerCase()]
-    response.writeHead(status, type ? { "content-type": type } : {}).end(body)
-  })
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)))
-}
-
 async function main() {
-  const playwright = loadPlaywright()
-  if (!playwright) return { skipped: "no_browser" }
-  const probe = fs.readFileSync(path.join(lib, "probe.js"), "utf8")
-  const themes = JSON.parse(fs.readFileSync(path.join(out, "themes.json"), "utf8"))
-  const server = await serve()
-  let browser
-  try {
-    browser = await playwright.chromium.launch({
-      headless: true,
-      ...(process.env.SIXB_CHROMIUM ? { executablePath: process.env.SIXB_CHROMIUM } : {}),
-    })
-  } catch (error) {
-    server.close()
-    return { skipped: "no_browser", detail: String(error?.message ?? error).slice(0, 300) }
-  }
+  const browser = await launchBrowser()
+  if (!browser) return { skipped: "no_browser" }
+
   let step = NOUN
   let stalled = false
-  const { port } = server.address()
   try {
     if (layout === "canvas") {
-      stalled = await checkCanvas(browser, port, probe, themes)
+      stalled = await checkCanvas(browser)
       return findings()
     }
     const { page, load, settle, send } = openTab(
@@ -404,14 +294,14 @@ async function main() {
     )
     const { problems, screenshots } = found
     if (layout === "document") {
-      await checkDocument({ page, load, settle, send }, port, probe, themes, (next) => (step = next))
+      await checkDocument({ page, load, settle, send }, (next) => (step = next))
       return findings()
     }
     if (layout === "page") {
       for (const view of VIEWS) {
         step = `the page at ${view.width}px`
         await page.setViewportSize({ width: view.width, height: view.height })
-        await load(`http://127.0.0.1:${port}/index.html`)
+        await load(entry)
         for (const [index, name] of Object.keys(themes).entries()) {
           step = `the page at ${view.width}px in ${name} mode`
           await send("theme", themes[name])
@@ -439,7 +329,7 @@ async function main() {
       }
       return findings()
     }
-    await load(`http://127.0.0.1:${port}/index.html#sixb-fill`)
+    await load(`${entry}#sixb-fill`)
     found.slides = await within(
       step,
       page.evaluate(() => document.querySelectorAll("section.slide").length)
@@ -482,7 +372,6 @@ async function main() {
   } finally {
     // A page that stalled may not let its browser close; exiting kills it.
     if (!stalled) await within("the browser", browser.close(), 5_000).catch(() => {})
-    server.close()
   }
 }
 
@@ -491,12 +380,12 @@ async function main() {
  * cut, then, with paper, as its pages, each checked for what runs past its edge and screenshot. In
  * the first theme: the paper is white in any.
  */
-async function checkDocument({ page, load, settle, send }, port, probe, themes, at) {
+async function checkDocument({ page, load, settle, send }, at) {
   const { problems, screenshots } = found
   const theme = Object.keys(themes)[0]
   at(NOUN)
   await page.setViewportSize({ width: 1280, height: 900 })
-  await load(`http://127.0.0.1:${port}/document.html`)
+  await load(entry)
   const paper = await within(
     NOUN,
     page.evaluate(() =>
@@ -544,7 +433,7 @@ async function checkDocument({ page, load, settle, send }, port, probe, themes, 
 
   at(`${NOUN}'s pages`)
   await page.setViewportSize({ width, height: 1200 })
-  await load(`http://127.0.0.1:${port}/document.html?pages#sixb-pages`)
+  await load(`${entry}?pages#sixb-pages`)
   await send("theme", themes[theme])
   await page.waitForSelector("html[data-sixb-pages]", { timeout: STEP_MS })
   await settle()
@@ -756,12 +645,9 @@ setTimeout(
   () =>
     report({
       ...findings(),
-      stopped: `the check took longer than ${Math.round(DEADLINE_MS / 1000)} seconds`,
+      stopped: `the check took longer than ${Math.round(deadlineMs / 1000)} seconds`,
     }),
-  DEADLINE_MS
+  deadlineMs
 ).unref()
 
-main().then(
-  (result) => report(result),
-  (error) => report({ failed: String(error?.stack ?? error).slice(0, 1000) }, 1)
-)
+main().then(report, (error) => report({ failed: String(error?.stack ?? error).slice(0, 1000) }))

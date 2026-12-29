@@ -34,21 +34,24 @@ go beside each picture.
 
 ## Publish
 
-1. Write the artifact's files in a working directory, such as `work/q3-review/`.
-2. Call `publish_artifact` with that directory (or one file), the kind, and a title:
+1. Write the artifact's files in a folder of its own, such as `work/q3-review/`.
+2. Publish the folder with `sixb`, in `bash`:
 
-   ```text
-   publish_artifact({ path: "work/q3-review", kind: "document", title: "Q3 operations review" })
-   → Published "Q3 operations review" as artifact art_k3m9q2x7tp, version 1 at revision 1.
+   ```bash
+   sixb artifacts publish work/q3-review --kind document --title "Q3 operations review"
    ```
 
-3. If it refuses, nothing was published. Fix what the message names and publish again. If you
-   cannot, tell the user the deliverable could not be published; never describe it as ready.
-4. Fix what each warning names and update the artifact when it matters to the reader. A
-   deck also comes back with a screenshot of each slide, a page with one at a laptop's width and
-   one at a phone's, a designed document with one of each page, a canvas with one of each
-   board, and a video with a contact sheet of its scenes: look at them (`slides.md`, `page.md`,
-   `document.md`, `canvas.md`, `video.md`, Check).
+   ```json
+   {"id":"art_k3m9q2x7tp","address":"artifact:art_k3m9q2x7tp","kind":"document",
+    "title":"Q3 operations review","version":1,"revision":1,"created":true,"warnings":[]}
+   ```
+
+3. An error means nothing was published. Fix what it names and publish again. If you cannot, tell
+   the user the deliverable could not be published; never describe it as ready.
+4. A deck, a page, a designed document, a canvas and a video are then opened in a browser and
+   pictured: `check.pictures` is the folder and `check.look` says what each picture is. Look at them
+   with `read` (Check, in the kind's guide). Fix what you see and what the `warnings` name, and
+   publish the folder again.
 5. In the reply, say in a sentence or two what you published and what stands out. Do not paste
    its content, a path, or its id as text: the user sees the artifact. To show a chart or a range
    of it in place, use its address (`references.md`). A figure you cite from live data is the one
@@ -59,62 +62,50 @@ go beside each picture.
 
 ## Revise
 
-Your changes go to the artifact's current version, which stays open: each publish with its `id`
-replaces it. Only the user creates a version, which freezes it; your next update then opens a new
-one, and the created version stays as it was.
-
-The artifacts this conversation shares are listed in `$SIXB_ARTIFACTS`, each with its current
-version installed under `$SIXB_ARTIFACTS_DIR/<id>/`, including one you published moments ago. An
-`<artifact_context>` in the user's message names the artifact they have open: when it is not
-listed, call `open_artifact` with its id, as below. To change one, start from that copy, not from
-an older working copy:
+The folder remembers its artifact: edit its files and publish it again, without a kind or an id.
+Pass `--kind` again only for a different deliverable, from another folder.
 
 ```bash
-rm -rf work/q3-review && cp -r "$SIXB_ARTIFACTS_DIR/art_k3m9q2x7tp" work/q3-review
+sixb artifacts publish work/q3-review
 ```
 
-Edit the copy, then update the artifact from it:
+To change an artifact you have no folder of, or that was changed since you published it, pull it
+first. An `<artifact_context>` in the user's message names the artifact they have open; this lists
+those the conversation shares:
 
-```text
-publish_artifact({ id: "art_k3m9q2x7tp", path: "work/q3-review", title: "Q3 operations review" })
-→ Updated "Q3 operations review": artifact art_k3m9q2x7tp, version 1 at revision 2.
+```bash
+sixb artifacts list --thread "$SIXB_THREAD_ID"
+sixb artifacts pull art_k3m9q2x7tp work/q3-review
 ```
 
-An entry with `"edited": true` was last written outside this conversation: most often a person's
-edit in the app, such as a sheet's cells or columns, a canvas's notes and layout, or a document's
-blocks, designed or not, but also another conversation or the project's code. Start from it as it is, and keep its changes in yours
-unless the user asks you to undo them; say what you built on when you reply.
+In a new message, pull into the folder before you edit it, even one you published from: the user
+may have edited the artifact in the app. What the pull says matters:
 
-An entry with `"linked": true` can be viewed by anyone with its link, people outside the project
-among them: each update reaches them as you publish it. Before you add something they should not
-read, such as names, figures or notes meant for the team, ask the user.
+- `"edited": true`: it was last written outside this conversation, most often by a person in the
+  app. Start from it as it is, and keep its changes in yours unless the user asks you to undo
+  them; say what you built on when you reply.
+- `"linked": true`: anyone with its link can view it, people outside the project among them, and
+  each publish reaches them. Before you add something they should not read, such as names, figures
+  or notes meant for the team, ask the user.
+- `"access": "read"`: the user may only read it, so you cannot publish it.
 
-When others changed a canvas or a document while you worked, the update merges your changes with
-theirs and writes the merged result into the folder you updated from: keep editing it.
+Your changes go to the artifact's current version, which stays open. Only the user creates a
+version, which freezes it: your next publish then opens a new one, and theirs stays as it was.
 
-If another kind of artifact changes while you work, the update refuses rather than write
-over what it never saw, says who changed it, and installs it in place of your copy and in the
-folder you published it from. What your sub-agents wrote reaches both the same way. Start again from that copy,
-keep its changes, make yours again, and update it.
-
-An entry without a `directory` is not installed: the conversation's artifacts were too large to
-install together, or its files could not be read. Rebuild it in a working directory with the paths
-in its `files`, then update it. An update keeps the artifact's kind; the title may change. Leave
-out `id`, and pass a `kind`, only for a different deliverable.
+When someone else changed a document, a canvas or a video while you worked, publishing merges your
+changes with theirs (`"merged": true`) and writes the result into your folder: keep editing it.
+Any other kind is refused with `artifact_moved`: pull it into a new folder, make your changes
+again there, and publish that one.
 
 ## Artifacts that objects hold
 
 A project's object can hold an artifact in a property, such as a meeting's kick-off document,
 written `{"type":"artifact","id":"art_k3m9q2x7tp"}`. Whoever reads the object reads it, and whoever
-may edit the object may change it.
+may edit the object may change it: pull it by that id, as above. Publishing it then shares it in
+this conversation.
 
-- To read or revise one that `$SIXB_ARTIFACTS` does not list, call `open_artifact` with its id: it
-  installs its current version under `$SIXB_ARTIFACTS_DIR/<id>/` and publishes nothing. Its entry
-  says `"readOnly": true` when the user may only read it.
-- Revise one the user may change from that copy, as above; your update then shares it in this
-  conversation.
-- To attach one you published to an object, run the project's action that sets the property, with
-  the artifact's id in that shape. Say which object now holds it.
+To attach one you published to an object, run the project's action that sets the property, with the
+artifact's id in that shape. Say which object now holds it.
 
 ## Rules
 

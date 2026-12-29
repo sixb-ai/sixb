@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -20,39 +19,6 @@ let root: string | undefined
 
 afterEach(() => {
   if (root) rmSync(root, { recursive: true, force: true })
-})
-
-describe("installing a conversation's artifacts", () => {
-  // Guard proof: drop the `rm -rf` of the artifacts directory from prepareAgentSandboxApiContext;
-  // the file only the earlier version had is still there.
-  test("leaves nothing an earlier run installed in a persistent workspace", async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), "sixb-artifacts-install-")))
-    const copy = join(root, ".sixb/agent/artifacts/art_0000000001")
-    mkdirSync(copy, { recursive: true })
-    writeFileSync(join(copy, "figure-from-v1.svg"), "<svg/>")
-
-    await prepareAgentSandboxApiContext({
-      sandbox: new LocalBashSandbox(root),
-      contextDirectory: SANDBOX_CONTEXT_DIRECTORY,
-      apiBaseUrl: "http://gateway.invalid",
-      projectId: "artifacts-install",
-      runId: "run_1",
-      skills: [],
-      ontologyFiles: [],
-      artifacts: {
-        manifestJson: JSON.stringify({ artifacts: [] }),
-        files: [
-          {
-            path: ".sixb/agent/artifacts/art_0000000001/document.md",
-            contents: new TextEncoder().encode("# Version 2\n"),
-          },
-        ],
-      },
-    })
-
-    expect(existsSync(join(copy, "figure-from-v1.svg"))).toBe(false)
-    expect(readFileSync(join(copy, "document.md"), "utf8")).toBe("# Version 2\n")
-  })
 })
 
 describe("the run's context directory", () => {
@@ -97,15 +63,6 @@ describe("the run's context directory", () => {
         ],
         manifestJson: JSON.stringify({ attachments: [] }),
       },
-      artifacts: {
-        manifestJson: JSON.stringify({ artifacts: [] }),
-        files: [
-          {
-            path: join(contextDirectory, "artifacts/art_0000000001/document.md"),
-            contents: new TextEncoder().encode("# Q3 review\n"),
-          },
-        ],
-      },
       memory: [{ repo: "user", revision: 0, files: [] }],
     })
 
@@ -118,8 +75,6 @@ describe("the run's context directory", () => {
       BASH_ENV: join(contextDirectory, "context/bash-env"),
       SIXB_ATTACHMENTS: join(contextDirectory, "context/attachments.json"),
       SIXB_ATTACHMENT_DIR: join(contextDirectory, "attachments"),
-      SIXB_ARTIFACTS: join(contextDirectory, "context/artifacts.json"),
-      SIXB_ARTIFACTS_DIR: join(contextDirectory, "artifacts"),
       SIXB_MEMORY_DIR: join(contextDirectory, "memory"),
     })
     for (const path of [
@@ -129,9 +84,7 @@ describe("the run's context directory", () => {
       "lib/sixb.mjs",
       "lib/search.mjs",
       "context/attachments.json",
-      "context/artifacts.json",
       "attachments/message-1/0-terms.md",
-      "artifacts/art_0000000001/document.md",
       "memory/user/MEMORY.md",
     ]) {
       expect(existsSync(join(contextDirectory, path)), path).toBe(true)

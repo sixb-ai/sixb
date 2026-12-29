@@ -154,7 +154,7 @@ export async function prepareArtifactVersion(
   const title = checkTitle(input.title)
   await checkArtifactFiles(context.blobStorage, input.kind, input.files)
   const theme =
-    input.kind === "file" ? undefined : await readTheme(context.blobStorage, input.files)
+    input.kind === "file" ? undefined : await readArtifactTheme(context.blobStorage, input.files)
 
   // The queries first: a live sheet's columns are checked against what its query returns. A
   // document is read first instead: the type it names is where its queries may start, and its
@@ -321,7 +321,7 @@ async function validateKind(
 }
 
 /** The version's `theme.json`, refused when it is not one; none without the file. */
-async function readTheme(
+export async function readArtifactTheme(
   blobStorage: ArtifactBlobStorage,
   files: readonly ArtifactFile[]
 ): Promise<ArtifactTheme | undefined> {

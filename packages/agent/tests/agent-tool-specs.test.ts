@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { defineAgentTool } from "@sixb/core"
 import { type AgentRunWebPlan, agentToolSpec } from "@sixb/core/internal/agents"
 import type { SandboxNetworkPolicy } from "@sixb/core/sandboxes"
-import { OPEN_ARTIFACT_TOOL_SPEC, PUBLISH_ARTIFACT_TOOL_SPEC } from "../src/artifacts/publish-tool"
 import { STOP_TOOL_SPEC, WAIT_TOOL_SPEC } from "../src/tools/background"
 import { BASH_TOOL_SPEC } from "../src/tools/bash"
 import { EDIT_TOOL_SPEC } from "../src/tools/edit"
@@ -42,17 +41,13 @@ describe("agent model tool specifications", () => {
       BASH_TOOL_SPEC,
       WAIT_TOOL_SPEC,
       STOP_TOOL_SPEC,
-      PUBLISH_ARTIFACT_TOOL_SPEC,
-      OPEN_ARTIFACT_TOOL_SPEC,
     ])
   })
 
   // Regression proof: list EDIT_TOOL_SPEC and WRITE_TOOL_SPEC whatever readOnly says; a read-only
   // child then describes tools its environment never gave it.
   test("describes no edit and no write for a read-only child", () => {
-    const names = agentModelToolSpecs([], { publishes: false, readOnly: true }).map(
-      (spec) => spec.name
-    )
+    const names = agentModelToolSpecs([], { readOnly: true }).map((spec) => spec.name)
 
     expect(names).toEqual([
       READ_TOOL_SPEC.name,
@@ -68,9 +63,7 @@ describe("agent model tool specifications", () => {
   // describes a tool it does not have.
   test("describes web_search only when the plan names a search model", () => {
     const names = (web?: AgentRunWebPlan) =>
-      agentModelToolSpecs([], { publishes: false, ...(web ? { web } : {}) }).map(
-        (spec) => spec.name
-      )
+      agentModelToolSpecs([], web ? { web } : {}).map((spec) => spec.name)
 
     expect(names()).not.toContain("web_search")
     expect(names({})).not.toContain("web_search")
@@ -93,7 +86,6 @@ describe("agent model tool specifications", () => {
   test("describes web_fetch with web tools on, unless the sandbox's network is none", () => {
     const fetches = (web?: AgentRunWebPlan, networkPolicy?: SandboxNetworkPolicy) =>
       agentModelToolSpecs([], {
-        publishes: false,
         ...(web ? { web } : {}),
         ...(networkPolicy ? { networkPolicy } : {}),
       }).some((spec) => spec.name === WEB_FETCH_TOOL_SPEC.name)

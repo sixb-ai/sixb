@@ -18,6 +18,7 @@ import {
   cancelAgentRunById,
   cancelWorkflowRun,
   captureActivity,
+  checkArtifactVersion,
   clearArtifactState,
   closeBranchCopy,
   closeBranchPreview,
@@ -282,6 +283,9 @@ import type {
   CaptureActivityData,
   CaptureActivityError,
   CaptureActivityResponse,
+  CheckArtifactVersionData,
+  CheckArtifactVersionError,
+  CheckArtifactVersionResponse,
   ClearArtifactStateData,
   ClearArtifactStateError,
   ClearArtifactStateResponse,
@@ -7529,6 +7533,35 @@ export const createArtifactFrameMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await createArtifactFrame({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Prepare a version to be checked
+ *
+ * What a browser opens to see a version as its reader does: the path of its frame, as POST .../frame issues it, and the themes, boards or scenes to look at. `sixb artifacts check` opens it in a headless browser and reports what a reader would find wrong. A kind the app draws itself has nothing to check: its layout is null.
+ */
+export const checkArtifactVersionMutation = (
+  options?: Partial<Options<CheckArtifactVersionData>>
+): UseMutationOptions<
+  CheckArtifactVersionResponse,
+  CheckArtifactVersionError,
+  Options<CheckArtifactVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CheckArtifactVersionResponse,
+    CheckArtifactVersionError,
+    Options<CheckArtifactVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await checkArtifactVersion({
         ...options,
         ...fnOptions,
         throwOnError: true,

@@ -8,7 +8,11 @@ import {
   type SandboxFactory,
   SixbHost,
 } from "../src"
-import { AgentExecutionLostError, agentRunArtifacts } from "../src/agents"
+import {
+  AgentExecutionLostError,
+  type AgentRunArtifactPublish,
+  publishRunArtifact,
+} from "../src/agents"
 import { announceAgentTurnEnded } from "../src/agents/run-artifacts"
 import { BOARD_PREVIEW_JOB } from "../src/artifacts/canvas-display"
 import { artifactLiveStream } from "../src/artifacts/live/presence"
@@ -19,8 +23,7 @@ import { createTestAgentExecution, createTestSixb, dieLogging } from "../src/tes
 import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
-// The rules a run publishes by, wherever it runs: the session holds them in a worker, and the API
-// for a request with the run's token. The session contract proves each session applies them.
+// The rules a run publishes by: the API holds a request with the run's token to them.
 
 const projectId = "agent-run-artifacts"
 const alice = { type: "user", id: "usr_alice" } as const
@@ -137,12 +140,14 @@ async function setup() {
       },
     },
   })
-  const artifacts = agentRunArtifacts(
-    { projectId, storage, broker: host.broker },
-    started,
-    "exec_bob",
-    async () => runSdk
-  )
+  const artifacts = {
+    publish: (input: AgentRunArtifactPublish) =>
+      publishRunArtifact(
+        { projectId, storage, broker: host.broker },
+        { run: started, executionToken: "exec_bob", sdk: runSdk },
+        input
+      ),
+  }
 
   const document = async (markdown: string) => [
     {
@@ -178,8 +183,36 @@ async function setup() {
   return { deps, host, storage, runSdk, started, artifacts, as, document, canvas, png }
 }
 
+type Setup = Awaited<ReturnType<typeof setup>>
+
+/** A child of the turn, running. */
+async function startChild(storage: Setup["storage"], parent: Setup["started"]) {
+  const childExecution = await createTestAgentExecution(storage, {
+    projectId,
+    runId: "run_bob_child",
+    sourceExecutionId: parent.executionId,
+  })
+  await storage.agents.runs.createSubagent({
+    id: "run_bob_child",
+    projectId,
+    executionId: childExecution,
+    parentRunId: parent.id,
+    parentExecutionToken: "exec_bob",
+    spawnKey: "plan",
+    spec: { model: { provider: "test", modelId: "test-model" }, task: "Plan", toolNames: [] },
+    thread: { id: "thr_bob_child", create: true },
+    trigger: { id: "msg_bob_child", parts: [{ type: "text", text: "Plan" }] },
+    maxActiveChildren: 4,
+  })
+  return storage.agents.runs.start({
+    projectId,
+    id: "run_bob_child",
+    execution: { token: "exec_child", leaseExpiresAt: new Date("2099-01-01") },
+  })
+}
+
 describe("a run's artifacts", () => {
-  // Guard proof: drop `owner` from what AgentRunArtifacts.publish prepares; Bob, who asked for the
+  // Guard proof: drop `owner` from what publishRunArtifact prepares; Bob, who asked for the
   // turn, then owns what it creates in Alice's conversation.
   test("a new artifact belongs to the conversation's owner, authored by the requester", async () => {
     const { artifacts, document } = await setup()
@@ -227,7 +260,6 @@ describe("a run's artifacts", () => {
     })
     expect(opened.version).toMatchObject({ version: 2, revision: 4 })
 
-    expect(await artifacts.updatable(elsewhere.artifact.id)).toBeNull()
     const refused = await artifacts
       .publish({
         artifactId: elsewhere.artifact.id,
@@ -236,28 +268,6 @@ describe("a run's artifacts", () => {
       })
       .catch((error: unknown) => error)
     expect(refused).toMatchObject({ code: "artifact_not_found" })
-  })
-
-  // Guard proof: drop the `updatable` check from `linked`; Alice's notes, which the turn cannot
-  // write, are then named. Drop the link check, and the conversation's other plan is named too.
-  test("names what it may write that anyone with a link may view", async () => {
-    const { artifacts, as, document } = await setup()
-    const create = async (title: string) =>
-      (await artifacts.publish({ kind: "document", title, files: await document(`# ${title}\n`) }))
-        .artifact.id
-    const linked = await create("Plan")
-    const unlinked = await create("Other plan")
-    const elsewhere = (
-      await as(alice).artifacts.create({
-        kind: "document",
-        title: "Notes",
-        files: await document("# Notes\n"),
-      })
-    ).artifact.id
-    await as(alice).artifacts.links.create(linked)
-    await as(alice).artifacts.links.create(elsewhere)
-
-    expect(await artifacts.linked([linked, unlinked, elsewhere])).toEqual([linked])
   })
 
   // Guard proof: drop the holders from publishAccess in createArtifactAccessRule; Bob's turn then
@@ -276,7 +286,6 @@ describe("a run's artifacts", () => {
 
     // Alice, who cannot see briefs, reaches it once Bob's turn writes it in her conversation.
     expect(await as(alice).artifacts.access(artifact.id)).toBe("none")
-    expect(await artifacts.updatable(artifact.id)).toMatchObject({ id: artifact.id })
 
     const revised = await artifacts.publish({
       artifactId: artifact.id,
@@ -357,27 +366,22 @@ describe("a run's artifacts", () => {
         return runSdk.blobs.stat(blobId)
       },
     }
-    const artifacts = agentRunArtifacts(
+    const refused = await publishRunArtifact(
       { projectId, storage, broker: new InMemoryBroker() },
-      started,
-      "exec_bob",
-      async () => ({
-        artifacts: runSdk.artifacts,
-        execution: runSdk.execution,
-        blobs,
-      })
-    )
-
-    const refused = await artifacts
-      .publish({ kind: "document", title: "Plan", files: await document("# Plan\n") })
-      .catch((error: unknown) => error)
+      {
+        run: started,
+        executionToken: "exec_bob",
+        sdk: { artifacts: runSdk.artifacts, execution: runSdk.execution, blobs },
+      },
+      { kind: "document", title: "Plan", files: await document("# Plan\n") }
+    ).catch((error: unknown) => error)
 
     expect(ended).toBe(true)
     expect(refused).toBeInstanceOf(AgentExecutionLostError)
     expect((await storage.artifacts.list({ projectId })).total).toBe(0)
   })
   // Guard proof: write every artifact under the run itself rather than its turn in
-  // `agentRunArtifacts`; the child's write then keeps a second restore point.
+  // `publishRunArtifact`; the child's write then keeps a second restore point.
   test("keeps one restore point per turn, before its first write to an existing artifact", async () => {
     const { storage, started, runSdk, artifacts, as, document } = await setup()
     const plan = await as(alice).artifacts.create({
@@ -399,39 +403,15 @@ describe("a run's artifacts", () => {
       files: await document("# Plan, Bob\n"),
     })
     // A child of Bob's turn, writing into the same conversation.
-    const childExecution = await createTestAgentExecution(storage, {
-      projectId,
-      runId: "run_bob_child",
-      sourceExecutionId: started.executionId,
-    })
-    await storage.agents.runs.createSubagent({
-      id: "run_bob_child",
-      projectId,
-      executionId: childExecution,
-      parentRunId: started.id,
-      parentExecutionToken: "exec_bob",
-      spawnKey: "plan",
-      spec: { model: { provider: "test", modelId: "test-model" }, task: "Plan", toolNames: [] },
-      thread: { id: "thr_bob_child", create: true },
-      trigger: { id: "msg_bob_child", parts: [{ type: "text", text: "Plan" }] },
-      maxActiveChildren: 4,
-    })
-    const startedChild = await storage.agents.runs.start({
-      projectId,
-      id: "run_bob_child",
-      execution: { token: "exec_child", leaseExpiresAt: new Date("2099-01-01") },
-    })
-    const child = agentRunArtifacts(
-      { projectId, storage, broker: new InMemoryBroker() },
-      startedChild,
-      "exec_child",
-      async () => runSdk
-    )
-    await child.publish({
-      artifactId: plan.artifact.id,
-      title: "Plan",
-      files: await document("# Plan, Bob's child\n"),
-    })
+    const startedChild = await startChild(storage, started)
+    const publishAsChild = async (markdown: string) =>
+      publishRunArtifact(
+        { projectId, storage, broker: new InMemoryBroker() },
+        { run: startedChild, executionToken: "exec_child", sdk: runSdk },
+        { artifactId: plan.artifact.id, title: "Plan", files: await document(markdown) }
+      )
+    const byChild = await publishAsChild("# Plan, Bob's child\n")
+    expect(byChild.version.origin).toEqual({ threadId: "thr_alice", runId: "run_bob_child" })
 
     const created = await artifacts.publish({
       kind: "document",
@@ -443,8 +423,7 @@ describe("a run's artifacts", () => {
     expect(
       points.map(({ revision, reason, turnRunId }) => ({ revision, reason, turnRunId }))
     ).toEqual([{ revision: 2, reason: "turn", turnRunId: "run_bob" }])
-    expect(await child.turnWrites()).toEqual(await artifacts.turnWrites())
-    expect(await artifacts.turnWrites()).toEqual(
+    expect(await storage.artifacts.listTurnWrites({ projectId, turnRunId: "run_bob" })).toEqual(
       [
         { artifactId: plan.artifact.id, created: false, revision: 4, writes: 2 },
         { artifactId: created.artifact.id, created: true, revision: 1, writes: 1 },
@@ -452,7 +431,24 @@ describe("a run's artifacts", () => {
     )
   })
 
-  // Guard proof: drop `artifactUpdatedEvents` from AgentRunArtifacts.publish; a reader outside the
+  // Guard proof: drop assertParentActive from the publish transaction, or its cancel check; the
+  // child's version lands after its turn was cancelled.
+  test("a child publishes nothing once its parent's turn was cancelled", async () => {
+    const { storage, started, runSdk, document } = await setup()
+    const child = await startChild(storage, started)
+    await storage.agents.runs.requestCancel({ projectId, id: started.id })
+
+    const refused = await publishRunArtifact(
+      { projectId, storage, broker: new InMemoryBroker() },
+      { run: child, executionToken: "exec_child", sdk: runSdk },
+      { kind: "document", title: "West", files: await document("# West\n") }
+    ).catch((error: unknown) => error)
+
+    expect(refused).toMatchObject({ code: "not_allowed" })
+    expect((await storage.artifacts.list({ projectId })).total).toBe(0)
+  })
+
+  // Guard proof: drop `artifactUpdatedEvents` from publishRunArtifact; a reader outside the
   // conversation never learns that the artifact changed. Log it once the write committed, and the
   // process that dies there has written a version nobody is told of.
   test("tells whoever reads an artifact it writes that it changed", async () => {
@@ -493,7 +489,7 @@ describe("a run's artifacts", () => {
       },
     ])
   })
-  // Guard proof: drop announceAgentBoards from AgentRunArtifacts.publish; the canvas's viewers
+  // Guard proof: drop announceAgentBoards from publishRunArtifact; the canvas's viewers
   // never learn which boards the turn is changing.
   test("tells a canvas's viewers which boards the turn changes, and when the turn ends", async () => {
     const { host, artifacts, canvas, deps } = await setup()

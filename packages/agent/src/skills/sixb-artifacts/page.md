@@ -184,19 +184,19 @@ already reflow; make your own layout do the same.
 
 Publishing refuses a page without `index.html`.
 
-Once a page publishes, Sixb loads it in the sandbox's browser at 1280px and at a phone's 390px, in
-light and in dark mode or in the one mode its `theme.json` pins, and warns about anything past the
-screen's right edge, drawn over other text, or cut off; text under 12px; a control under 24px;
-text under WCAG AA contrast; an image that did not load; or a script error. Each warning names the
-width, the element as CSS names it, and where it is on the page. The result names the screenshots,
-`desktop.png` and `phone.png`, each the page's top 4000px, under `$SIXB_CONTEXT_DIR/checks/`. The page's
-queries run as the user who asked, so the screenshots show their rows; a query that fails for them
-is a warning, and the page is checked with `sixb.query` rejecting.
+Publishing then loads the page in a browser at 1280px and at a phone's 390px, in light and in dark
+mode or in the one mode its `theme.json` pins, and warns about anything past the screen's right
+edge, drawn over other text, or cut off; text under 12px; a control under 24px; text under WCAG AA
+contrast; an image that did not load; or a script error. Each warning names the width, the element
+as CSS names it, and where it is on the page. `check.pictures` is the folder of its screenshots,
+`desktop.png` and `phone.png`, each the page's top 4000px. The page's queries run as the user who
+asked, so the screenshots show their rows; a query that fails for them is a warning, and the page is
+checked with `sixb.query` rejecting.
 
 1. Open both screenshots with `read` and look at them as the reader will: does the page read
    well, and do its numbers make sense?
 2. Fix what the warnings name and what you see, in the page's files.
-3. Update the artifact with `publish_artifact` and its `id`, and check again.
+3. Publish the folder again, and look again.
 
 A script error means the page may show nothing at all: fix it first.
 

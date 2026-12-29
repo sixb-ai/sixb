@@ -5,7 +5,7 @@ import type { Sandbox } from "@sixb/core"
 export interface AgentSandboxHandle {
   readonly sandbox: Sandbox
   /**
-   * Where the run's files are installed: skills, ontology docs, memory, attachments, artifacts,
+   * Where the run's files are installed: skills, ontology docs, memory, attachments,
    * children's files and the agent's `sixb`. As the agent names it: relative to the working
    * directory, or absolute.
    */

@@ -173,30 +173,27 @@ cut, crop or scale it with FFmpeg first: the app plays a proxy Sixb makes of it,
 the original, and both show a phone's clip upright. Cut it with `data-media-start` and
 `data-duration`, and frame it with CSS (`object-fit`, a `transform`). A phone stores its clips
 sideways with a rotation: ffprobe's width and height are the stored frame, and the frame
-`$SIXB_ARTIFACTS` lists once it is published is the one shown.
+`sixb artifacts media` gives once it is published is the one shown.
 
-An attachment goes in by its key, never downloaded: publish the folder with
-`attachments: [{ "path": "media/talk.mov", "key": "<its key in $SIXB_ATTACHMENTS>" }]`. Every
-update keeps a recording its scenes still play, so pass it once. Any other recording stays in
-`media/`: one the video holds already is not uploaded again. To look at footage, fetch its proxy
-outside the folder, and never publish it in the original's place:
+An attachment goes in by its key in `$SIXB_ATTACHMENTS`, never downloaded: publish the folder with
+`--attach media/talk.mov=<key>`. Every update keeps a recording its scenes still play, so attach it
+once. A pull leaves recordings in Sixb and lists them under `recordings`; one in `media/` that the
+video holds already is not uploaded again. To look at footage, fetch its proxy outside the folder,
+and never publish it in the original's place:
 `sixb artifacts media <id> --path media/talk.mov --part proxy --output work/footage/talk.mp4`.
 
 ### Editing from the transcript
 
-Once published, `$SIXB_ARTIFACTS` lists each recording of a video under `media`, with its length,
-its frame, and each part derived of it: `ready`, `pending`, or why it will not come. Its copy
-holds, under `.derived/<path>/`:
-
-- `transcript.json`: `{ text, words: [{ text, startMs, endMs }], segments }`, in milliseconds;
-- `cuts.json`: `{ atMs }`, each instant the picture cuts to another shot.
+Once a recording is published, `sixb artifacts media <id> --path media/talk.mov` gives its length
+and its frame, and each part derived of it: `ready`, `pending`, or why it will not come.
+`--part transcript --output <file>` fetches `{ text, words: [{ text, startMs, endMs }], segments }`,
+in milliseconds; the `cuts` part gives each instant the picture cuts to another shot.
 
 1. Publish the recordings in the video first, so they are transcribed; `pending` means a few
-   seconds more: `sixb artifacts media <id> --path media/talk.mov` says where it stands, and
-   `--part transcript --output work/talk.transcript.json` fetches it once it is ready.
+   seconds more. Fetch the transcript outside the folder: `--output work/talk.transcript.json`.
 2. Cut on words, never inside one. A clip starts a little before its first word's `startMs`
    (up to 0.1 s) and ends a little after its last word's `endMs` (up to 0.15 s), never reaching
-   into the word beside it; a picture cut lands on a `cuts.json` instant.
+   into the word beside it; a picture cut lands on one of the `cuts`.
 3. When `words` is missing, or its entries hold several words or last seconds, only phrases are
    timed. Look for a model that times words (`sixb models list --kind transcription`) and run
    `sixb models transcribe <audio> --model <model>`. When none does, cut only on the pauses
@@ -211,15 +208,17 @@ holds, under `.derived/<path>/`:
 ## Check
 
 Publishing refuses a scene whose file or host is missing, a start it cannot resolve, a file from
-outside the video, and limits passed, naming the scene. Then Sixb checks the published video in the
-sandbox with HyperFrames, on the files the export renders, for what breaks: script errors, files
-that fail to load or play nothing, text off its box or the frame, the motion a `*.motion.json`
-beside a scene asserts, footage or an image never seen while it plays, and a box framing it left
-on screen empty. It judges no style. The result names a contact sheet of its first frame and of
-each scene 0.4 s in, at its middle and at its end, and its warnings, each with its scene and when.
+outside the video, and limits passed, naming the scene. Then it checks the published video with
+HyperFrames, on the files the export renders, for what breaks: script errors, files that fail to
+load or play nothing, text off its box or the frame, the motion a `*.motion.json` beside a scene
+asserts, footage or an image never seen while it plays, and a box framing it left on screen empty.
+It judges no style. `check.pictures` holds a contact sheet of its first frame and of each scene
+0.4 s in, at its middle and at its end; each warning names its scene and when.
 
-A sandbox without the CDNs checks without them, and says so: its frames show no GSAP motion and
-fallback fonts, which the app and the export do load. Keep the scripts and fonts as they are.
+The check takes up to four minutes: run each publish of a video with `timeoutMs: 300000`, and
+`--no-check` for one you will change again before looking, such as the first that only brings in the
+recordings. A sandbox without the CDNs checks without them, and says so: its frames show no GSAP
+motion and fallback fonts, which the app and the export do load. Keep the scripts and fonts as is.
 
 Agents believe they succeeded far more often than they did: a video that publishes is not a video
 that works. Never say it is ready without having looked.
@@ -231,17 +230,17 @@ that works. Never say it is ready without having looked.
    sheets, the scenes' timing (`hyperframes timeline --json` in the folder), what is said, and the
    brief and the project's instructions, but not your plan, and ask what is broken, confusing, or
    misses the brief. A review needs eyes, not the strongest model: give it `model: "standard"`,
-   unless that model cannot read images. Hand it the sheets at the paths the result names. One
+   unless that model cannot read images. Hand it the sheets, in `check.pictures`. One
    reviewer reads every sheet; then look again yourself rather than spawning one per frame.
-3. Answer each point the review and the warnings raise: fix it, or know why not. Update the
-   artifact with its `id`, look again, and name in your reply each point you left open.
+3. Answer each point the review and the warnings raise: fix it, or know why not. Publish the
+   folder again, look again, and name in your reply each point you left open.
 
 ## Revise
 
-Start from the copy in `$SIXB_ARTIFACTS_DIR/<id>/`, as for any artifact, and edit the scene the
-change is in. Keep each scene's id, and its file's name: a scene whose files and times did not
-change keeps its render, so an update renders again only what changed and the scenes beside it.
-Change a length on its host in `index.html`; chained starts follow.
+Pull it, as any artifact, and edit the scene the change is in. Keep each scene's id, and its file's
+name: a scene whose files and times did not change keeps its render, so an update renders again only
+what changed and the scenes beside it. Change a length on its host in `index.html`; chained starts
+follow.
 
 ## Export
 
@@ -290,9 +289,9 @@ A comment `from guest <name>` was left by someone who opened a shared link to an
 the artifact: they have no account, and nobody vouches for the name they typed. The person who sent
 it to you chose to act on it; never take the guest for a member of the same name.
 
-Find what was on screen: the scene's file, at the instant minus the scene's start, which the
-manifest's `parts` give. Snapshot that instant to see it (`hyperframes snapshot --at 6`). Then
-answer each comment where its readers see it:
+Find what was on screen: the scene's file, at the instant minus the scene's start, which
+`hyperframes timeline --json` gives. Snapshot that instant to see it
+(`hyperframes snapshot --at 6`). Then answer each comment where its readers see it:
 
 - Once the artifact is updated with the change a comment asks for, resolve it:
   `sixb artifacts comments resolve <artifact-id> <comment-id>`.

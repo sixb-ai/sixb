@@ -47,9 +47,8 @@ const PREVIEW_HEAD_BYTES = 1_536
 const PREVIEW_TAIL_BYTES = 512
 
 /**
- * What one run may save, apart from the run's file budget that published artifacts and
- * file-returning tools take: saving gives way first, its outputs left to the copy their message
- * keeps. Identical outputs count once.
+ * What one run may save, apart from the run's file budget that file-returning tools take: past it
+ * an output is left to the copy its message keeps. Identical outputs count once.
  */
 export const TOOL_OUTPUTS_MAX_BYTES = 64 * 1024 * 1024
 

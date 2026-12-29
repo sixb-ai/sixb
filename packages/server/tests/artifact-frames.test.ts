@@ -1123,6 +1123,79 @@ describe("a deck's images from other artifacts", () => {
   })
 })
 
+describe("preparing a check", () => {
+  async function prepare({ app }: Fixture, as: Session, artifactId: string) {
+    return app.fetch(
+      new Request(url(`/api/artifacts/${artifactId}/versions/latest/check`), {
+        method: "POST",
+        headers: as.mutationHeaders,
+      })
+    )
+  }
+
+  test("hands over the version's frame and the themes its reader sees it in, to its readers only", async () => {
+    const { published, alice, ...fixture } = await deck()
+    const response = await prepare(fixture, alice, published.artifact.id)
+    expect(response.status).toBe(200)
+    const { revision, check } = await response.json()
+    expect(revision).toBe(1)
+    expect(check).toMatchObject({ layout: "deck", entry: "index.html" })
+    expect(Object.keys(check.themes)).toEqual(["light", "dark"])
+    const entry = await fixture.app.fetch(new Request(url(`${check.frame}index.html`)))
+    expect(await entry.text()).toContain("Q3 review")
+
+    const bob = await session(fixture.storage, "bob")
+    expect((await prepare(fixture, bob, published.artifact.id)).status).toBe(403)
+  })
+
+  test("draws a canvas on the app's surface, in light mode, its theme on its boards alone", async () => {
+    // Reproduce by drawing the whole overview in the canvas's theme: one that pins dark is checked
+    // on a dark surface, which no reader in a light app opens it on.
+    const fixture = createApp()
+    const alice = await session(fixture.storage, "alice")
+    const items = [
+      { id: "welcome", type: "board", file: "welcome.html", x: 0, y: 0, w: 390, h: 844 },
+      { id: "why", type: "note", x: 0, y: 900, w: 280, text: "Ask <why> first" },
+    ]
+    const { artifact } = await publish(fixture, alice, "canvas", [
+      await fixture.put("canvas.json", JSON.stringify({ items }), "application/json"),
+      await fixture.put("welcome.html", "<h1>Welcome</h1>", "text/html"),
+      await fixture.put(
+        "theme.json",
+        JSON.stringify({ mode: "dark", tokens: { "--card": "#101827" } }),
+        "application/json"
+      ),
+    ])
+
+    const { check } = await (await prepare(fixture, alice, artifact.id)).json()
+    expect(check).toMatchObject({
+      layout: "canvas",
+      boards: [{ id: "welcome", file: "welcome.html", w: 390, h: 844 }],
+      overview: { width: 1440, height: 900 },
+    })
+    expect(Object.keys(check.themes)).toEqual(["dark"])
+    expect(check.themes.dark.tokens["--card"]).toBe("#101827")
+
+    const { html } = check.overview
+    const rule = (selector: string) =>
+      html.split("\n").find((line: string) => line.startsWith(`${selector} {`)) ?? ""
+    expect(html).toContain('<img src="boards/welcome.png"')
+    expect(html).toContain("Ask &lt;why&gt; first")
+    expect(rule(":root")).not.toContain("#101827")
+    expect(rule(".surface")).toContain("--card: #101827;")
+  })
+
+  test("has nothing for a kind the app draws itself", async () => {
+    const fixture = createApp()
+    const alice = await session(fixture.storage, "alice")
+    const { artifact } = await publish(fixture, alice, "document", [
+      await fixture.put("document.md", "# Notes\n", "text/markdown"),
+    ])
+    const { check } = await (await prepare(fixture, alice, artifact.id)).json()
+    expect(check).toEqual({ layout: null })
+  })
+})
+
 describe("injecting the kit and the runtime", () => {
   const tag = '<link rel="stylesheet" href="__sixb/deck.css">'
 

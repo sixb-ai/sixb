@@ -24095,6 +24095,10 @@ export type GetArtifactResponses = {
      */
     access: "owner" | "update" | "read"
     /**
+     * Set for whoever may change it when anyone with a link to it may view it: what they write reaches those guests too
+     */
+    linked?: true
+    /**
      * Set for a guest of a link to the artifact, who reads its latest version alone: `versions` holds only that one
      */
     latestOnly?: true
@@ -28522,6 +28526,211 @@ export type CreateArtifactFrameResponses = {
 
 export type CreateArtifactFrameResponse =
   CreateArtifactFrameResponses[keyof CreateArtifactFrameResponses]
+
+export type CheckArtifactVersionData = {
+  body?: never
+  path: {
+    artifactId: string
+    /**
+     * A version number, or "latest"
+     */
+    version: string
+  }
+  query?: never
+  url: "/api/artifacts/{artifactId}/versions/{version}/check"
+}
+
+export type CheckArtifactVersionErrors = {
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+    /**
+     * Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable.
+     */
+    code?: string
+    /**
+     * With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen
+     */
+    latest?: {
+      version: number
+      revision: number
+      author: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      frozenBy?: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+    }
+  }
+}
+
+export type CheckArtifactVersionError = CheckArtifactVersionErrors[keyof CheckArtifactVersionErrors]
+
+export type CheckArtifactVersionResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    version: number
+    revision: number
+    check:
+      | {
+          /**
+           * The app draws this kind itself: nothing to check
+           */
+          layout: "null"
+        }
+      | {
+          layout: "deck" | "page" | "document"
+          /**
+           * The path the version's files are served under, ending in /, for an hour at most
+           */
+          frame: string
+          /**
+           * The themes a reader sees it in, to send its frame; the first is the one to picture
+           */
+          themes: {
+            light: {
+              dark: boolean
+              tokens: {
+                [key: string]: string
+              }
+            }
+            dark: {
+              dark: boolean
+              tokens: {
+                [key: string]: string
+              }
+            }
+          }
+          /**
+           * The page to open under the frame, such as index.html
+           */
+          entry: string
+        }
+      | {
+          layout: "canvas"
+          /**
+           * The path the version's files are served under, ending in /, for an hour at most
+           */
+          frame: string
+          /**
+           * The themes a reader sees it in, to send its frame; the first is the one to picture
+           */
+          themes: {
+            light: {
+              dark: boolean
+              tokens: {
+                [key: string]: string
+              }
+            }
+            dark: {
+              dark: boolean
+              tokens: {
+                [key: string]: string
+              }
+            }
+          }
+          boards: Array<{
+            id: string
+            file: string
+            w: number
+            h: number
+          }>
+          /**
+           * A page of the whole canvas as it opens, each board its picture, boards/<id>.png
+           */
+          overview?: {
+            html: string
+            width: number
+            height: number
+          }
+        }
+      | {
+          layout: "video"
+          /**
+           * The path the version's files are served under, ending in /, for an hour at most
+           */
+          frame: string
+          durationMs: number
+          scenes: Array<{
+            id: string
+            startMs: number
+            durationMs: number
+          }>
+          /**
+           * Each file it plays: at from, under the frame, a recording as its proxy; or why it cannot be checked
+           */
+          files: Array<
+            | {
+                path: string
+                from: string
+              }
+            | {
+                path: string
+                missing: string
+              }
+          >
+        }
+  }
+}
+
+export type CheckArtifactVersionResponse =
+  CheckArtifactVersionResponses[keyof CheckArtifactVersionResponses]
 
 export type GetArtifactVersionData = {
   body?: never

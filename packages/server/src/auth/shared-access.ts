@@ -365,7 +365,7 @@ export class SharedAccessBoundary {
 }
 
 /** A frame's page and a signed download: the token in the path is the credential, on any domain. */
-function carriesItsOwnToken(request: Request): boolean {
+export function carriesItsOwnToken(request: Request): boolean {
   const method = request.method.toUpperCase()
   if (method !== "GET" && method !== "HEAD") return false
   const { pathname } = new URL(request.url)

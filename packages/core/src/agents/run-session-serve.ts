@@ -96,28 +96,6 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   "threads.message": (session, [messageId]) => session.threads.message(messageId as string),
   "threads.messages": (session, [input]) =>
     session.threads.messages(input as Parameters<AgentRunSession["threads"]["messages"]>[0]),
-  "artifacts.list": (session, [input]) =>
-    session.artifacts.list(input as Parameters<AgentRunSession["artifacts"]["list"]>[0]),
-  "artifacts.get": (session, [artifactId]) => session.artifacts.get(artifactId as string),
-  "artifacts.getVersion": (session, args) =>
-    session.artifacts.getVersion(
-      ...(args as Parameters<AgentRunSession["artifacts"]["getVersion"]>)
-    ),
-  "artifacts.listVersions": (session, args) =>
-    session.artifacts.listVersions(
-      ...(args as Parameters<AgentRunSession["artifacts"]["listVersions"]>)
-    ),
-  "artifacts.query": (session, args) =>
-    session.artifacts.query(...(args as Parameters<AgentRunSession["artifacts"]["query"]>)),
-  "artifacts.media": (session, args) =>
-    session.artifacts.media(...(args as Parameters<AgentRunSession["artifacts"]["media"]>)),
-  "artifacts.updatable": (session, [artifactId]) =>
-    session.artifacts.updatable(artifactId as string),
-  "artifacts.linked": (session, [artifactIds]) =>
-    session.artifacts.linked(artifactIds as readonly string[]),
-  "artifacts.publish": (session, [input]) =>
-    session.artifacts.publish(input as Parameters<AgentRunSession["artifacts"]["publish"]>[0]),
-  "artifacts.turnWrites": (session) => session.artifacts.turnWrites(),
   callTool: (session, [call, options], signal) =>
     session.callTool(call as Parameters<AgentRunSession["callTool"]>[0], {
       ...((options ?? {}) as { maxFileBytes?: number; contextDirectory?: string }),

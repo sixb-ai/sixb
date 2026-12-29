@@ -1,4 +1,3 @@
-import { ArtifactRequestError } from "../artifacts/errors"
 import { createSixbError, isSixbError } from "../errors/internal"
 import { ModelProviderError } from "../models/errors"
 import { ModelUsageRecordingError } from "../models/execution/errors"
@@ -104,14 +103,6 @@ export function encodeWireError(error: unknown): WireError {
       callId: error.callId,
     }
   }
-  if (error instanceof ArtifactRequestError) {
-    return {
-      kind: error.name,
-      message: error.message,
-      code: error.code,
-      ...(error.latest === undefined ? {} : { latest: error.latest }),
-    }
-  }
   if (error instanceof AgentStorageError) {
     return { kind: error.name, message: error.message, code: error.code }
   }
@@ -184,12 +175,6 @@ export function decodeWireError(error: WireError): Error {
       return new AgentToolPublicError(error.message)
     case "ModelUsageRecordingError":
       return new ModelUsageRecordingError(error.executionId ?? "", error.callId ?? "")
-    case "ArtifactRequestError":
-      return new ArtifactRequestError(
-        error.code as ConstructorParameters<typeof ArtifactRequestError>[0],
-        error.message,
-        error.latest as ConstructorParameters<typeof ArtifactRequestError>[2]
-      )
     case "AgentStorageError":
       return new AgentStorageError(
         error.code as ConstructorParameters<typeof AgentStorageError>[0],

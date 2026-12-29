@@ -239,7 +239,7 @@ test("a run's admission held by a lock leaves the others alone, and gives up", a
 
 // The pool of `sixb serve agents`, which runs every turn: what one turn's tool searches or edits may
 // last, and the others go on beside it. Reproduce: drop `short` from any of `runConversationTransaction`,
-// `readsFewRuns`, the artifacts' `list`, `withProjectLock`, `admitTurn`, `finishWithRetries` or
+// `readsFewRuns`, `withProjectLock`, `admitTurn`, `finishWithRetries` or
 // `recordAiModelCallAccounting`, and the turn stops there until the lists end.
 test("a turn starts, answers and starts the next beside a tool's search that takes long", async () => {
   const { runs, inbox } = createTestSixb(host).agent
@@ -271,7 +271,6 @@ async function answerNextTurn(threadId: string) {
     const { runs } = createTestSixb(host).agent
     await runs.send({ threadId, text: "And which are paid?", delivery: "queue" })
 
-    await session.artifacts.list({ limit: 10 })
     await session.inbox.takeSteers({ stepIndex: 1 })
 
     const recorded = await session.models.language({ provider: "test", modelId: "test-model" })

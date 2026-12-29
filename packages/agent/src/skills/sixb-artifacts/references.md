@@ -18,16 +18,18 @@ artifact:<id>[@<version>][/<file>][#<part>]
 | `artifact:art_k3m9q2x7tp#methodology` | A document's section |
 | `artifact:art_k3m9q2x7tp#4` | A deck's slide 4 |
 
-Copy addresses from `$SIXB_ARTIFACTS`: each artifact lists its `address` and the `parts` it has,
-each with its addresses written out:
+Copy addresses rather than write them: `parts` lists what an artifact has, each with its address.
 
-- `address` follows the artifact's latest version. Use it in a document, a sheet, or a deck, which
-  you revise as the artifact changes.
-- `pinned`, listed once the user created the version you read, names it, such as
-  `artifact:art_k3m9q2x7tp@2#chart=revenue`. Use it in a reply: a reply's words describe that
-  version, so what it shows must stay that version. An open version has none, since each update
-  replaces it: use `address` in a reply then. Publishing refuses an address pinned to an open
-  version.
+```bash
+sixb artifacts parts art_k3m9q2x7tp
+```
+
+- An address without a version follows the artifact's latest one. Use it in a document, a sheet, or
+  a deck, which you revise as the artifact changes.
+- Once the user created a version, use its pinned addresses in a reply, such as
+  `artifact:art_k3m9q2x7tp@2#chart=revenue`, from `parts <id> --version 2`: a reply's words describe
+  that version, so what it shows must stay that version. An open version is replaced by each
+  publish, so publishing refuses an address pinned to one.
 
 In a Markdown link, write a space as `%20`: `artifact:art_k3m9q2x7tp#Q3%20numbers!A1:D6`.
 

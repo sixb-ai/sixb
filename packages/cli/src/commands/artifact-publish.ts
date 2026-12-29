@@ -1,12 +1,14 @@
-import { mkdir, readdir, stat } from "node:fs/promises"
-import { basename, resolve } from "node:path"
+import { mkdir, readdir, readFile, stat } from "node:fs/promises"
+import { basename, join, resolve } from "node:path"
 import type { ApiClient } from "../api-client"
 import { enumValue, integerInRange, parseCommandArgs } from "../arguments"
 import {
   type ArtifactFolder,
   changedFiles,
+  type FolderFile,
   holdsFile,
   installFiles,
+  isRecording,
   type LocalFile,
   listFolder,
   readArtifactFolder,
@@ -14,13 +16,14 @@ import {
   type VersionFile,
   versionFiles,
 } from "../artifact-folder"
+import { type ArtifactCheck, checkArtifact, checkFailure } from "../check"
 import { CliError, EXIT_API, fail, statusLine, writeJson } from "../output"
 import { uploadFile } from "../upload"
-import { asRecord, idSegment, isFileError } from "./shared"
+import { asRecord, asRecords, idSegment, isFileError, readJson, versionOption } from "./shared"
 
-// `sixb artifacts publish` and `pull`: a folder on this computer as an artifact, and back. The API
-// checks every version whole; these commands send only what changed, and keep the folder in step
-// with what the artifact holds.
+// `sixb artifacts publish`, `pull` and `check`: a folder on this computer as an artifact, back, and
+// what its reader sees. The API validates every version whole; these commands send only what
+// changed, keep the folder in step with what the artifact holds, and look at what was published.
 
 /** The kinds an artifact may be: `ARTIFACT_KINDS` in `@sixb/core`, which a test holds this to. */
 export const ARTIFACT_KINDS = [
@@ -46,6 +49,8 @@ interface ArtifactState {
   readonly title: string
   readonly latestVersion: number
   readonly access?: string
+  /** Whether anyone with a link to it may view it, told to whoever may change it. */
+  readonly linked: boolean
 }
 
 /** What a publish writes: a new artifact, or one from the revision its files were made from. */
@@ -56,18 +61,25 @@ type PublishTarget =
       readonly title: string
       readonly baseRevision: number
       /** The files of that revision, when the folder holds them: those unchanged are not sent. */
-      readonly held: readonly VersionFile[]
+      readonly held: readonly FolderFile[]
     }
 
 /**
  * Publishes a folder or a file: as a new artifact with --kind and --title, or as an update to the
  * artifact the folder holds. The folder then holds what the artifact does, merged when others
- * changed it meanwhile.
+ * changed it meanwhile, and what was published is checked in a browser unless --no-check.
  */
 export async function publishArtifact(api: ApiClient, args: readonly string[]): Promise<void> {
   const { positionals, options } = parseCommandArgs(
     args,
-    { "--kind": "string", "--title": "string", "--id": "string", "--revision": "string" },
+    {
+      "--kind": "string",
+      "--title": "string",
+      "--id": "string",
+      "--revision": "string",
+      "--attach": "strings",
+      "--no-check": "boolean",
+    },
     "artifacts publish",
     1
   )
@@ -87,8 +99,18 @@ export async function publishArtifact(api: ApiClient, args: readonly string[]): 
   const files = folder ? await listFolder(folder) : [await singleFile(source, kindOf(target))]
   if (files.length === 0) fail(`'${source}' holds no files to publish.`)
 
-  const sent = await storeFiles(api, files, "held" in target ? target.held : [])
-  const content = { kind: kindOf(target), title: target.title, files: sent }
+  const paths = new Set(files.map(({ path }) => path))
+  const attached = await attachments(options["--attach"] ?? [], paths)
+  for (const { path } of attached) paths.add(path)
+  const before = "held" in target ? target.held : []
+  const kept = await keptRecordings(files, before, paths)
+
+  const sent = await storeFiles(api, files, before)
+  const content = {
+    kind: kindOf(target),
+    title: target.title,
+    files: [...sent, ...attached, ...kept],
+  }
   const answer = asRecord(
     "artifact" in target
       ? await updateArtifact(api, target, content)
@@ -98,23 +120,129 @@ export async function publishArtifact(api: ApiClient, args: readonly string[]): 
   // It is published by now: what follows never reads as a publish that failed, which would be run
   // again.
   const published = publishedVersion(answer)
-  const merged = answer.merged === true
-  const warnings = Array.isArray(answer.warnings) ? [...answer.warnings] : []
-  if (folder) {
-    const kept = await keepFolder(api, folder, published, sent)
-    if (kept) warnings.push(kept)
-  }
+  const warnings: unknown[] = Array.isArray(answer.warnings) ? [...answer.warnings] : []
+  const holds = folder ? await keepFolder(api, folder, published, sent) : undefined
+  if (holds && "code" in holds) warnings.push(holds)
 
-  return writeJson({
+  const result = {
     id: published.id,
+    address: `artifact:${published.id}`,
     kind: published.kind,
     title: published.title,
     version: published.version,
     revision: published.revision,
     created: !("artifact" in target),
-    ...(merged ? { merged: true } : {}),
-    warnings,
+    ...(answer.merged === true ? { merged: true } : {}),
+  }
+  // Said at once to whoever runs this for its output: the check may outlast their wait for it, and
+  // the result may go to a file or another command.
+  if (!process.stderr.isTTY) process.stderr.write(`${JSON.stringify({ published: result })}\n`)
+  if (options["--no-check"] === true) return writeJson({ ...result, warnings })
+
+  const check = await checkArtifact(api, {
+    id: published.id,
+    version: published.version,
+    ...(folder && holds && "files" in holds
+      ? { recordings: localRecordings(folder, holds.files) }
+      : {}),
+  }).catch(checkFailure)
+  const seen = check?.status === "checked" ? check.warnings : []
+  return writeJson({
+    ...result,
+    ...(check ? { check: checkSummary(check) } : {}),
+    warnings: [...warnings, ...seen],
   })
+}
+
+/** Opens a version in a browser here, and prints what its reader would find wrong. */
+export async function checkPublished(api: ApiClient, args: readonly string[]): Promise<void> {
+  const { positionals, options } = parseCommandArgs(
+    args,
+    { "--version": "string" },
+    "artifacts check",
+    1
+  )
+  const id = positionals[0]?.trim() ?? ""
+  const version = versionOption(options["--version"], "artifacts check")
+
+  const check = await checkArtifact(api, { id, version })
+  if (!check) {
+    return writeJson({ id, status: "skipped", reason: "Sixb draws this kind itself", warnings: [] })
+  }
+  return writeJson({
+    id,
+    ...checkSummary(check),
+    warnings: check.status === "checked" ? check.warnings : [],
+  })
+}
+
+/** A check without its warnings, which are listed with any others. */
+function checkSummary(check: ArtifactCheck) {
+  if (check.status === "skipped") return check
+  const { status, revision, pictures, look } = check
+  return { status, revision, pictures, look }
+}
+
+/** The videos and sounds that are in the folder, by path. */
+function localRecordings(folder: string, files: readonly FolderFile[]): Map<string, string> {
+  const here = files.filter((file) => !file.remote && isRecording(file))
+  return new Map(here.map(({ path }) => [path, join(folder, path)]))
+}
+
+/**
+ * The conversation's files that --attach names, each as `<path>=<key>`: Sixb holds them already, so
+ * a recording of gigabytes joins the artifact without passing through this computer.
+ */
+async function attachments(
+  asked: readonly string[],
+  taken: ReadonlySet<string>
+): Promise<VersionFile[]> {
+  if (asked.length === 0) return []
+
+  const manifest = process.env.SIXB_ATTACHMENTS
+  if (!manifest) fail("--attach is for an Agent's run, whose conversation has attachments.")
+  const listed = asRecords(asRecord(await readJson(manifest)).attachments)
+
+  return asked.map((each) => {
+    const at = each.lastIndexOf("=")
+    const [path, key] = [each.slice(0, at).trim(), each.slice(at + 1).trim()]
+    if (at < 1 || !path || !key) fail(`--attach takes <path>=<key>, not '${each}'.`)
+    if (taken.has(path))
+      fail(`'${path}' is in the folder already: attach '${key}' at another path.`)
+
+    const found = listed.find((attachment) => attachment.key === key)
+    if (!found) {
+      fail(
+        `'${key}' is not an attachment of this conversation.`,
+        "invalid_arguments",
+        "$SIXB_ATTACHMENTS lists each one with its key."
+      )
+    }
+    const [file] = versionFiles([{ path, file: found.fileRef }]) ?? []
+    if (!file) throw unreadable(`the attachment '${key}'`)
+    return file
+  })
+}
+
+/**
+ * The recordings a pulled video left in Sixb that its HTML still names: an update keeps those, and
+ * one no scene names any more goes, as a file deleted from the folder does.
+ */
+async function keptRecordings(
+  files: readonly LocalFile[],
+  held: readonly FolderFile[],
+  taken: ReadonlySet<string>
+): Promise<VersionFile[]> {
+  const remote = held.filter((file) => file.remote && !taken.has(file.path))
+  if (remote.length === 0) return []
+
+  const pages = files.filter(({ path }) => /\.html?$/i.test(path))
+  const html = (await Promise.all(pages.map(({ source }) => readFile(source, "utf8")))).join("\n")
+  const named = (path: string) =>
+    [path, encodeURI(path)].some(
+      (written) => html.includes(written) || html.includes(written.replaceAll("&", "&amp;"))
+    )
+  return remote.filter(({ path }) => named(path)).map(({ path, file }) => ({ path, file }))
 }
 
 /**
@@ -137,26 +265,37 @@ export async function pullArtifact(api: ApiClient, args: readonly string[]): Pro
     await api.get(`/api/artifacts/${idSegment(id)}/versions/${artifact.latestVersion}`)
   )
   const next = { ...folderState({ ...version, kind: artifact.kind }), id: artifact.id }
+  const { threadId } = asRecord(version.origin)
+  const thread = process.env.SIXB_THREAD_ID?.trim()
 
   await mkdir(folder, { recursive: true })
   const progress = statusLine()
+  let holds: ArtifactFolder
   try {
-    await installFiles(api, folder, next, held, (done, total) =>
+    holds = await installFiles(api, folder, next, held, (done, total) =>
       progress.show(`Downloading… ${done} of ${total} files`)
     )
   } finally {
     progress.clear()
   }
 
+  const paths = (remote: boolean) =>
+    holds.files.filter((file) => (file.remote === true) === remote).map(({ path }) => path)
+  const inSixb = paths(true)
   return writeJson({
     id: artifact.id,
+    address: `artifact:${artifact.id}`,
     kind: artifact.kind,
     title: artifact.title,
     version: next.version,
     revision: next.revision,
     access: artifact.access,
+    ...(artifact.linked ? { linked: true } : {}),
+    // Last written outside the conversation that pulls it, most often by a person.
+    ...(thread && threadId !== thread ? { edited: true } : {}),
     folder,
-    files: next.files.map(({ path }) => path),
+    files: paths(false),
+    ...(inSixb.length > 0 ? { recordings: inSixb } : {}),
   })
 }
 
@@ -259,10 +398,9 @@ async function keepFolder(
   folder: string,
   published: PublishedVersion,
   sent: readonly VersionFile[]
-): Promise<{ readonly code: string; readonly message: string } | undefined> {
+): Promise<ArtifactFolder | { readonly code: string; readonly message: string }> {
   try {
-    await installFiles(api, folder, published, sent)
-    return undefined
+    return await installFiles(api, folder, published, sent)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     return {
@@ -298,7 +436,8 @@ async function pulledBefore(
   if (held.id !== id) fail(`'${folder}' holds artifact '${held.id}'. Pull into another folder.`)
 
   const changed = await changedFiles(folder, held)
-  if (changed.length === 0) return held.files
+  const here = held.files.filter(({ remote }) => !remote)
+  if (changed.length === 0) return here
   if (!discard) {
     fail(
       `'${folder}' has changes that are not published: ${changed.join(", ")}.`,
@@ -307,7 +446,7 @@ async function pulledBefore(
     )
   }
   // What is there now, by its path alone: each changed file is fetched again, and an added one goes.
-  const unchanged = held.files.filter(({ path }) => !changed.includes(path))
+  const unchanged = here.filter(({ path }) => !changed.includes(path))
   return [
     ...unchanged,
     ...changed.map((path) => ({ path, file: { digest: "changed", sizeBytes: 0 } })),
@@ -326,6 +465,7 @@ async function readArtifact(api: ApiClient, id: string): Promise<ArtifactState> 
     title,
     latestVersion,
     ...(typeof answer.access === "string" ? { access: answer.access } : {}),
+    linked: answer.linked === true,
   }
 }
 
@@ -374,7 +514,10 @@ async function updateArtifact(
     }
 
     return await api
-      .putJson(route, { ...update, baseFiles: target.held })
+      .putJson(route, {
+        ...update,
+        baseFiles: target.held.map(({ path, file }) => ({ path, file })),
+      })
       .catch((failed: unknown) => {
         const unknown = failed instanceof CliError && failed.body.status === 400
         throw unknown || isMoved(failed) ? movedError(error, target.artifact.id) : failed

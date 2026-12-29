@@ -130,7 +130,6 @@ import {
   type AppendAgentMessageInput,
   type ArtifactRecord,
   type ArtifactStorage,
-  type ArtifactVersionRecord,
   type ConversationAgentRunRecord,
   type RecordAiModelCallInput,
   type SubagentRunRecord,
@@ -147,7 +146,7 @@ import {
 } from "@sixb/core/testing"
 import { createVercelGateway } from "../../../models/vercel-ai-gateway/src"
 import { renderAgentSystemPrompt, renderCurrentTime } from "../../agent/src/agent-prompt"
-import { InstalledArtifacts, installTurnArtifacts } from "../../agent/src/artifacts/materialize"
+
 import { prepareAgentAttachments } from "../../agent/src/attachments"
 import { storeChildOutputs } from "../../agent/src/child-files"
 import { estimateAgentRequestTokens, prepareAgentModel } from "../../agent/src/context-budget"
@@ -333,7 +332,7 @@ function artifactStorageOf(sixb: TestSixb | undefined): ArtifactStorage {
   return artifacts
 }
 
-async function onlyArtifact(sixb: TestSixb | undefined): Promise<ArtifactRecord> {
+async function _onlyArtifact(sixb: TestSixb | undefined): Promise<ArtifactRecord> {
   const { artifacts } = await artifactStorageOf(sixb).list({ projectId: PROJECT_ID })
   const [artifact] = artifacts
   if (!artifact || artifacts.length !== 1) {
@@ -1431,8 +1430,6 @@ class RecordingSandbox implements Sandbox {
           `bashEnv=${env.BASH_ENV ?? ""}`,
           `attachments=${env.SIXB_ATTACHMENTS ?? ""}`,
           `attachmentDir=${env.SIXB_ATTACHMENT_DIR ?? ""}`,
-          `artifacts=${env.SIXB_ARTIFACTS ?? ""}`,
-          `artifactsDir=${env.SIXB_ARTIFACTS_DIR ?? ""}`,
           `token=${env.SIXB_ACCESS_TOKEN ?? ""}`,
         ].join("\n"),
         stderr: "",
@@ -10463,142 +10460,6 @@ describe("AgentWorker", () => {
     )
   })
 
-  test("a child publishes into its parent's thread and answers once; a retry takes it back", async () => {
-    // Removal proofs: drop `publishing` from createSubagentEnvironment, and nothing is published;
-    // build the child's result from every step again, and its narration reaches the parent; drop
-    // installTurnArtifacts from SubagentCoordinator.deliverFiles, and the parent's
-    // $SIXB_ARTIFACTS never lists the child's artifact; write the child's artifact under its own
-    // run rather than its turn in `agentRunArtifacts`, and the child's artifact outlives the retry.
-    let childRunId = ""
-    const parentCalls: LanguageModelRequest[] = []
-    let childCall = 0
-    const childModel = new WorkerTestModel({
-      providerId: "child-provider",
-      modelId: "child-model",
-      stream: async () => {
-        childCall += 1
-        if (childCall === 1) {
-          return stream([
-            { type: "stream-start", warnings: [] },
-            { type: "text-start", id: "narration" },
-            { type: "text-delta", id: "narration", delta: "Let me draft the review first." },
-            { type: "text-end", id: "narration" },
-            {
-              type: "tool-call",
-              toolCallId: "draft",
-              toolName: "bash",
-              input: JSON.stringify({ command: "write-q3-review" }),
-            },
-            finish("tool-calls"),
-          ])
-        }
-        if (childCall === 2) {
-          return toolCallStream("publish", "publish_artifact", {
-            path: "work/q3-review",
-            kind: "document",
-            title: "Q3 review",
-          })
-        }
-        return answerStream("The Q3 review is published.")
-      },
-    })
-    const parentModel = new WorkerTestModel({
-      providerId: "parent-provider",
-      modelId: "parent-model",
-      stream: async (options) => {
-        parentCalls.push(options)
-        if (parentCalls.length === 1) {
-          return toolCallStream("spawn", "spawn_agent", {
-            key: "q3-review",
-            task: "Write the Q3 review and publish it.",
-            model: { provider: childModel.providerId, modelId: childModel.modelId },
-          })
-        }
-        if (parentCalls.length === 2) {
-          return toolCallStream("wait", "wait", { ids: [childRunId] })
-        }
-        if (parentCalls.length === 3) {
-          throw createSixbError("agent.execution_failed", "[test] The provider failed mid-turn.")
-        }
-        return answerStream("Retried.")
-      },
-    })
-    const sandboxes = new RecordingSandboxFactory()
-    const sixb = buildSixb(parentModel, new InMemoryBroker(), sandboxes, {
-      models: { language: [parentModel, childModel] },
-    })
-    attachSixbErrorReporter(sixb, () => {}, null)
-    const storage = agentStorageOf(sixb)
-    const requested = await requestAgent(sixb, { text: "Write the Q3 review." })
-    childRunId = createSubagentRunId(requested.run.id, "q3-review")
-    const worker = new AgentWorker(sixb, workerOptions())
-
-    // wait polls the child every 250ms: drive that with fake time.
-    jest.useFakeTimers()
-    try {
-      await worker.start()
-      const parent = await underFakeTime(
-        () => terminalRun(storage, requested.run.id),
-        "parent of a publishing child terminal"
-      )
-      expect(parent.status).toBe("failed")
-
-      const artifact = await onlyArtifact(sixb)
-      const thread = await storage.threads.getById({
-        projectId: PROJECT_ID,
-        id: requested.run.threadId,
-      })
-      const version = await artifactStorageOf(sixb).getVersion({
-        projectId: PROJECT_ID,
-        artifactId: artifact.id,
-        version: 1,
-      })
-      if (!thread) throw new Error("Expected the thread.")
-      expect(artifact.owner).toEqual(thread.ownerPrincipal)
-      expect(version?.origin).toEqual({ threadId: requested.run.threadId, runId: childRunId })
-      expect(
-        await artifactStorageOf(sixb).listThreadIds({ projectId: PROJECT_ID, id: artifact.id })
-      ).toEqual([requested.run.threadId])
-
-      // The parent reads the child's answer, not how it got there.
-      const child = await storage.runs.getById({ projectId: PROJECT_ID, id: childRunId })
-      expect(child?.kind === "subagent" ? child.result : null).toEqual({
-        text: "The Q3 review is published.",
-      })
-      const waited = JSON.stringify(parentCalls[2]?.messages)
-      expect(waited).toContain("The Q3 review is published.")
-      expect(waited).not.toContain("Let me draft the review first.")
-
-      // Once wait returns, the parent's sandbox holds the child's artifact like its own.
-      const parentSandbox = sandboxes.sandboxes[0]
-      if (!parentSandbox) throw new Error("Expected the parent's sandbox.")
-      const inParent = (path: string) =>
-        new TextDecoder().decode(
-          parentSandbox.files.get(join(parentSandbox.workingDirectory, path))
-        )
-      expect(JSON.parse(inParent(".sixb/agent/context/artifacts.json"))).toMatchObject({
-        artifacts: [
-          {
-            id: artifact.id,
-            version: 1,
-            revision: 1,
-            open: true,
-            directory: `.sixb/agent/artifacts/${artifact.id}`,
-          },
-        ],
-      })
-      expect(inParent(`.sixb/agent/artifacts/${artifact.id}/document.md`)).toBe(Q3_REVIEW_MARKDOWN)
-
-      await createTestSixb(sixb).agent.runs.retry(requested.run.id)
-      expect(
-        await artifactStorageOf(sixb).get({ projectId: PROJECT_ID, id: artifact.id })
-      ).toBeNull()
-    } finally {
-      await stopUnderFakeTime(worker)
-      jest.useRealTimers()
-    }
-  })
-
   test("hands a child files at their paths and gets back what it writes to out/", async () => {
     // Removal proofs: leave `files` out of the child's spec in SubagentCoordinator.admit, and the
     // child's sandbox lacks reports/acme.csv; drop storeChildOutputs from runSubagent, and
@@ -10964,7 +10825,6 @@ describe("AgentWorker", () => {
     sixb: TestSixb,
     options: {
       readonly budget?: AgentFileBudget
-      readonly installTurnArtifacts?: AgentRunFiles["installTurnArtifacts"]
     } = {}
   ) {
     const sandbox = new RecordingSandbox("run-files")
@@ -10972,7 +10832,6 @@ describe("AgentWorker", () => {
       sandbox: async () => ({ sandbox, contextDirectory: SANDBOX_CONTEXT_DIRECTORY }),
       blobStorage: sixb.blobStorage,
       budget: options.budget ?? new AgentFileBudget(),
-      installTurnArtifacts: options.installTurnArtifacts ?? (async () => []),
     }
     return { sandbox, runFiles }
   }
@@ -11079,11 +10938,7 @@ describe("AgentWorker", () => {
       runIds.push(child.runId)
     }
     const [a, b, c, d] = runIds as [string, string, string, string]
-    const { runFiles } = recordingRunFiles(sixb, {
-      installTurnArtifacts: async () => {
-        throw new Error("[SixbAgent] Could not install artifacts art_q3.")
-      },
-    })
+    const { runFiles } = recordingRunFiles(sixb)
     coordinator.attach(runFiles)
     const signal = new AbortController().signal
 
@@ -11114,10 +10969,6 @@ describe("AgentWorker", () => {
     expect(second.results[3]?.filesNote).toBe(
       "Its 30 files did not fit in this result, which holds at most 50 files, 100.0MB in all. Wait for this child again to get them."
     )
-    expect(second.artifactsError).toBe(
-      "What these children wrote could not all be installed in $SIXB_ARTIFACTS (Could not install artifacts art_q3.). The addresses in their answers still work."
-    )
-
     const third = await coordinator.wait({ runIds: [d] }, signal)
     expect(third.files).toHaveLength(30)
   })
@@ -11170,61 +11021,6 @@ describe("AgentWorker", () => {
 
     expect(stored.files.map((file) => file.path)).toEqual(["answer.md"])
     expect(stored).not.toHaveProperty("error")
-  })
-
-  test("installs an artifact the turn's children wrote, whoever wrote it since", async () => {
-    // Removal proof: install only what the latest version's origin names in installTurnArtifacts;
-    // the artifact the child made is not installed once someone else revised it.
-    const sixb = buildSixb(answerModel())
-    const sandbox = new RecordingSandbox("artifacts")
-    const bytes = new TextEncoder().encode(Q3_REVIEW_MARKDOWN)
-    const fileRef = await sixb.blobStorage.put({ body: bytes, fileName: "document.md" })
-    const latest = {
-      artifactId: "art_q3",
-      version: 1,
-      revision: 4,
-      title: "Q3 review",
-      files: [{ path: "document.md", file: fileRef }],
-      entry: "document.md",
-      outline: { kind: "document", headings: [] },
-      origin: { threadId: "thread", runId: "someone-else" },
-    } as unknown as ArtifactVersionRecord
-    const artifact = {
-      id: "art_q3",
-      kind: "document",
-      latestVersion: 1,
-      revision: 4,
-    } as unknown as ArtifactRecord
-    const installed = new InstalledArtifacts(
-      {
-        directory: ".sixb/agent/artifacts",
-        manifestPath: ".sixb/agent/context/artifacts.json",
-        maxBytes: 1_000_000,
-        blobStorage: sixb.blobStorage,
-        artifacts: { media: async () => null },
-      },
-      [],
-      new Map(),
-      []
-    )
-
-    // The child created it at revision 1 and left it at 3; another conversation wrote it since.
-    await installTurnArtifacts({
-      installed,
-      artifacts: {
-        list: async () => [artifact],
-        turnWrites: async () => [{ artifactId: "art_q3", created: true, revision: 3, writes: 2 }],
-        getVersion: async () => latest,
-      },
-      blobStorage: sixb.blobStorage,
-      handle: { sandbox, contextDirectory: ".sixb/agent" },
-      signal: new AbortController().signal,
-    })
-
-    expect(installed.revisionOf("art_q3")).toBe(4)
-    expect(
-      sandbox.files.get(join(sandbox.workingDirectory, ".sixb/agent/artifacts/art_q3/document.md"))
-    ).toEqual(bytes)
   })
 
   test("a child whose out/ holds more than comes back answers, and says why no file did", async () => {
@@ -13158,380 +12954,6 @@ describe("AgentWorker", () => {
     }
   })
 
-  // Guard proofs: pass the thread's owner as `author` in createConversationAgentEnvironment's
-  // publishing, and Bob's versions name Alice; give the publish tools the owner's view as
-  // `reader` (or read storage in updatableArtifact), and Bob's turn revises Alice's private notes.
-  test("a participant's turn publishes as them and reaches only what the thread shares", async () => {
-    const sandboxes = new RecordingSandboxFactory()
-    const alice = { type: "user", id: "usr_alice" } as const
-    const bob = { type: "user", id: "usr_bob" } as const
-    const ids: { shared?: string; notes?: string } = {}
-    const outputs: unknown[] = []
-    let call = 0
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async (request) => {
-        const last = request.messages.at(-1)
-        if (last?.role === "tool") outputs.push(last.content)
-        call += 1
-        if (call === 1) return toolCallStream("bob-1", "bash", { command: "write-q3-review" })
-        if (call === 2) {
-          return toolCallStream("bob-2", "publish_artifact", {
-            id: ids.notes,
-            path: "work/q3-review",
-            title: "Taken over",
-          })
-        }
-        if (call === 3) {
-          return toolCallStream("bob-3", "publish_artifact", {
-            id: ids.shared,
-            path: "work/q3-review",
-            title: "Q3 review, Bob's",
-          })
-        }
-        if (call === 4) {
-          return toolCallStream("bob-4", "publish_artifact", {
-            path: "work/q3-review",
-            kind: "document",
-            title: "Bob's own",
-          })
-        }
-        return answerStream("Done.")
-      },
-    })
-    const chatters = defineGroup("chatters")
-    const sixb = buildSixb(model, new InMemoryBroker(), sandboxes, {
-      security: {
-        ontology: [],
-        groups: [AGENT_RUNTIME_GROUP, chatters],
-        roles: [defineRole("chat.users", { grantedTo: [chatters], grants: [can.run(agent)] })],
-      },
-    })
-    const storage = agentStorageOf(sixb)
-    const artifacts = artifactStorageOf(sixb)
-    const auth = authStorageOf(sixb)
-    for (const user of [alice, bob]) {
-      await auth.users.create({ projectId: PROJECT_ID, id: user.id, email: `${user.id}@acme.com` })
-      await auth.groupMemberships.upsert({
-        projectId: PROJECT_ID,
-        userId: user.id,
-        groupId: chatters.id,
-        source: "manual",
-      })
-    }
-
-    // Alice's thread shares one artifact; her notes stay hers.
-    const thread = await storage.threads.create({
-      projectId: PROJECT_ID,
-      id: "thr_shared",
-      ownerPrincipal: alice,
-    })
-    const file = await sixb.blobStorage.put({
-      body: new TextEncoder().encode("# Shared\n"),
-      fileName: "document.md",
-      mediaType: "text/markdown",
-    })
-    const version = {
-      title: "Shared",
-      entry: "document.md",
-      files: [{ path: "document.md", file }],
-      outline: { kind: "document" as const, headings: [] },
-      references: [],
-      author: alice,
-      updatedAt: new Date(),
-    }
-    ids.shared = (
-      await artifacts.create({
-        projectId: PROJECT_ID,
-        id: "art_0000000001",
-        kind: "document",
-        owner: alice,
-        version: { ...version, origin: { threadId: thread.id, runId: "run_earlier" } },
-      })
-    ).artifact.id
-    ids.notes = (
-      await artifacts.create({
-        projectId: PROJECT_ID,
-        id: "art_0000000002",
-        kind: "document",
-        owner: alice,
-        version: { ...version, title: "Notes" },
-      })
-    ).artifact.id
-    await storage.threads.addParticipants({
-      projectId: PROJECT_ID,
-      threadId: thread.id,
-      principals: [bob],
-      addedBy: alice,
-      maxParticipants: 50,
-    })
-
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const turn = await requestAgentAs(sixb, bob, { text: "Revise it", threadId: thread.id })
-      expect((await waitForTerminalRun(storage, turn.run.id)).status).toBe("succeeded")
-
-      const manifest = sandboxes.sandboxes[0]?.writtenFiles.find((written) =>
-        written.path.endsWith("/.sixb/agent/context/artifacts.json")
-      )
-      expect(String(manifest?.contents)).toContain(ids.shared)
-      expect(String(manifest?.contents)).not.toContain(ids.notes)
-
-      expect(JSON.stringify(outputs[1])).toContain(`there is no artifact '${ids.notes}'`)
-      expect((await artifacts.get({ projectId: PROJECT_ID, id: ids.notes }))?.latestVersion).toBe(1)
-
-      // Bob's update replaces the shared artifact's open version.
-      const revised = await artifacts.getVersion({
-        projectId: PROJECT_ID,
-        artifactId: ids.shared,
-        version: 1,
-      })
-      expect(revised).toMatchObject({ revision: 2, author: bob, title: "Q3 review, Bob's" })
-
-      const { artifacts: created } = await artifacts.list({
-        projectId: PROJECT_ID,
-        threadId: thread.id,
-      })
-      const own = created.find((artifact) => artifact.title === "Bob's own")
-      expect(own?.owner).toEqual(alice)
-      const first =
-        own &&
-        (await artifacts.getVersion({ projectId: PROJECT_ID, artifactId: own.id, version: 1 }))
-      expect(first?.author).toEqual(bob)
-    } finally {
-      await worker.stop()
-    }
-  })
-
-  // Regression check: restore assistant fileText projection in core/src/agents/adapters.ts.
-  // The second turn's assistant-history assertion must fail even though retrieval still works.
-  test("publishes an artifact mid-turn and edits it from storage the next turn", async () => {
-    const sandboxes = new RecordingSandboxFactory()
-    const host: { sixb?: TestSixb } = {}
-    let call = 0
-    let duringTurn: { readonly runStatus?: string; readonly originRunId?: string } = {}
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async () => {
-        call += 1
-        if (call === 1) return toolCallStream("publish-1", "bash", { command: "write-q3-review" })
-        if (call === 2) {
-          return toolCallStream("publish-2", "publish_artifact", {
-            path: "work/q3-review",
-            kind: "document",
-            title: "Q3 review",
-          })
-        }
-        if (call === 3) {
-          // The version exists while the turn is still running.
-          const artifact = await onlyArtifact(host.sixb)
-          const version = await artifactStorageOf(host.sixb).getVersion({
-            projectId: PROJECT_ID,
-            artifactId: artifact.id,
-            version: 1,
-          })
-          if (!host.sixb) throw new Error("Expected the host.")
-          const runs = await agentStorageOf(host.sixb).runs.list({ projectId: PROJECT_ID })
-          duringTurn = {
-            runStatus: runs.runs.find((run) => run.id === version?.origin?.runId)?.status,
-            originRunId: version?.origin?.runId,
-          }
-          return answerStream("I published the Q3 review.")
-        }
-        if (call === 4) {
-          // The next turn starts from what was published, installed in its sandbox.
-          const artifact = await onlyArtifact(host.sixb)
-          return toolCallStream("publish-4", "publish_artifact", {
-            id: artifact.id,
-            path: `.sixb/agent/artifacts/${artifact.id}`,
-            title: "Q3 review, final",
-          })
-        }
-        return answerStream("I published the final review.")
-      },
-    })
-    const sixb = buildSixb(model, new InMemoryBroker(), sandboxes)
-    host.sixb = sixb
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const first = await requestAgent(sixb, { text: "Write the Q3 review" })
-      const firstRun = await waitForTerminalRun(storage, first.run.id)
-      expect(firstRun.status).toBe("succeeded")
-      expect(duringTurn).toEqual({ runStatus: "running", originRunId: first.run.id })
-
-      const artifact = await onlyArtifact(sixb)
-      const thread = await storage.threads.getById({
-        projectId: PROJECT_ID,
-        id: first.run.threadId,
-      })
-      const v1 = await artifactStorageOf(sixb).getVersion({
-        projectId: PROJECT_ID,
-        artifactId: artifact.id,
-        version: 1,
-      })
-      if (!thread) throw new Error("Expected the thread.")
-      expect(artifact.owner).toEqual(thread.ownerPrincipal)
-      // The draft's notes start with a dot and stay in the sandbox.
-      expect(v1?.files.map((file) => file.path)).toEqual(["document.md"])
-      expect(v1?.origin).toEqual({ threadId: first.run.threadId, runId: first.run.id })
-
-      const messages = await listMessages(storage, first.run.threadId)
-      const assistant = messages.find((message) => message.role === "assistant")
-      expect(assistant?.parts.some((part) => part.type === "file")).toBe(false)
-      expect(
-        assistant?.parts.find(
-          (part) => part.type === "tool-call" && part.toolName === "publish_artifact"
-        )
-      ).toMatchObject({
-        state: "output-available",
-        output: { artifactId: artifact.id, version: 1, kind: "document", title: "Q3 review" },
-      })
-
-      const second = await requestAgent(sixb, {
-        threadId: first.run.threadId,
-        text: "Call it final",
-      })
-      expect((await waitForTerminalRun(storage, second.run.id)).status).toBe("succeeded")
-      const secondSandbox = sandboxes.sandboxes.at(-1)
-      if (!secondSandbox) throw new Error("Expected the second turn's sandbox.")
-      const installed = join(
-        secondSandbox.workingDirectory,
-        ".sixb/agent/artifacts",
-        artifact.id,
-        "document.md"
-      )
-      expect(secondSandbox.readFileContents(installed)).toBe(Q3_REVIEW_MARKDOWN)
-      const manifest = secondSandbox.writtenFiles.find((file) =>
-        file.path.endsWith("/.sixb/agent/context/artifacts.json")
-      )
-      expect(JSON.parse(String(manifest?.contents))).toEqual({
-        artifacts: [
-          {
-            id: artifact.id,
-            kind: "document",
-            title: "Q3 review",
-            version: 1,
-            revision: 1,
-            open: true,
-            address: `artifact:${artifact.id}`,
-            parts: [
-              { address: `artifact:${artifact.id}#q3-review`, name: "Q3 review" },
-              { address: `artifact:${artifact.id}#regions`, name: "Regions" },
-            ],
-            directory: `.sixb/agent/artifacts/${artifact.id}`,
-            files: ["document.md"],
-          },
-        ],
-      })
-      // The next turn's update replaces the open version, as its last writer.
-      expect(await onlyArtifact(sixb)).toMatchObject({
-        latestVersion: 1,
-        revision: 2,
-        title: "Q3 review, final",
-      })
-      expect(
-        (
-          await artifactStorageOf(sixb).getVersion({
-            projectId: PROJECT_ID,
-            artifactId: artifact.id,
-            version: 1,
-          })
-        )?.origin
-      ).toEqual({ threadId: first.run.threadId, runId: second.run.id })
-    } finally {
-      await worker.stop()
-    }
-  })
-
-  test("a cancelled run keeps what it published", async () => {
-    let call = 0
-    let blocked: (() => void) | undefined
-    const blockedStarted = new Promise<void>((resolve) => {
-      blocked = resolve
-    })
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async (options) => {
-        call += 1
-        if (call === 1) return toolCallStream("cancel-1", "bash", { command: "write-q3-review" })
-        if (call === 2) {
-          return toolCallStream("cancel-2", "publish_artifact", {
-            path: "work/q3-review",
-            kind: "document",
-            title: "Q3 review",
-          })
-        }
-        // Hang until the user cancels.
-        return {
-          stream: new ReadableStream<WorkerTestStreamEvent>({
-            start(controller) {
-              blocked?.()
-              const abort = () => controller.error(new DOMException("Aborted", "AbortError"))
-              if (options.signal.aborted) abort()
-              else options.signal.addEventListener("abort", abort, { once: true })
-            },
-          }),
-        }
-      },
-    })
-    const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory())
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const request = await requestAgent(sixb, { text: "Write the Q3 review" })
-      await blockedStarted
-      await publishAgentRunCancel(sixb.broker, { projectId: PROJECT_ID, runId: request.run.id })
-      expect((await waitForTerminalRun(storage, request.run.id)).status).toBe("cancelled")
-      expect(await onlyArtifact(sixb)).toMatchObject({ latestVersion: 1, title: "Q3 review" })
-    } finally {
-      await worker.stop()
-    }
-  })
-
-  test("retrying a failed run removes what it published", async () => {
-    let call = 0
-    const model = new WorkerTestModel({
-      modelId: "mock-model",
-      stream: async () => {
-        call += 1
-        if (call === 1) return toolCallStream("retry-1", "bash", { command: "write-q3-review" })
-        if (call === 2) {
-          return toolCallStream("retry-2", "publish_artifact", {
-            path: "work/q3-review",
-            kind: "document",
-            title: "Q3 review",
-          })
-        }
-        if (call === 3) {
-          throw createSixbError("agent.execution_failed", "[test] The provider failed mid-turn.")
-        }
-        return answerStream("Retried.")
-      },
-    })
-    const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory())
-    const storage = agentStorageOf(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    try {
-      const request = await requestAgent(sixb, { text: "Write the Q3 review" })
-      expect((await waitForTerminalRun(storage, request.run.id)).status).toBe("failed")
-      const artifact = await onlyArtifact(sixb)
-
-      // What the failed turn published goes with what it said.
-      // Reproduce by dropping `undoTurnWrites` from `retryAgentRun`.
-      await createTestSixb(sixb).agent.runs.retry(request.run.id)
-      expect(
-        await artifactStorageOf(sixb).get({ projectId: PROJECT_ID, id: artifact.id })
-      ).toBeNull()
-    } finally {
-      await worker.stop()
-    }
-  })
-
   test("counts the conversation's ontology index in its context budget", async () => {
     // Reproduce: drop `ontologyIndex` from the estimate in prepareAgentConversationContext; the
     // oversized prompt then passes preflight.
@@ -14094,8 +13516,6 @@ describe("AgentWorker", () => {
       expect(env?.BASH_ENV).toContain("/.sixb/agent/context/bash-env")
       expect(env?.SIXB_ATTACHMENTS).toContain("/.sixb/agent/context/attachments.json")
       expect(env?.SIXB_ATTACHMENT_DIR).toContain("/.sixb/agent/attachments")
-      expect(env?.SIXB_ARTIFACTS).toContain("/.sixb/agent/context/artifacts.json")
-      expect(env?.SIXB_ARTIFACTS_DIR).toContain("/.sixb/agent/artifacts")
       expect(env?.SIXB_OUTPUT_DIR).toBeUndefined()
       expect(env?.SIXB_API_GUIDE).toBeUndefined()
       expect(env?.SIXB_ACCESS_TOKEN).toBeUndefined()
@@ -14127,9 +13547,6 @@ describe("AgentWorker", () => {
       expect(sixbCli).toContain("command -v node")
       expect(sixbCli).not.toContain("SIXB_ACCESS_TOKEN")
 
-      if (!env.SIXB_ARTIFACTS) throw new Error("Expected the artifacts manifest env.")
-      expect(JSON.parse(sandbox.readFileContents(env.SIXB_ARTIFACTS))).toEqual({ artifacts: [] })
-
       const messages = await listMessages(storage, threadId)
       const assistant = messages.find((message) => message.role === "assistant")
       const toolPart = assistant?.parts.find(
@@ -14147,8 +13564,6 @@ describe("AgentWorker", () => {
       })
       expect(stdout).toContain(`base=${env.SIXB_API_URL}`)
       expect(stdout).toContain(`skills=${env.SIXB_SKILLS_DIR}`)
-      expect(stdout).toContain(`artifacts=${env.SIXB_ARTIFACTS}`)
-      expect(stdout).toContain(`artifactsDir=${env.SIXB_ARTIFACTS_DIR}`)
       expect(stdout).toContain("token=")
       expect(stdout).not.toContain("sixb_sat_")
       expect(
@@ -16285,7 +15700,7 @@ describe("a later turn's request", () => {
   // - serialize tool JSON with JSON.stringify in models/protocols (responses, messages): the bash
   //   and read outputs, reordered by the jsonb double, print other bytes;
   // - drop the stored modelOutput branch from toModelMessages' toolResultOutput: read showing an
-  //   image, create_image, publish_artifact and wait replay another text;
+  //   image, create_image and wait replay another text;
   // - return no images from replayToolFiles: the images after a step vanish;
   // - inline only the newest user message's files in fileWorkItems: the attachments turn into
   //   metadata on the next turn.
@@ -16319,11 +15734,7 @@ describe("a later turn's request", () => {
               ["create", "create_image", {}],
             ])
           case 3:
-            return toolCallStream("publish", "publish_artifact", {
-              path: "work/q3-review",
-              kind: "document",
-              title: "Q3 review",
-            })
+            return toolCallStream("list", "glob", { pattern: "reports/*.csv" })
           case 4:
             return toolCallStream("spawn", "spawn_agent", {
               key: "acme-review",
@@ -16409,7 +15820,6 @@ describe("a later turn's request", () => {
         '<tool_file name=\\"bash-image.png\\"',
         "<sixb_tool_files",
         "Created an image.",
-        'Published \\"Q3 review\\"',
         "children/acme-review/margins.png",
       ]) {
         expect(replayed).toContain(text)
@@ -18312,8 +17722,8 @@ describe("tool outputs too large for the context", () => {
   })
 
   // Reproduce: give ToolOutputFiles the run's fileBudget in startAgentEnvironment; the saved
-  // report then takes the bytes publish_artifact and file-returning tools count against.
-  test("never take the run's file budget, which published artifacts need", async () => {
+  // report then takes the bytes file-returning tools count against.
+  test("never take the run's file budget, which its tools' files need", async () => {
     const sandboxes = new LargeOutputSandboxFactory()
     const sixb = buildSixb(toolThenAnswerModel(), new InMemoryBroker(), sandboxes)
     const request = await requestAgent(sixb, { text: "Print the report." })

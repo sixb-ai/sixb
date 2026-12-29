@@ -33,7 +33,6 @@
     "check:search-script": "bun ./scripts/generate-search-script.ts --check",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "test:e2e": "bun ../../scripts/ci-guard.ts --stall 120 --max 300 bun test ./tests/layout-check.e2e.ts",
     "prepack": "bun run build"
   },
   "peerDependencies": {
@@ -46,8 +45,7 @@
     "@types/bun": "latest",
     "@types/hast": "^3.0.5",
     "@types/mdast": "^4.0.4",
-    "typescript": "^5.7.0",
-    "yjs": "13.6.33"
+    "typescript": "^5.7.0"
   },
   "license": "MIT",
   "engines": {

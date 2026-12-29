@@ -514,6 +514,12 @@ export const ArtifactResponseSchema = z.object({
     .describe(
       "What the caller may do with it: everything as its owner, publish and keep page data as a participant of a conversation that shares it or an editor of an object that holds it, or only read as an observer of such a conversation or a reader of such an object"
     ),
+  linked: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set for whoever may change it when anyone with a link to it may view it: what they write reaches those guests too"
+    ),
   latestOnly: z
     .literal(true)
     .optional()
@@ -781,6 +787,63 @@ export const ArtifactFrameResponseSchema = z.object({
       "The frame's base path on this API, ending in /; the deck's entry is served under it"
     ),
   expiresAt: z.string().describe("When the frame stops serving; ask for a new one before then"),
+})
+
+const CheckedFrameSchema = {
+  frame: z
+    .string()
+    .describe("The path the version's files are served under, ending in /, for an hour at most"),
+}
+
+const CheckedThemesSchema = {
+  themes: z
+    .record(
+      z.enum(["light", "dark"]),
+      z.object({ dark: z.boolean(), tokens: z.record(z.string(), z.string()) })
+    )
+    .describe("The themes a reader sees it in, to send its frame; the first is the one to picture"),
+}
+
+export const ArtifactCheckResponseSchema = z.object({
+  version: z.number().int().positive(),
+  revision: z.number().int().positive(),
+  check: z.discriminatedUnion("layout", [
+    z.object({ layout: z.null().describe("The app draws this kind itself: nothing to check") }),
+    z.object({
+      layout: z.enum(["deck", "page", "document"]),
+      ...CheckedFrameSchema,
+      ...CheckedThemesSchema,
+      entry: z.string().describe("The page to open under the frame, such as index.html"),
+    }),
+    z.object({
+      layout: z.literal("canvas"),
+      ...CheckedFrameSchema,
+      ...CheckedThemesSchema,
+      boards: z.array(z.object({ id: z.string(), file: z.string(), w: z.number(), h: z.number() })),
+      overview: z
+        .object({ html: z.string(), width: z.number(), height: z.number() })
+        .optional()
+        .describe(
+          "A page of the whole canvas as it opens, each board its picture, boards/<id>.png"
+        ),
+    }),
+    z.object({
+      layout: z.literal("video"),
+      ...CheckedFrameSchema,
+      durationMs: z.number(),
+      scenes: z.array(z.object({ id: z.string(), startMs: z.number(), durationMs: z.number() })),
+      files: z
+        .array(
+          z.union([
+            z.object({ path: z.string(), from: z.string() }),
+            z.object({ path: z.string(), missing: z.string() }),
+          ])
+        )
+        .describe(
+          "Each file it plays: at from, under the frame, a recording as its proxy; or why it cannot be checked"
+        ),
+    }),
+  ]),
 })
 
 export const ArtifactErrorResponseSchema = ErrorResponseSchema.extend({

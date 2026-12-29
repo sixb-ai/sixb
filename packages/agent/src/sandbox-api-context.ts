@@ -16,19 +16,9 @@ import type {
 } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { AGENT_RUNTIME_PROFILE } from "./agent-runtime/profile"
-import type { MaterializedArtifacts } from "./artifacts/materialize"
 import type { PreparedAgentAttachmentContext } from "./attachments"
 import { SEARCH_SCRIPT_SOURCE } from "./search-script"
 import { TOOL_OUTPUTS_DIRECTORY } from "./tools/tool-outputs"
-
-/**
- * Where a conversation's artifacts are installed, and their manifest, relative to the context
- * directory. A sandbox that outlives the run clears that directory when it opens, so each run's
- * install starts empty.
- */
-export const AGENT_ARTIFACTS_DIRECTORY = "artifacts"
-export const AGENT_ARTIFACTS_MANIFEST = "context/artifacts.json"
-const ARTIFACTS_RESET_TIMEOUT_MS = 30_000
 
 export interface AgentSandboxApiContext {
   readonly env: Readonly<Record<string, string>>
@@ -53,8 +43,6 @@ export interface PrepareAgentSandboxApiContextInput {
   readonly skills: readonly AgentSkillDefinition[]
   /** The run's ontology reference docs and scripts, by path relative to the ontology directory. */
   readonly ontologyFiles: readonly AgentProjectFile[]
-  /** A conversation's published artifacts, under {@link AGENT_ARTIFACTS_DIRECTORY}. */
-  readonly artifacts?: MaterializedArtifacts
   /** A conversation's memory repos, under `$SIXB_MEMORY_DIR/<repo>/`. */
   readonly memory?: readonly AgentMemoryRepoView[]
 }
@@ -71,8 +59,6 @@ export async function prepareAgentSandboxApiContext(
   const runtimeProbePath = join(contextDir, "runtime", "read-probe.txt")
   const attachmentsManifestPath = join(contextDir, "context", "attachments.json")
   const attachmentsDir = join(contextDir, "attachments")
-  const artifactsDir = join(contextDir, AGENT_ARTIFACTS_DIRECTORY)
-  const artifactsManifestPath = join(contextDir, AGENT_ARTIFACTS_MANIFEST)
   const memoryDir = join(contextDir, "memory")
   const toolOutputsDir = join(contextDir, TOOL_OUTPUTS_DIRECTORY)
   // The run's commands reach the API through the sandbox's credentialed address, which adds the
@@ -86,24 +72,6 @@ export async function prepareAgentSandboxApiContext(
   // apiBaseUrl arrives already normalized (see worker.ts), so it is used verbatim. No file or env
   // var of the run holds the token: the sandbox adds it to requests to apiBaseUrl.
   const apiBaseUrl = input.sandbox.credentialedUrl(input.apiBaseUrl)
-
-  // A persistent workspace keeps what earlier runs installed: each artifact's copy must hold exactly
-  // the revision installed now, never a file only an older one had.
-  if (input.artifacts) {
-    const cleared = await input.sandbox.runCommand(
-      "bash",
-      ["-c", 'rm -rf -- "$SIXB_ARTIFACTS_RESET"'],
-      {
-        env: { SIXB_ARTIFACTS_RESET: artifactsDir },
-        timeout: ARTIFACTS_RESET_TIMEOUT_MS,
-      }
-    )
-    if (cleared.exitCode !== 0 || cleared.timedOut) {
-      throw new Error(
-        `[SixbAgent] Could not clear ${join(input.contextDirectory, AGENT_ARTIFACTS_DIRECTORY)}: ${cleared.stderr.trim() || `exit ${cleared.exitCode}`}`
-      )
-    }
-  }
 
   // Materialize skills, ontology docs and the CLI through the sandbox capability rather than the host
   // filesystem, so any provider (including non-host-path ones like smolvm) places the bytes in the
@@ -137,19 +105,9 @@ export async function prepareAgentSandboxApiContext(
       path: attachmentsManifestPath,
       contents: input.attachments?.manifestJson ?? emptyManifestJson(),
     },
-    ...(input.artifacts
-      ? [
-          { path: artifactsManifestPath, contents: input.artifacts.manifestJson },
-          ...input.artifacts.files.map((file) => ({
-            ...file,
-            path: resolve(input.sandbox.workingDirectory, file.path),
-          })),
-        ]
-      : []),
     ...(input.memory
       ? memoryFiles(memoryDir, join(contextDir, AGENT_MEMORY_MANIFEST), input.memory)
       : []),
-    // Last: a file a parent handed its child from its own copy of an artifact keeps its changes.
     ...(input.attachments?.sandboxFiles.map((file) => ({
       path: resolve(input.sandbox.workingDirectory, file.path),
       contents: file.bytes,
@@ -169,9 +127,6 @@ export async function prepareAgentSandboxApiContext(
       SIXB_ATTACHMENTS: attachmentsManifestPath,
       SIXB_ATTACHMENT_DIR: attachmentsDir,
       SIXB_TOOL_OUTPUTS_DIR: toolOutputsDir,
-      ...(input.artifacts
-        ? { SIXB_ARTIFACTS: artifactsManifestPath, SIXB_ARTIFACTS_DIR: artifactsDir }
-        : {}),
       ...(input.memory ? { SIXB_MEMORY_DIR: memoryDir } : {}),
       SIXB_PROJECT_ID: input.projectId,
       ...(input.actorId === undefined ? {} : { SIXB_ACTOR_ID: input.actorId }),

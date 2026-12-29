@@ -878,7 +878,7 @@ function guestStateOf(
 
 describe("a link to an artifact", () => {
   // Guard proof: drop `readsLatestOnly` from the getArtifact route (routes/artifacts.ts); the
-  // guest is then listed both versions.
+  // guest is then listed both versions. Read `linked` there for any reader; the guest is told of it.
   test("lets its guest read the artifact's latest version until its owner revokes it", async () => {
     const { marie, asMarie, visit, put, canvasId, otherId } = await setup()
     await marie.artifacts.freeze(otherId)
@@ -888,8 +888,15 @@ describe("a link to an artifact", () => {
       files: await put({ "document.md": "# Budget, final\n" }),
     })
 
+    const linked = async () =>
+      ((await (await asMarie("GET", `/api/artifacts/${otherId}`)).json()) as { linked?: boolean })
+        .linked
+    expect(await linked()).toBeUndefined()
+
     const created = await asMarie("POST", `/api/artifacts/${otherId}/links`)
     expect(created.status).toBe(201)
+    // Whoever may change it is told that what they write reaches the link's guests.
+    expect(await linked()).toBe(true)
     expect(created.headers.get("cache-control")).toBe("no-store")
     const { link } = (await created.json()) as {
       link: { id: string; artifactId: string; url: string }
@@ -915,6 +922,7 @@ describe("a link to an artifact", () => {
     expect(body.access).toBe("read")
     expect(body.versions.map((version) => version.version)).toEqual([2])
     expect(body.latestOnly).toBe(true)
+    expect(body).not.toHaveProperty("linked")
     expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/1`)).status).toBe(404)
     expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/2`)).status).toBe(200)
     // The canvas the meeting holds is not what this link opens.
@@ -927,6 +935,7 @@ describe("a link to an artifact", () => {
     const gone = (await revoked.json()) as { link: { id: string; revokedAt?: string } }
     expect(gone.link).toMatchObject({ id: link.id, revokedAt: expect.any(String) })
     expect(gone.link).not.toHaveProperty("url")
+    expect(await linked()).toBeUndefined()
     expect((await guest.request("GET", `/api/artifacts/${otherId}`)).status).toBe(401)
     expect((await asMarie("POST", "/api/artifacts/links/shr_missing/revoke")).status).toBe(404)
   })

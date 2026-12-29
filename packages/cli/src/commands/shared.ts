@@ -10,8 +10,15 @@ export function idSegment(value: string | undefined): string {
   return encodeURIComponent(value)
 }
 
-/** Parse flag/value pairs into API query parameters. */
+/** Which of an artifact's versions a command reads: --version, or the latest. */
+export function versionOption(value: string | undefined, command: string): number | "latest" {
+  const version = value?.trim() || "latest"
+  if (version === "latest") return version
+  if (/^[1-9]\d*$/.test(version)) return Number(version)
+  fail(`${command} --version is a version number, or "latest".`)
+}
 
+/** Parse flag/value pairs into API query parameters. */
 export function parseQueryOptions(
   args: readonly string[],
   names: Readonly<Record<string, string>>,

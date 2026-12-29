@@ -93,11 +93,4 @@ export interface AgentRunFiles {
    * before then finds none of its changes there.
    */
   workspaceResetAt?(): Promise<string | undefined>
-  /**
-   * Install the latest revision of each thread artifact the run's turn wrote, its children's
-   * writes among them, in the run's `$SIXB_ARTIFACTS`, and in the folder the Agent last published
-   * each from; nothing for a run that installs no artifacts. Resolves to the folders it wrote.
-   * Throws, naming them, when some could not be installed.
-   */
-  installTurnArtifacts(signal: AbortSignal): Promise<readonly string[]>
 }

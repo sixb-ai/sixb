@@ -128,20 +128,37 @@ export class ApiClient {
   async download(
     path: string,
     output: string,
-    query?: Readonly<Record<string, string | undefined>>
+    query?: Readonly<Record<string, string | undefined>>,
+    signal?: AbortSignal
   ): Promise<void> {
-    const response = await this.fetch(this.url(path, query), { method: "GET" })
+    const response = await this.open(path, { query, signal })
     const temporary = join(dirname(output), `.${basename(output)}.sixb-${randomUUID()}.tmp`)
     try {
       const body = response.body
         ? Readable.fromWeb(response.body as unknown as NodeReadableStream)
         : Readable.from([])
-      await pipeline(body, createWriteStream(temporary, { flags: "wx" }))
+      await pipeline(body, createWriteStream(temporary, { flags: "wx" }), { signal })
       await rename(temporary, output)
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => {})
       throw error
     }
+  }
+
+  /** What the API answers a GET, its body unread. */
+  async open(
+    path: string,
+    options: {
+      readonly query?: Readonly<Record<string, string | undefined>>
+      readonly headers?: Readonly<Record<string, string>>
+      readonly signal?: AbortSignal
+    } = {}
+  ): Promise<Response> {
+    return this.fetch(this.url(path, options.query), {
+      method: "GET",
+      ...(options.headers ? { headers: options.headers } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
   }
 
   private url(path: string, query?: Readonly<Record<string, string | undefined>>): URL {

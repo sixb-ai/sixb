@@ -1,8 +1,7 @@
 import { posix } from "node:path"
-import type { Principal, SandboxNotRunningError } from "@sixb/core"
+import type { SandboxNotRunningError } from "@sixb/core"
 import {
   type AgentContextBudget,
-  type AgentRunArtifacts,
   type AgentRunModels,
   type AgentRunSession,
   type AgentSystemPromptSize,
@@ -32,13 +31,6 @@ import {
   sentSettings,
 } from "./agent-prompt"
 import { assertAgentRuntimeProfile } from "./agent-runtime/preflight"
-import {
-  type InstalledArtifacts,
-  installTurnArtifacts,
-  type MaterializedArtifacts,
-  materializeThreadArtifacts,
-} from "./artifacts/materialize"
-import { createPublishArtifactTools } from "./artifacts/publish-tool"
 import {
   modelSupportsInlineImages,
   type PreparedAgentAttachmentContext,
@@ -73,8 +65,6 @@ import {
   sandboxStoppedError,
 } from "./run-sandbox"
 import {
-  AGENT_ARTIFACTS_DIRECTORY,
-  AGENT_ARTIFACTS_MANIFEST,
   type PrepareAgentSandboxApiContextInput,
   prepareAgentSandboxApiContext,
 } from "./sandbox-api-context"
@@ -188,8 +178,6 @@ export interface CreateConversationAgentEnvironmentInput extends CreateAgentEnvi
   /** The turn's session: its workspace, conversation and checkpoint go through it. */
   readonly session: AgentRunSession
   readonly thread?: AgentThreadRecord | null
-  /** Who asked for the turn: what it publishes is theirs, in an artifact the thread's owner owns. */
-  readonly requestedBy?: Principal
   /** Who can read the thread now: in a shared one, who wrote what counts toward the estimate. */
   readonly conversation?: ConversationReaders
   /** Others were added to the thread, so it reaches the project's memory alone. */
@@ -221,10 +209,6 @@ export interface CreateSubagentEnvironmentInput extends CreateAgentEnvironmentIn
   readonly run: SubagentRunRecord
   /** The child's own thread: memory is read as of its creation. */
   readonly thread: AgentThreadRecord
-  /** The conversation: what the child publishes lands there. Absent, it publishes nothing. */
-  readonly conversation?: AgentThreadRecord | null
-  /** Who asked for the parent turn: what the child publishes is theirs. */
-  readonly requestedBy?: Principal
   /** Its thread's messages, whose files are projected again, and the paused run it continues. */
   readonly history: SubagentHistory
   /** Framework-owned tools of a child: `ask`, to its parent. */
@@ -303,14 +287,6 @@ export async function createConversationAgentEnvironment(
       session: input.session,
       asOf: checkpoint?.createdAt ?? threadCreatedAt,
     })
-  const publishing =
-    input.thread && run.execution
-      ? {
-          artifacts: input.session.artifacts,
-          threadId: input.thread.id,
-          owner: input.thread.ownerPrincipal,
-        }
-      : undefined
 
   // What a history's files make of the request: its attachments and the images its tools showed,
   // within one request's inline image budget, the history first.
@@ -372,7 +348,6 @@ export async function createConversationAgentEnvironment(
       systemPromptSize: systemPrompt,
       tools: [
         ...agentModelToolSpecs(plan.tools, {
-          publishes: publishing !== undefined,
           web: plan.web,
           networkPolicy: sandbox.networkPolicy,
         }),
@@ -442,7 +417,6 @@ export async function createConversationAgentEnvironment(
       threadId: run.threadId,
       callTool: (call, options) => input.session.callTool(call, options),
       webSearch: input.session.models.webSearch,
-      ...(publishing ? { publishing } : {}),
       apiBaseUrl,
       attachmentContext,
       toolOutputs: savedToolOutputFiles(messages),
@@ -501,7 +475,7 @@ export async function createConversationAgentEnvironment(
 
 /**
  * Build the environment of one headless child Agent. It knows the project as its parent does
- * (ontology docs, memory to read), and publishes into its conversation, as its own run.
+ * (ontology docs, memory to read), and what it publishes lands in its conversation.
  *
  * A child whose parent lends it its workspace works there, on the parent's files: it is handed
  * none and hands none back. Otherwise it works in a sandbox of its own, which holds the files its
@@ -571,7 +545,7 @@ async function startSubagentEnvironment(
     readonly acquire: () => Promise<AcquiredRunSandbox>
   }
 ): Promise<SubagentAgentExecutionEnvironment> {
-  const { context, plan, run, conversation, sandbox, resumed, preflight } = input
+  const { context, plan, run, sandbox, resumed, preflight } = input
   const signal = input.signal ?? NEVER_ABORTED_SIGNAL
   const networkPolicy = input.parentNetworkPolicy ?? sandbox.networkPolicy
   const readOnly = run.spec.readOnly === true
@@ -599,13 +573,6 @@ async function startSubagentEnvironment(
         })
       : emptyAttachmentContext(context.id),
   ])
-  const publishing = conversation
-    ? {
-        artifacts: input.session.artifacts,
-        threadId: conversation.id,
-        owner: conversation.ownerPrincipal,
-      }
-    : undefined
 
   // What a history's files make of the request: the handed files, its attachments and the images
   // its tools showed, within one request's inline image budget, the history first.
@@ -657,7 +624,6 @@ async function startSubagentEnvironment(
   })
   const tools = [
     ...agentModelToolSpecs(plan.tools, {
-      publishes: publishing !== undefined,
       web: plan.web,
       networkPolicy,
       readOnly,
@@ -747,7 +713,6 @@ async function startSubagentEnvironment(
     threadId: conversationThreadId(input.thread),
     callTool: (call, options) => input.session.callTool(call, options),
     webSearch: input.session.models.webSearch,
-    ...(publishing ? { publishing } : {}),
     apiBaseUrl: context.apiBaseUrl,
     attachmentContext,
     toolOutputs: savedToolOutputFiles(threadContext.retainedMessages),
@@ -851,8 +816,7 @@ interface AgentEnvironmentSetup
   /** How provisioning acquires the sandbox, when the run may have acquired it already. */
   readonly acquire?: () => Promise<AcquiredRunSandbox>
   /**
-   * Run end or environment failure: stops waiting for a sandbox the first model call needs, and
-   * stops reading the artifacts it installs.
+   * Run end or environment failure: stops waiting for a sandbox the first model call needs.
    */
   readonly sandboxSignal?: AbortSignal
   /** Environment-owned failure, such as lost source credentials. */
@@ -892,16 +856,6 @@ interface AgentEnvironmentSetup
   readonly beforeSave?: () => Promise<void>
   /** A child that must leave the files as they are: no `edit` and no `write`. */
   readonly readOnly?: boolean
-  /**
-   * A conversation, or a child of one, publishes artifacts into its conversation, through its
-   * session, and edits them from their installed copies; other runs return text.
-   */
-  readonly publishing?: {
-    readonly artifacts: AgentRunArtifacts
-    /** The conversation's thread, and its owner, who owns what the run creates. */
-    readonly threadId: string
-    readonly owner: Principal
-  }
   /** A conversation's memory, or a child's to read: installed in the sandbox and in the prompt. */
   readonly memory?: ConversationMemory
   /** Who takes part in a conversation several people write in, for its prompt. */
@@ -952,8 +906,7 @@ async function startAgentEnvironment(
       runId,
       callTool: input.callTool,
       contextDirectory: sandbox.contextDirectory,
-      // A file artifact's publish may take the run past its budget, leaving tools nothing.
-      fileBytesLeft: () => Math.max(0, fileBudget.maxBytes - fileBudget.reservedBytes),
+      fileBytesLeft: () => fileBudget.maxBytes - fileBudget.reservedBytes,
       installFiles: ({ toolName, files, signal }) =>
         installAgentToolFiles({
           toolName,
@@ -979,7 +932,7 @@ async function startAgentEnvironment(
     toolResultToModelOutput: (output) => mediaBridge.toModelOutput(output),
   }
   const resolveSandbox = () => ready
-  // Its own budget: saving outputs never takes what published artifacts and tool files need.
+  // Its own budget: saving outputs never takes what tool files need.
   const toolOutputFiles = new ToolOutputFiles({
     sandbox: resolveSandbox,
     blobStorage: context.blobStorage,
@@ -1022,33 +975,6 @@ async function startAgentEnvironment(
       })
     )
   }
-  let installedArtifacts: Promise<InstalledArtifacts> | undefined
-  const { publishing } = input
-  if (publishing) {
-    // Read concurrently with sandbox creation; both run while the model starts.
-    installedArtifacts = materializeThreadArtifacts({
-      threadId: publishing.threadId,
-      // As the requester: the turn installs nothing they could not read themselves.
-      artifacts: publishing.artifacts,
-      blobStorage: context.blobStorage,
-      directory: posix.join(sandbox.contextDirectory, AGENT_ARTIFACTS_DIRECTORY),
-      manifestPath: posix.join(sandbox.contextDirectory, AGENT_ARTIFACTS_MANIFEST),
-      signal: input.sandboxSignal,
-    })
-    // Surfaced where provisioning awaits it.
-    installedArtifacts.catch(() => {})
-    const publishTools = createPublishArtifactTools({
-      artifacts: publishing.artifacts,
-      threadId: publishing.threadId,
-      owner: publishing.owner,
-      blobStorage: context.blobStorage,
-      budget: fileBudget,
-      resolveSandbox,
-      installed: installedArtifacts,
-      attachments: attachmentContext.entries,
-    })
-    for (const tool of publishTools) appendBuiltInTool(tools, tool)
-  }
   for (const frameworkTool of input.frameworkTools ?? []) appendBuiltInTool(tools, frameworkTool)
 
   ready = provisionSandbox({
@@ -1069,7 +995,6 @@ async function startAgentEnvironment(
       ...(hasMediaSandboxModels(plan.sandboxModels) ? [MODELS_SKILL] : []),
     ],
     ontologyFiles: input.ontologyDocs?.files ?? [],
-    ...(installedArtifacts ? { artifacts: installedArtifacts } : {}),
     ...(input.memory ? { memory: input.memory.repos } : {}),
     ...(input.onSandboxStopped ? { onSandboxStopped: input.onSandboxStopped } : {}),
   })
@@ -1117,10 +1042,6 @@ async function startAgentEnvironment(
     await stopBackground()
     await sandbox.beforeFinalize?.(options)
   }
-  const artifacts =
-    publishing && installedArtifacts
-      ? { reader: publishing.artifacts, installed: installedArtifacts }
-      : undefined
   const runFiles: AgentRunFiles = {
     sandbox: resolveSandbox,
     blobStorage: context.blobStorage,
@@ -1129,17 +1050,6 @@ async function startAgentEnvironment(
       ? { lendsWorkspace: true, workspaceResetAt: async () => (await ready).resetAt }
       : {}),
     ...(sandbox.lent ? { inParentWorkspace: true } : {}),
-    async installTurnArtifacts(signal) {
-      if (!artifacts) return []
-
-      return installTurnArtifacts({
-        installed: await artifacts.installed,
-        artifacts: artifacts.reader,
-        blobStorage: context.blobStorage,
-        handle: await ready,
-        signal,
-      })
-    },
   }
   return {
     beforeFinalize,
@@ -1309,8 +1219,6 @@ interface ProvisionSandboxInput {
   readonly signal?: AbortSignal
   readonly skills: ResolvedAgentExecutionPlan["skills"]
   readonly ontologyFiles: RenderedOntologyDocs["files"]
-  /** The conversation's artifacts, read while the sandbox starts. */
-  readonly artifacts?: Promise<MaterializedArtifacts>
   readonly memory?: PrepareAgentSandboxApiContextInput["memory"]
   readonly onSandboxStopped?: (error: SandboxNotRunningError) => void
 }
@@ -1339,7 +1247,6 @@ async function provisionSandbox(input: ProvisionSandboxInput): Promise<Provision
       attachments: input.attachmentContext,
       skills,
       ontologyFiles,
-      ...(input.artifacts ? { artifacts: await input.artifacts } : {}),
       ...(input.memory ? { memory: input.memory } : {}),
     })
     await assertAgentRuntimeProfile({

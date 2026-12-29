@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import type { VideoOutline } from "@sixb/core/artifacts"
+import type { MediaSight } from "../src/check/media-probe"
 import {
   hiddenMediaWarnings,
-  type MediaSight,
   mediaInstants,
   videoInstants,
   videoWarnings,
-} from "../src/artifacts/layout-check/video-check"
+} from "../src/check/video"
 
 // What a video's check snapshots and reports, from HyperFrames' findings. The check itself runs
 // HyperFrames in the agent image (video.cjs); these hold what the Agent is told of it.
@@ -112,7 +112,7 @@ describe("a video's check", () => {
 
   // Guard proof: report the CDN requests as any finding (drop `unreachable` in videoWarnings);
   // the Agent is then told its fonts and GSAP fail to load, and changes a video that works.
-  test("tells a sandbox without the CDNs from a video that fails to load them", () => {
+  test("tells a computer without the CDNs from a video that fails to load them", () => {
     const failed = (url: string) => ({
       code: "request_failed",
       severity: "error" as const,
@@ -140,7 +140,7 @@ describe("a video's check", () => {
       "video_request_failed",
     ])
     expect(warnings[0]?.message).toStartWith(
-      "This sandbox cannot reach fonts.googleapis.com, cdn.jsdelivr.net, so the check ran without the 2 files"
+      "This computer cannot reach fonts.googleapis.com, cdn.jsdelivr.net, so the check ran without the 2 files"
     )
   })
 

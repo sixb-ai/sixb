@@ -367,7 +367,7 @@ describe("agent system prompt", () => {
     expect(prompt).toContain("everything the parent Agent needs")
     // A child publishes only what its task asks for, and names it for the parent to show.
     expect(prompt).toContain("Return your result as text")
-    expect(prompt).toContain("Publish with `publish_artifact` only when asked for a deliverable")
+    expect(prompt).toContain("Publish an artifact only when asked for a deliverable")
     expect(prompt).toContain("name each one by its artifact:<id> address: the skill")
   })
 
