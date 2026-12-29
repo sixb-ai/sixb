@@ -660,7 +660,7 @@ describe("run tokens", () => {
     await expect(next.json()).resolves.toMatchObject({ version: { version: 1, revision: 2 } })
 
     // Creating a version and restoring are a person's: a run token reaches neither.
-    for (const path of ["freeze", "restore-points/1/restore"]) {
+    for (const path of ["freeze", "versions/r1/restore"]) {
       const refused = await app.fetch(
         jsonRequest("POST", `/api/artifacts/${published.artifact.id}/${path}`, {})
       )

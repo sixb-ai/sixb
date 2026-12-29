@@ -99,6 +99,12 @@ import {
   shareablePrincipal,
 } from "./sharing"
 import {
+  type ArtifactVersionRef,
+  artifactVersionRef,
+  readArtifactVersion,
+  restorePointRevision,
+} from "./version-ref"
+import {
   requestVideoExport,
   resolveVideoMedia,
   type VideoExportProgress,
@@ -264,16 +270,15 @@ export interface ArtifactsRuntime {
    * before each restore, newest first; `null` when the caller cannot read the artifact.
    */
   listRestorePoints(artifactId: string): Promise<ArtifactRestorePointRecord[] | null>
-  /** `null` when the caller cannot read the artifact, or it keeps no such restore point. */
-  getRestorePoint(artifactId: string, revision: number): Promise<ArtifactRestorePointRecord | null>
   /**
-   * Puts a restore point's content back in the latest version, authored by the caller, as
-   * `update` writes it. What it replaces becomes a restore point, so the restore can be undone.
-   * Throws as `update` does, and `restore_point_not_found`.
+   * Puts the content of a version, by its number, or of a restore point, by its ref such as `r12`,
+   * back in the latest version, authored by the caller, as `update` writes it. What it replaces
+   * becomes a restore point, so the restore can be undone. Throws as `update` does, and
+   * `restore_point_not_found` for a restore point no longer kept.
    */
   restore(
     artifactId: string,
-    revision: number,
+    version: ArtifactVersionRef,
     input?: ArtifactRevisionInput
   ): Promise<PublishedArtifactVersion>
   /** What the caller may do with the artifact; `null` when there is no such artifact. */
@@ -314,7 +319,15 @@ export interface ArtifactsRuntime {
    * cannot read the artifact.
    */
   holders(artifactId: string): Promise<ArtifactHolders | null>
-  getVersion(artifactId: string, version: number | "latest"): Promise<ArtifactVersionRecord | null>
+  /**
+   * A version by its number, or a restore point by its ref, `r` and its revision: what the
+   * artifact held then, with `restorePoint` set. The methods below take either too. `null` when
+   * the caller cannot read the artifact, or it keeps no such version or restore point.
+   */
+  getVersion(
+    artifactId: string,
+    version: ArtifactVersionRef | "latest"
+  ): Promise<ArtifactVersionRecord | null>
   /**
    * A designed document's PDF, printed as its stylesheets' `@page` rule lays it out, with the
    * values its fields read as the caller reads them: `ready` with its file once printed, else
@@ -330,7 +343,7 @@ export interface ArtifactsRuntime {
   pdf(
     artifactId: string,
     options?: {
-      readonly version?: number | "latest"
+      readonly version?: ArtifactVersionRef | "latest"
       readonly retry?: boolean
       readonly print?: boolean
       readonly key?: string
@@ -351,7 +364,7 @@ export interface ArtifactsRuntime {
     artifactId: string,
     options: {
       readonly path: string
-      readonly version?: number | "latest"
+      readonly version?: ArtifactVersionRef | "latest"
       readonly derive?: boolean
       readonly retry?: boolean
     }
@@ -369,7 +382,7 @@ export interface ArtifactsRuntime {
   video(
     artifactId: string,
     options?: {
-      readonly version?: number | "latest"
+      readonly version?: ArtifactVersionRef | "latest"
       readonly retry?: boolean
       readonly render?: boolean
     }
@@ -384,7 +397,7 @@ export interface ArtifactsRuntime {
   query(
     artifactId: string,
     name: string,
-    options?: { readonly version?: number | "latest" }
+    options?: { readonly version?: ArtifactVersionRef | "latest" }
   ): Promise<ArtifactQueryResult | null>
   /** Newest first; `null` when the caller cannot read the artifact. */
   listVersions(
@@ -889,7 +902,8 @@ export function createArtifactsRuntime(
         storage,
         jobs: runtime.storage.jobs,
         blobStorage,
-        query: (name) => artifacts.query(version.artifactId, name, { version: version.version }),
+        query: (name) =>
+          artifacts.query(version.artifactId, name, { version: artifactVersionRef(version) }),
       },
       version,
       requestOptions
@@ -942,19 +956,22 @@ export function createArtifactsRuntime(
   const latestOnly = (artifactId: string): boolean =>
     authority.type === "delegated" && authority.artifactRead.includes(artifactId)
 
-  /** The version with its artifact; `null` when the caller cannot read it or there is none. */
-  const readVersion = async (artifactId: string, number: number | "latest") => {
+  /**
+   * The version, or the restore point, with its artifact; `null` when the caller cannot read it or
+   * there is none. A guest, of a link to the artifact or to what shares it, reads no restore point.
+   */
+  const readVersion = async (artifactId: string, asked: ArtifactVersionRef | "latest") => {
     const artifact = await getReadable(artifactId)
     if (!artifact) return null
-    if (number !== "latest" && number !== artifact.latestVersion && latestOnly(artifactId)) {
-      return null
-    }
+    const ref = asked === "latest" ? artifact.latestVersion : asked
+    if (restorePointRevision(ref) !== null && authority.type === "delegated") return null
+    if (ref !== artifact.latestVersion && latestOnly(artifactId)) return null
 
-    const version = await requireStorage().getVersion({
-      projectId: runtime.projectId,
-      artifactId,
-      version: number === "latest" ? artifact.latestVersion : number,
-    })
+    const version = await readArtifactVersion(
+      requireStorage(),
+      { projectId: runtime.projectId, artifactId },
+      ref
+    )
     return version ? { artifact, version } : null
   }
 
@@ -1194,38 +1211,29 @@ export function createArtifactsRuntime(
 
     async listRestorePoints(artifactId) {
       if (!(await getReadable(artifactId))) return null
-      if (latestOnly(artifactId)) return []
+      if (authority.type === "delegated") return []
       return requireStorage().listRestorePoints({ projectId: runtime.projectId, id: artifactId })
     },
 
-    async getRestorePoint(artifactId, revision) {
-      if (!(await getReadable(artifactId)) || latestOnly(artifactId)) return null
-      return requireStorage().getRestorePoint({
-        projectId: runtime.projectId,
-        artifactId,
-        revision,
-      })
-    },
-
-    async restore(artifactId, revision, input = {}) {
+    async restore(artifactId, version, input = {}) {
       // A live document takes the restored content as a change, so editors keep theirs.
       const context = { projectId: runtime.projectId, storage: requireStorage(), blobStorage }
-      const point = await context.storage.getRestorePoint({
-        projectId: runtime.projectId,
-        artifactId,
-        revision,
-      })
+      const from = await readArtifactVersion(
+        context.storage,
+        { projectId: runtime.projectId, artifactId },
+        version
+      )
       const restored = await withDocumentHolding(
         context,
         artifactId,
-        point?.files ?? null,
+        from?.files ?? null,
         input.baseRevision,
         (held) =>
           change(artifactId, (storage, author) =>
             storage.restoreTo({
               projectId: runtime.projectId,
               artifactId,
-              revision,
+              from: version,
               ...held,
               author,
               restoredAt: new Date(),

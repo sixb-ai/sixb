@@ -2,6 +2,7 @@ import { isArtifactKind } from "../../artifacts/kinds"
 import { ARTIFACT_COMMENT_LIMITS, ARTIFACT_STATE_LIMITS } from "../../artifacts/limits"
 import type { ArtifactOutline } from "../../artifacts/outline"
 import type { ArtifactReference } from "../../artifacts/references"
+import type { ArtifactVersionRef } from "../../artifacts/version-ref"
 import { type Principal, principalsEqual } from "../../auth"
 import { isFileRef } from "../../blob-storage"
 import { type ArtifactLatestVersion, ArtifactStorageError } from "./errors"
@@ -107,8 +108,9 @@ export function parseArtifactRestorePointRow(row: Row): ArtifactRestorePointReco
   const revision = positiveInteger(row.revision, "revision", `artifact '${artifactId}'`)
   const where = `restore point of artifact '${artifactId}' at revision ${revision}`
   const reason = row.reason
-  if (reason !== "turn" && reason !== "restore")
-    throw corrupt(where, "reason is not turn or restore")
+  if (reason !== "turn" && reason !== "restore" && reason !== "edit") {
+    throw corrupt(where, "reason is not turn, restore or edit")
+  }
   if ((reason === "turn") !== (row.turnRunId != null)) {
     throw corrupt(where, "a turn's restore point names its run, and only it does")
   }
@@ -218,6 +220,9 @@ export function parseArtifactFrameGrantRow(row: Row): ArtifactFrameGrantRecord {
     tokenHash: text(row.tokenHash, "tokenHash", where),
     artifactId,
     version: positiveInteger(row.version, "version", where),
+    ...(row.restorePoint == null
+      ? {}
+      : { restorePoint: positiveInteger(row.restorePoint, "restorePoint", where) }),
     filesDigest: text(row.filesDigest, "filesDigest", where),
     targets: frameTargets(json(row.targets, "targets", where), where),
     createdAt: date(row.createdAt, "createdAt", where),
@@ -521,11 +526,17 @@ export const artifactStorageErrors = {
       `[Sixb] Artifact '${id}' changed since revision ${baseRevision}, which this was based on: it is at revision ${latest.revision}, version ${latest.version}${latest.frozenBy ? `, which ${latest.frozenBy.type} '${latest.frozenBy.id}' created` : ""}.`,
       latest
     ),
-  restorePointNotFound: (id: string, revision: number) =>
-    new ArtifactStorageError(
-      "restore_point_not_found",
-      `[Sixb] Artifact '${id}' keeps no restore point of revision ${revision}.`
-    ),
+  /** What a restore names is not there: a version, or a restore point no longer kept. */
+  restoredNotFound: (id: string, from: ArtifactVersionRef) =>
+    typeof from === "number"
+      ? new ArtifactStorageError(
+          "artifact_not_found",
+          `[Sixb] Artifact '${id}' has no version ${from}.`
+        )
+      : new ArtifactStorageError(
+          "restore_point_not_found",
+          `[Sixb] Artifact '${id}' keeps no restore point '${from}'.`
+        ),
   stateFull: (message: string) => new ArtifactStorageError("artifact_state_full", message),
   commentNotFound: (artifactId: string, id: string) =>
     new ArtifactStorageError(

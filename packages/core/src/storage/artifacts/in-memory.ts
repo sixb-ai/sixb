@@ -1,4 +1,5 @@
 import { ARTIFACT_COMMENT_LIMITS, ARTIFACT_RESTORE_POINTS } from "../../artifacts/limits"
+import { restorePointRevision } from "../../artifacts/version-ref"
 import { type Principal, principalsEqual } from "../../auth"
 import type { FileRef } from "../../blob-storage"
 import type { AgentStorage } from "../agents"
@@ -257,8 +258,12 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     const stored = this.artifacts.get(key)
     if (!stored) throw artifactStorageErrors.notFound(input.artifactId)
 
-    const point = stored.restorePoints.find((each) => each.revision === input.revision)
-    if (!point) throw artifactStorageErrors.restorePointNotFound(input.artifactId, input.revision)
+    const point = restorePointRevision(input.from)
+    const restored =
+      point === null
+        ? stored.versions.find((each) => each.version === input.from)
+        : stored.restorePoints.find((each) => each.revision === point)
+    if (!restored) throw artifactStorageErrors.restoredNotFound(input.artifactId, input.from)
     assertBase(stored, input.baseRevision)
 
     // What the restore replaces is kept first, so the restore can be undone.
@@ -266,11 +271,11 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     const next = written(
       kept,
       {
-        title: point.title,
-        entry: point.entry,
-        files: point.files,
-        outline: point.outline,
-        references: point.references,
+        title: restored.title,
+        entry: restored.entry,
+        files: restored.files,
+        outline: restored.outline,
+        references: restored.references,
         author: input.author,
         updatedAt: input.restoredAt,
       },

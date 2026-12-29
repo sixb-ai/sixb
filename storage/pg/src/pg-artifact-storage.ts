@@ -20,6 +20,7 @@ import {
   parseArtifactVersionRow,
   parseArtifactVideoExportAskRow,
   parseArtifactVideoRenderRow,
+  restorePointRevision,
   storedCommentAnchor,
   turnUndoable,
 } from "@sixb/core/internal/storage"
@@ -122,7 +123,7 @@ const TURN_WRITE_COLUMNS = `artifact_id AS "artifactId", created, revision, writ
 
 const FRAME_GRANT_COLUMNS = `
   project_id AS "projectId", token_hash AS "tokenHash", artifact_id AS "artifactId", version,
-  files_digest AS "filesDigest", targets, created_at AS "createdAt", expires_at AS "expiresAt"
+  restore_point AS "restorePoint", files_digest AS "filesDigest", targets, created_at AS "createdAt", expires_at AS "expiresAt"
 `
 
 const COMMENT_COLUMNS = `
@@ -304,13 +305,22 @@ export class PgArtifactStorage implements ArtifactStorage {
       if (!current) throw artifactStorageErrors.notFound(input.artifactId)
       const { artifact } = current
 
-      const [row] = await tx<PgRow[]>`
-        SELECT ${tx.unsafe(RESTORE_POINT_COLUMNS)} FROM artifact_restore_points
-        WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
-          AND revision = ${input.revision}
-      `
-      if (!row) throw artifactStorageErrors.restorePointNotFound(input.artifactId, input.revision)
-      const point = parseArtifactRestorePointRow(row)
+      const point = restorePointRevision(input.from)
+      const [row] =
+        point === null
+          ? await tx<PgRow[]>`
+              SELECT ${tx.unsafe(VERSION_COLUMNS)} FROM artifact_versions
+              WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
+                AND version = ${input.from}
+            `
+          : await tx<PgRow[]>`
+              SELECT ${tx.unsafe(RESTORE_POINT_COLUMNS)} FROM artifact_restore_points
+              WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
+                AND revision = ${point}
+            `
+      if (!row) throw artifactStorageErrors.restoredNotFound(input.artifactId, input.from)
+      const restored =
+        point === null ? parseArtifactVersionRow(row) : parseArtifactRestorePointRow(row)
 
       const latest = await latestVersion(tx, artifact)
       assertBase(artifact, latest, input.baseRevision)
@@ -322,11 +332,11 @@ export class PgArtifactStorage implements ArtifactStorage {
         current,
         latest,
         {
-          title: point.title,
-          entry: point.entry,
-          files: point.files,
-          outline: point.outline,
-          references: point.references,
+          title: restored.title,
+          entry: restored.entry,
+          files: restored.files,
+          outline: restored.outline,
+          references: restored.references,
           author: input.author,
           updatedAt: input.restoredAt,
         },
@@ -653,10 +663,10 @@ export class PgArtifactStorage implements ArtifactStorage {
   async createFrameGrant(record: ArtifactFrameGrantRecord): Promise<void> {
     const rows = await this.sql`
       INSERT INTO artifact_frame_grants
-        (project_id, token_hash, artifact_id, version, files_digest, targets, created_at,
-         expires_at)
+        (project_id, token_hash, artifact_id, version, restore_point, files_digest, targets,
+         created_at, expires_at)
       SELECT ${record.projectId}, ${record.tokenHash}, ${record.artifactId}, ${record.version},
-             ${record.filesDigest}, ${JSON.stringify(record.targets)}::text::jsonb,
+             ${record.restorePoint ?? null}::int, ${record.filesDigest}, ${JSON.stringify(record.targets)}::text::jsonb,
              ${record.createdAt}, ${record.expiresAt}
       WHERE EXISTS (
         SELECT 1 FROM artifacts WHERE project_id = ${record.projectId} AND id = ${record.artifactId}

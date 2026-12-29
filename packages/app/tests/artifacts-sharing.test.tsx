@@ -666,8 +666,9 @@ describe("the version menu", () => {
     let moved = false
     const requests = recordApi((url, method) => {
       const points = `/api/artifacts/${ARTIFACT_ID}/restore-points`
+      const versions = `/api/artifacts/${ARTIFACT_ID}/versions`
       if (url.pathname === points) return Response.json({ restorePoints: [turn] })
-      if (url.pathname === `${points}/2` && method === "GET") {
+      if (url.pathname === `${versions}/r2` && method === "GET") {
         return Response.json({
           ...turn,
           entry: "workbook.json",
@@ -676,7 +677,7 @@ describe("the version menu", () => {
           references: [],
         })
       }
-      if (url.pathname === `${points}/2/restore`) {
+      if (url.pathname === `${versions}/r2/restore`) {
         return moved
           ? Response.json(
               {
@@ -710,7 +711,7 @@ describe("the version menu", () => {
     const ui = await restore()
     await waitFor(() => expect(ui.queryByRole("alertdialog") === null).toBe(true))
     expect(requests).toContainEqual({
-      call: `POST /api/artifacts/${ARTIFACT_ID}/restore-points/2/restore`,
+      call: `POST /api/artifacts/${ARTIFACT_ID}/versions/r2/restore`,
       body: { baseRevision: 3 },
     })
     ui.unmount()

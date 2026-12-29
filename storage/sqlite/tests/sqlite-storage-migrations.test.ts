@@ -261,6 +261,7 @@ const shippedMigrationIds = [
   "145-run-logs",
   "146-artifact-comment-edits",
   "147-agent-run-uploads",
+  "148-artifact-history",
 ]
 
 afterEach(async () => {
@@ -3877,6 +3878,42 @@ describe("SQLite storage migrations", () => {
       })
       expect(written.version).toMatchObject({ version: 4, revision: 3 })
       expect((await artifacts.getVersion({ ...at, version: 2 }))?.title).toBe("Report")
+    } finally {
+      db.close()
+    }
+  })
+
+  test("keeps every restore point when their table takes a new reason", () => {
+    // Removal proof: drop the INSERT … SELECT from migration 148; the artifact's history is gone.
+    const db = replayedDatabase("148-artifact-history")
+    try {
+      db.run(`
+        INSERT INTO artifacts (
+          project_id, id, kind, title, owner_principal_type, owner_principal_id,
+          latest_version, next_version, revision, created_at, updated_at
+        ) VALUES (
+          'project-a', 'art_0000000001', 'document', 'Report', 'user', 'usr-1', 1, 2, 2,
+          '2026-07-01T12:00:00.000Z', '2026-07-01T12:01:00.000Z'
+        )
+      `)
+      db.run(`
+        INSERT INTO artifact_restore_points (
+          project_id, artifact_id, revision, version, frozen, title, entry, files, outline, refs,
+          author_principal_type, author_principal_id, origin_thread_id, origin_run_id, updated_at,
+          reason, turn_run_id, created_at
+        ) VALUES (
+          'project-a', 'art_0000000001', 1, 1, 0, 'Report', 'document.md', '[]',
+          '{"kind":"document","headings":[]}', '[]', 'user', 'usr-1', 'thread-1', 'run-0',
+          '2026-07-01T12:00:00.000Z', 'turn', 'run-1', '2026-07-01T12:01:00.000Z'
+        )
+      `)
+      const held = db.query("SELECT * FROM artifact_restore_points").all()
+
+      const applied = migration("148-artifact-history").up(db)
+      if (applied instanceof Promise) throw new Error("expected synchronous SQLite migration")
+
+      expect(held).toHaveLength(1)
+      expect(db.query("SELECT * FROM artifact_restore_points").all()).toEqual(held)
     } finally {
       db.close()
     }

@@ -200,6 +200,7 @@ const SHIPPED_MIGRATIONS = [
   "161-link-override-indexes",
   "162-artifact-comment-edits",
   "163-agent-run-uploads",
+  "164-artifact-history",
 ]
 
 const steps = postgresStorageMigrations.steps

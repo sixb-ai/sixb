@@ -134,7 +134,7 @@ describe("an artifact's events", () => {
             files: await files("Welcome back"),
           }),
       ],
-      ["artifact.updated", () => marie.artifacts.restore(artifactId, 2)],
+      ["artifact.updated", () => marie.artifacts.restore(artifactId, "r2")],
       ["artifact.updated", () => marie.artifacts.freeze(artifactId)],
       ["artifact.commented", () => marie.artifacts.comments.create(artifactId, { body: "Warmer" })],
       [

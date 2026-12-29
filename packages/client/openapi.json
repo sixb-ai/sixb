@@ -2145,7 +2145,7 @@
     },
     {
       "name": "Artifact Versions",
-      "description": "Reading an artifact's versions, their files, and their queries"
+      "description": "Reading an artifact's versions and restore points, their files, and their queries, and restoring one"
     },
     {
       "name": "Artifact Renders",
@@ -2154,10 +2154,6 @@
     {
       "name": "Artifact Comments",
       "description": "Comments on an artifact"
-    },
-    {
-      "name": "Artifact Restore Points",
-      "description": "Earlier states of an artifact, and restoring one"
     },
     {
       "name": "Artifact State",
@@ -2252,7 +2248,6 @@
         "Artifact Versions",
         "Artifact Renders",
         "Artifact Comments",
-        "Artifact Restore Points",
         "Artifact State"
       ]
     },
@@ -70219,6 +70214,23 @@
                           "additionalProperties": false,
                           "description": "Who created it"
                         },
+                        "restorePoint": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["turn", "restore", "edit"],
+                              "description": "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
+                            },
+                            "createdAt": {
+                              "type": "string",
+                              "description": "When it was kept"
+                            }
+                          },
+                          "required": ["reason", "createdAt"],
+                          "additionalProperties": false,
+                          "description": "Set for a restore point: what the artifact held at `revision`, not a version"
+                        },
                         "boardPreviews": {
                           "type": "object",
                           "additionalProperties": {
@@ -76268,6 +76280,23 @@
                           "additionalProperties": false,
                           "description": "Who created it"
                         },
+                        "restorePoint": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["turn", "restore", "edit"],
+                              "description": "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
+                            },
+                            "createdAt": {
+                              "type": "string",
+                              "description": "When it was kept"
+                            }
+                          },
+                          "required": ["reason", "createdAt"],
+                          "additionalProperties": false,
+                          "description": "Set for a restore point: what the artifact held at `revision`, not a version"
+                        },
                         "boardPreviews": {
                           "type": "object",
                           "additionalProperties": {
@@ -77284,6 +77313,23 @@
                           "required": ["type", "id"],
                           "additionalProperties": false,
                           "description": "Who created it"
+                        },
+                        "restorePoint": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["turn", "restore", "edit"],
+                              "description": "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
+                            },
+                            "createdAt": {
+                              "type": "string",
+                              "description": "When it was kept"
+                            }
+                          },
+                          "required": ["reason", "createdAt"],
+                          "additionalProperties": false,
+                          "description": "Set for a restore point: what the artifact held at `revision`, not a version"
                         },
                         "boardPreviews": {
                           "type": "object",
@@ -80076,8 +80122,8 @@
     "/api/artifacts/{artifactId}/restore-points": {
       "get": {
         "summary": "List an artifact's restore points",
-        "description": "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version.",
-        "tags": ["Artifact Restore Points"],
+        "description": "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.",
+        "tags": ["Artifact Versions"],
         "operationId": "listArtifactRestorePoints",
         "security": [
           {
@@ -80118,7 +80164,7 @@
                             "type": "integer",
                             "exclusiveMinimum": true,
                             "minimum": 0,
-                            "description": "The revision whose content it holds, which restores it"
+                            "description": "The revision whose content it holds: r and it, such as r12, reads and restores it"
                           },
                           "version": {
                             "type": "integer",
@@ -80168,8 +80214,8 @@
                           },
                           "reason": {
                             "type": "string",
-                            "enum": ["turn", "restore"],
-                            "description": "Taken before an Agent turn's first write to the artifact, or before a restore"
+                            "enum": ["turn", "restore", "edit"],
+                            "description": "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
                           },
                           "turnRunId": {
                             "type": "string",
@@ -80400,851 +80446,11 @@
         }
       }
     },
-    "/api/artifacts/{artifactId}/restore-points/{revision}": {
-      "get": {
-        "summary": "Get an artifact's restore point",
-        "description": "Its files, outline, and references, as the latest version held them. Read a file's bytes with GET /api/artifacts/{artifactId}/restore-points/{revision}/content.",
-        "tags": ["Artifact Restore Points"],
-        "operationId": "getArtifactRestorePoint",
-        "security": [
-          {
-            "sixbAccessToken": []
-          },
-          {
-            "sixbSession": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "artifactId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "revision",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[1-9]\\d*$",
-              "description": "The revision whose content the restore point holds"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Response for status 200",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "artifactId": {
-                      "type": "string"
-                    },
-                    "revision": {
-                      "type": "integer",
-                      "exclusiveMinimum": true,
-                      "minimum": 0,
-                      "description": "The revision whose content it holds, which restores it"
-                    },
-                    "version": {
-                      "type": "integer",
-                      "exclusiveMinimum": true,
-                      "minimum": 0,
-                      "description": "The version it was taken of"
-                    },
-                    "frozen": {
-                      "type": "boolean",
-                      "description": "Whether that version was already created, and so frozen, when the point was taken: its content is then that version's"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "author": {
-                      "type": "object",
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "enum": ["user", "serviceAccount", "system"]
-                        },
-                        "id": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": ["type", "id"],
-                      "additionalProperties": false,
-                      "description": "Who had last written that content"
-                    },
-                    "origin": {
-                      "type": "object",
-                      "properties": {
-                        "threadId": {
-                          "type": "string"
-                        },
-                        "runId": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["threadId", "runId"],
-                      "additionalProperties": false
-                    },
-                    "updatedAt": {
-                      "type": "string",
-                      "description": "When that content was written"
-                    },
-                    "reason": {
-                      "type": "string",
-                      "enum": ["turn", "restore"],
-                      "description": "Taken before an Agent turn's first write to the artifact, or before a restore"
-                    },
-                    "turnRunId": {
-                      "type": "string",
-                      "description": "With turn: the turn's run"
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "description": "When it was taken"
-                    },
-                    "entry": {
-                      "type": "string"
-                    },
-                    "files": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string",
-                            "minLength": 1,
-                            "description": "The file's path inside the artifact, such as figures/revenue.svg"
-                          },
-                          "file": {
-                            "type": "object",
-                            "properties": {
-                              "blobId": {
-                                "type": "string"
-                              },
-                              "digest": {
-                                "type": "string",
-                                "pattern": "^sha256:[a-f0-9]{64}$"
-                              },
-                              "sizeBytes": {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              "fileName": {
-                                "type": "string"
-                              },
-                              "mediaType": {
-                                "type": "string"
-                              },
-                              "logicalPath": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["blobId", "digest", "sizeBytes"],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": ["path", "file"],
-                        "additionalProperties": false
-                      }
-                    },
-                    "outline": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["document"]
-                            },
-                            "headings": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "depth": {
-                                    "type": "integer"
-                                  },
-                                  "text": {
-                                    "type": "string"
-                                  },
-                                  "slug": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": ["depth", "text", "slug"],
-                                "additionalProperties": false
-                              }
-                            },
-                            "format": {
-                              "type": "string",
-                              "enum": ["html"],
-                              "description": "html for a designed document, document.html with its own stylesheets"
-                            },
-                            "paper": {
-                              "type": "object",
-                              "properties": {
-                                "width": {
-                                  "type": "number"
-                                },
-                                "height": {
-                                  "type": "number"
-                                },
-                                "margin": {
-                                  "type": "object",
-                                  "properties": {
-                                    "top": {
-                                      "type": "number"
-                                    },
-                                    "right": {
-                                      "type": "number"
-                                    },
-                                    "bottom": {
-                                      "type": "number"
-                                    },
-                                    "left": {
-                                      "type": "number"
-                                    }
-                                  },
-                                  "required": ["top", "right", "bottom", "left"],
-                                  "additionalProperties": false
-                                }
-                              },
-                              "required": ["width", "height", "margin"],
-                              "additionalProperties": false,
-                              "description": "The sheet a designed document's @page rule sets, in CSS pixels: its size and margins"
-                            },
-                            "holder": {
-                              "type": "object",
-                              "properties": {
-                                "objectTypeId": {
-                                  "type": "string"
-                                },
-                                "links": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "description": "The holder's links its fields read through"
-                                }
-                              },
-                              "required": ["objectTypeId", "links"],
-                              "additionalProperties": false,
-                              "description": "The object a designed document shows live data of, as <meta name=\"sixb:object-type\"> names its type: the one object of that type that holds the document"
-                            }
-                          },
-                          "required": ["kind", "headings"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["sheet"]
-                            },
-                            "sheets": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "rows": {
-                                    "type": "integer",
-                                    "description": "The rows of its CSV; none for a live sheet"
-                                  },
-                                  "columns": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "query": {
-                                    "type": "string",
-                                    "description": "A live sheet's query, queries/<name>.json, whose rows each reader reads"
-                                  }
-                                },
-                                "required": ["name", "rows", "columns"],
-                                "additionalProperties": false
-                              }
-                            },
-                            "charts": {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            }
-                          },
-                          "required": ["kind", "sheets", "charts"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["slides"]
-                            },
-                            "slides": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "title": {
-                                    "type": "string"
-                                  }
-                                },
-                                "additionalProperties": false
-                              }
-                            }
-                          },
-                          "required": ["kind", "slides"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["page"]
-                            },
-                            "title": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["kind"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["canvas"]
-                            },
-                            "items": {
-                              "type": "array",
-                              "items": {
-                                "anyOf": [
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "id": {
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "type": "string",
-                                        "enum": ["board"]
-                                      },
-                                      "title": {
-                                        "type": "string"
-                                      },
-                                      "file": {
-                                        "type": "string"
-                                      },
-                                      "w": {
-                                        "type": "number"
-                                      },
-                                      "h": {
-                                        "type": "number"
-                                      },
-                                      "renderKey": {
-                                        "type": "string",
-                                        "description": "What the board's preview is a picture of: a board kept as it was keeps it"
-                                      }
-                                    },
-                                    "required": ["id", "type", "file", "w", "h"],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "id": {
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "type": "string",
-                                        "enum": ["section"]
-                                      },
-                                      "title": {
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": ["id", "type"],
-                                    "additionalProperties": false
-                                  }
-                                ]
-                              }
-                            },
-                            "themes": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "enum": ["light", "dark"]
-                              },
-                              "description": "The modes each board has a preview in: both, or the one its theme.json pins"
-                            }
-                          },
-                          "required": ["kind", "items"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["video"]
-                            },
-                            "width": {
-                              "type": "integer",
-                              "description": "The frame's width, in pixels"
-                            },
-                            "height": {
-                              "type": "integer",
-                              "description": "The frame's height, in pixels"
-                            },
-                            "fps": {
-                              "type": "integer",
-                              "description": "Frames a second"
-                            },
-                            "durationMs": {
-                              "type": "integer"
-                            },
-                            "posterMs": {
-                              "type": "integer",
-                              "description": "The instant that shows it before it plays: its root's data-poster"
-                            },
-                            "scenes": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "id": {
-                                    "type": "string",
-                                    "description": "What #<id> names in an address to the scene"
-                                  },
-                                  "label": {
-                                    "type": "string",
-                                    "description": "Its host's data-label"
-                                  },
-                                  "startMs": {
-                                    "type": "integer"
-                                  },
-                                  "durationMs": {
-                                    "type": "integer"
-                                  },
-                                  "renderKey": {
-                                    "type": "string",
-                                    "description": "What the scene renders to: a scene kept as it was keeps its key"
-                                  }
-                                },
-                                "required": ["id", "startMs", "durationMs", "renderKey"],
-                                "additionalProperties": false
-                              },
-                              "description": "Its scenes, in the order they start"
-                            }
-                          },
-                          "required": ["kind", "width", "height", "fps", "durationMs", "scenes"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": ["file"]
-                            },
-                            "mediaType": {
-                              "type": "string"
-                            }
-                          },
-                          "required": ["kind", "mediaType"],
-                          "additionalProperties": false
-                        }
-                      ]
-                    },
-                    "references": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "address": {
-                            "type": "string"
-                          },
-                          "as": {
-                            "type": "string",
-                            "enum": ["embed", "link"]
-                          },
-                          "at": {
-                            "type": "string"
-                          },
-                          "resolvedVersion": {
-                            "type": "integer",
-                            "exclusiveMinimum": true,
-                            "minimum": 0
-                          }
-                        },
-                        "required": ["address", "as", "at", "resolvedVersion"],
-                        "additionalProperties": false
-                      }
-                    }
-                  },
-                  "required": [
-                    "artifactId",
-                    "revision",
-                    "version",
-                    "frozen",
-                    "title",
-                    "author",
-                    "updatedAt",
-                    "reason",
-                    "createdAt",
-                    "entry",
-                    "files",
-                    "outline",
-                    "references"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Response for status 403",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string",
-                      "description": "Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable."
-                    },
-                    "latest": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "integer"
-                        },
-                        "revision": {
-                          "type": "integer"
-                        },
-                        "author": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": ["user", "serviceAccount", "system"]
-                            },
-                            "id": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": ["type", "id"],
-                          "additionalProperties": false
-                        },
-                        "frozenBy": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": ["user", "serviceAccount", "system"]
-                            },
-                            "id": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": ["type", "id"],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": ["version", "revision", "author"],
-                      "additionalProperties": false,
-                      "description": "With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen"
-                    }
-                  },
-                  "required": ["error"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Response for status 404",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string",
-                      "description": "Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable."
-                    },
-                    "latest": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "integer"
-                        },
-                        "revision": {
-                          "type": "integer"
-                        },
-                        "author": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": ["user", "serviceAccount", "system"]
-                            },
-                            "id": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": ["type", "id"],
-                          "additionalProperties": false
-                        },
-                        "frozenBy": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": ["user", "serviceAccount", "system"]
-                            },
-                            "id": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": ["type", "id"],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": ["version", "revision", "author"],
-                      "additionalProperties": false,
-                      "description": "With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen"
-                    }
-                  },
-                  "required": ["error"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "Response for status 501",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string",
-                      "description": "Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable."
-                    },
-                    "latest": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "integer"
-                        },
-                        "revision": {
-                          "type": "integer"
-                        },
-                        "author": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": ["user", "serviceAccount", "system"]
-                            },
-                            "id": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": ["type", "id"],
-                          "additionalProperties": false
-                        },
-                        "frozenBy": {
-                          "type": "object",
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": ["user", "serviceAccount", "system"]
-                            },
-                            "id": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "required": ["type", "id"],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": ["version", "revision", "author"],
-                      "additionalProperties": false,
-                      "description": "With artifact_moved: the artifact's latest version, its revision, who last wrote it, and who created it once it is frozen"
-                    }
-                  },
-                  "required": ["error"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/artifacts/{artifactId}/restore-points/{revision}/content": {
-      "get": {
-        "summary": "Get a file of an artifact's restore point",
-        "tags": ["Artifact Restore Points"],
-        "operationId": "getArtifactRestorePointFileContent",
-        "security": [
-          {
-            "sixbAccessToken": []
-          },
-          {
-            "sixbSession": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "File content",
-            "content": {
-              "application/octet-stream": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "206": {
-            "description": "Partial file content",
-            "content": {
-              "application/octet-stream": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "304": {
-            "description": "File representation is unchanged; reuse the privately cached content"
-          },
-          "400": {
-            "description": "Response for status 400",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Response for status 404",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "416": {
-            "description": "Requested byte range is not satisfiable"
-          },
-          "501": {
-            "description": "The storage role backing this content is not configured",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "artifactId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "revision",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[1-9]\\d*$",
-              "description": "The revision whose content the restore point holds"
-            }
-          },
-          {
-            "name": "path",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "disposition",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": ["inline", "attachment"]
-            }
-          },
-          {
-            "name": "v",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "description": "Client cache key; the route still resolves the current file"
-            }
-          }
-        ]
-      }
-    },
-    "/api/artifacts/{artifactId}/restore-points/{revision}/restore": {
+    "/api/artifacts/{artifactId}/versions/{version}/restore": {
       "post": {
         "summary": "Restore an artifact",
-        "description": "Puts a restore point's content back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.",
-        "tags": ["Artifact Restore Points"],
+        "description": "Puts the content of a version, or of a restore point, back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.",
+        "tags": ["Artifact Versions"],
         "operationId": "restoreArtifact",
         "security": [
           {
@@ -81268,13 +80474,13 @@
             }
           },
           {
-            "name": "revision",
+            "name": "version",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[1-9]\\d*$",
-              "description": "The revision whose content the restore point holds"
+              "pattern": "^r?[1-9]\\d{0,8}$",
+              "description": "What it puts back: a version number, or a restore point as r and its revision"
             }
           }
         ],
@@ -81875,6 +81081,23 @@
                           "additionalProperties": false,
                           "description": "Who created it"
                         },
+                        "restorePoint": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["turn", "restore", "edit"],
+                              "description": "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
+                            },
+                            "createdAt": {
+                              "type": "string",
+                              "description": "When it was kept"
+                            }
+                          },
+                          "required": ["reason", "createdAt"],
+                          "additionalProperties": false,
+                          "description": "Set for a restore point: what the artifact held at `revision`, not a version"
+                        },
                         "boardPreviews": {
                           "type": "object",
                           "additionalProperties": {
@@ -82280,8 +81503,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           }
         ],
@@ -82604,8 +81827,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           }
         ],
@@ -83105,8 +82328,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           }
         ],
@@ -83584,6 +82807,23 @@
                       "additionalProperties": false,
                       "description": "Who created it"
                     },
+                    "restorePoint": {
+                      "type": "object",
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": ["turn", "restore", "edit"],
+                          "description": "Kept before an Agent turn's first write to the artifact, before a restore, or before edits by someone else than the Agent"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "description": "When it was kept"
+                        }
+                      },
+                      "required": ["reason", "createdAt"],
+                      "additionalProperties": false,
+                      "description": "Set for a restore point: what the artifact held at `revision`, not a version"
+                    },
                     "boardPreviews": {
                       "type": "object",
                       "additionalProperties": {
@@ -83855,8 +83095,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -84279,8 +83519,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -84333,8 +83573,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -84800,8 +84040,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           }
         ]
@@ -84876,8 +84116,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -84962,8 +84202,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           }
         ]
@@ -85064,8 +84304,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -85226,8 +84466,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -85335,8 +84575,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -85452,8 +84692,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -85528,8 +84768,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -86544,8 +85784,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {
@@ -86663,8 +85903,8 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^(?:latest|[1-9]\\d*)$",
-              "description": "A version number, or \"latest\""
+              "pattern": "^(?:latest|r?[1-9]\\d{0,8})$",
+              "description": "A version number, \"latest\", or a restore point as r and its revision, such as r12: what the artifact held then. A restore point no longer kept answers 404 restore_point_not_found"
             }
           },
           {

@@ -85,8 +85,6 @@ import {
   getArtifactMediaContent,
   getArtifactPdf,
   getArtifactQuery,
-  getArtifactRestorePoint,
-  getArtifactRestorePointFileContent,
   getArtifactSharing,
   getArtifactState,
   getArtifactVersion,
@@ -483,12 +481,6 @@ import type {
   GetArtifactQueryError,
   GetArtifactQueryResponse,
   GetArtifactResponse,
-  GetArtifactRestorePointData,
-  GetArtifactRestorePointError,
-  GetArtifactRestorePointFileContentData,
-  GetArtifactRestorePointFileContentError,
-  GetArtifactRestorePointFileContentResponse,
-  GetArtifactRestorePointResponse,
   GetArtifactSharingData,
   GetArtifactSharingError,
   GetArtifactSharingResponse,
@@ -7409,7 +7401,7 @@ export const listArtifactRestorePointsQueryKey = (
 /**
  * List an artifact's restore points
  *
- * What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version.
+ * What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.
  */
 export const listArtifactRestorePointsOptions = (options: Options<ListArtifactRestorePointsData>) =>
   queryOptions<
@@ -7430,65 +7422,10 @@ export const listArtifactRestorePointsOptions = (options: Options<ListArtifactRe
     queryKey: listArtifactRestorePointsQueryKey(options),
   })
 
-export const getArtifactRestorePointQueryKey = (options: Options<GetArtifactRestorePointData>) =>
-  createQueryKey("getArtifactRestorePoint", options)
-
-/**
- * Get an artifact's restore point
- *
- * Its files, outline, and references, as the latest version held them. Read a file's bytes with GET /api/artifacts/{artifactId}/restore-points/{revision}/content.
- */
-export const getArtifactRestorePointOptions = (options: Options<GetArtifactRestorePointData>) =>
-  queryOptions<
-    GetArtifactRestorePointResponse,
-    GetArtifactRestorePointError,
-    GetArtifactRestorePointResponse,
-    ReturnType<typeof getArtifactRestorePointQueryKey>
-  >({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await getArtifactRestorePoint({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: getArtifactRestorePointQueryKey(options),
-  })
-
-export const getArtifactRestorePointFileContentQueryKey = (
-  options: Options<GetArtifactRestorePointFileContentData>
-) => createQueryKey("getArtifactRestorePointFileContent", options)
-
-/**
- * Get a file of an artifact's restore point
- */
-export const getArtifactRestorePointFileContentOptions = (
-  options: Options<GetArtifactRestorePointFileContentData>
-) =>
-  queryOptions<
-    GetArtifactRestorePointFileContentResponse,
-    GetArtifactRestorePointFileContentError,
-    GetArtifactRestorePointFileContentResponse,
-    ReturnType<typeof getArtifactRestorePointFileContentQueryKey>
-  >({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await getArtifactRestorePointFileContent({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: getArtifactRestorePointFileContentQueryKey(options),
-  })
-
 /**
  * Restore an artifact
  *
- * Puts a restore point's content back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.
+ * Puts the content of a version, or of a restore point, back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.
  */
 export const restoreArtifactMutation = (
   options?: Partial<Options<RestoreArtifactData>>

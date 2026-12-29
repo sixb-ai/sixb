@@ -1,6 +1,7 @@
 /** Implementation exports for Sixb packages only. */
 
 export { ARTIFACT_RESTORE_POINTS } from "../artifacts/limits"
+export { restorePointRevision } from "../artifacts/version-ref"
 export { inertMigrations } from "../migrations/validation"
 export { sameShape } from "../ontology/type-shapes"
 export { normalizeRecordActionRunInput, resolveActionRunEffects } from "./action-runs/record"

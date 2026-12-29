@@ -2,6 +2,7 @@ import type { ArtifactKind } from "../../artifacts/kinds"
 import type { ArtifactOutline } from "../../artifacts/outline"
 import type { ArtifactReference } from "../../artifacts/references"
 import type { ArtifactThemeMode } from "../../artifacts/theme"
+import type { ArtifactVersionRef } from "../../artifacts/version-ref"
 import type { Principal, UserPrincipal } from "../../auth"
 import type { FileRef } from "../../blob-storage"
 
@@ -91,12 +92,24 @@ export interface ArtifactVersionRecord {
   readonly frozenAt?: Date
   /** Who created it, with `frozenAt`. */
   readonly frozenBy?: Principal
+  /**
+   * What a restore point was taken before, and when, for one read as a version (see
+   * `readArtifactVersion`). Storage never sets it: a stored version is not one.
+   */
+  readonly restorePoint?: Pick<ArtifactRestorePointRecord, "reason" | "createdAt">
 }
 
 /** What a write puts in a version: its content, who wrote it, and when (`updatedAt`). */
 export type ArtifactVersionInput = Omit<
   ArtifactVersionRecord,
-  "projectId" | "artifactId" | "version" | "revision" | "createdAt" | "frozenAt" | "frozenBy"
+  | "projectId"
+  | "artifactId"
+  | "version"
+  | "revision"
+  | "createdAt"
+  | "frozenAt"
+  | "frozenBy"
+  | "restorePoint"
 >
 
 export interface CreateArtifactInput {
@@ -171,7 +184,7 @@ export interface ArtifactRestorePointRecord {
   readonly createdAt: Date
 }
 
-export type ArtifactRestorePointReason = "turn" | "restore"
+export type ArtifactRestorePointReason = "turn" | "restore" | "edit"
 
 export interface GetArtifactRestorePointInput {
   readonly projectId: string
@@ -182,8 +195,8 @@ export interface GetArtifactRestorePointInput {
 export interface RestoreArtifactInput {
   readonly projectId: string
   readonly artifactId: string
-  /** The restore point's revision. */
-  readonly revision: number
+  /** What it puts back: a version by its number, or a restore point as `r` and its revision. */
+  readonly from: ArtifactVersionRef
   /** The revision the caller saw: past it, `artifact_moved`. */
   readonly baseRevision?: number
   /** Who restores: the restored content's author from now on. */
@@ -378,6 +391,8 @@ export interface ArtifactFrameGrantRecord {
   readonly tokenHash: string
   readonly artifactId: string
   readonly version: number
+  /** The revision of the restore point it shows; none when it shows the version itself. */
+  readonly restorePoint?: number
   /**
    * The files the frame serves, as a SHA-256 hex of their paths and digests: every file but a
    * canvas's `canvas.json`, so moving a canvas's items keeps its boards' links.
@@ -767,9 +782,10 @@ export interface ArtifactStorage {
   listRestorePoints(input: GetArtifactInput): Promise<ArtifactRestorePointRecord[]>
   getRestorePoint(input: GetArtifactRestorePointInput): Promise<ArtifactRestorePointRecord | null>
   /**
-   * Writes a restore point's content to the latest version, as `publish` writes, after
-   * keeping a restore point of what it replaces, so the restore can be undone. Throws
-   * `artifact_not_found`, `restore_point_not_found`, or `artifact_moved` past `baseRevision`.
+   * Writes the content of a version or of a restore point to the latest version, as `publish`
+   * writes, after keeping a restore point of what it replaces, so the restore can be undone. Throws
+   * `artifact_not_found`, for a version it does not have too, `restore_point_not_found`, or
+   * `artifact_moved` past `baseRevision`.
    */
   restoreTo(input: RestoreArtifactInput): Promise<PublishedArtifactVersion>
   /** The artifacts a turn wrote, its sub-agents' writes among them, by artifact id. */

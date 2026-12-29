@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import type { FileRef } from "../../blob-storage/types"
 import type { ArtifactStorage, ArtifactVersionRecord } from "../../storage/artifacts/types"
 import { type JobPut, putJob } from "../../workers/job-kinds"
+import { artifactVersionRef } from "../version-ref"
 import { frameKitDigest } from "./previews"
 import { DOCUMENT_HTML_ENTRY } from "./validate/document-html"
 
@@ -71,7 +72,7 @@ export async function requestDocumentPdf(
     key: renderKey,
     payload: {
       artifactId: version.artifactId,
-      version: version.version,
+      version: artifactVersionRef(version),
       renderKey,
       ...(options.document ? { document: options.document } : {}),
     },

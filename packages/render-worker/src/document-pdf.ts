@@ -5,6 +5,7 @@ import {
   DOCUMENT_PDF_JOB,
   documentPdfKey,
   MAX_DOCUMENT_PDF_BYTES,
+  readArtifactVersion,
   titleFileName,
 } from "@sixb/core/internal/artifacts/publish"
 import type { Job } from "@sixb/core/internal/workers"
@@ -51,14 +52,14 @@ export async function printDocumentPdf(input: {
   const artifacts = host.storage.artifacts
   if (!artifacts || !host.sandboxes) return
 
-  const { artifactId, version: number, renderKey, document } = job.payload
-  const version = await artifacts.getVersion({ projectId: host.id, artifactId, version: number })
+  const { artifactId, version: ref, renderKey, document } = job.payload
+  const version = await readArtifactVersion(artifacts, { projectId: host.id, artifactId }, ref)
   if (!version || documentPdfKey(version, document) !== renderKey) return
   if (await artifacts.getPdf({ projectId: host.id, renderKey })) return
 
   const printed = await inRenderSandbox(
     { sandboxes: host.sandboxes },
-    `printed '${artifactId}' version ${number}`,
+    `printed '${artifactId}' version ${ref}`,
     { timeoutMs: DOCUMENT_PDF_JOB.timeoutMs, signal: input.signal },
     (sandbox, left, signal) =>
       print({

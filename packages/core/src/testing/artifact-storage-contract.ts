@@ -458,12 +458,15 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         const grant = (seed: string, expiresInMinutes: number) =>
           frameGrant(seed, { expiresAt: at(expiresInMinutes) })
         await artifacts.createFrameGrant(grant("a", 60))
-        await artifacts.createFrameGrant(grant("b", 5))
+        await artifacts.createFrameGrant({ ...grant("b", 5), restorePoint: 12 })
         await artifacts.createFrameGrant(grant("c", 10))
 
         expect(await artifacts.findFrameGrant({ projectId, tokenHash: "a".repeat(64) })).toEqual(
           grant("a", 60)
         )
+        expect(
+          await artifacts.findFrameGrant({ projectId, tokenHash: "b".repeat(64) })
+        ).toMatchObject({ version: 1, restorePoint: 12 })
         expect(
           await artifacts.findFrameGrant({ projectId: otherProjectId, tokenHash: "a".repeat(64) })
         ).toBeNull()
@@ -862,7 +865,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         const restored = await artifacts.restoreTo({
           projectId,
           artifactId: "art_report",
-          revision: 1,
+          from: "r1",
           baseRevision: 2,
           author: otherOwner,
           restoredAt: at(2),
@@ -902,7 +905,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         const reopened = await artifacts.restoreTo({
           projectId,
           artifactId: "art_report",
-          revision: 2,
+          from: "r2",
           author: owner,
           restoredAt: at(4),
         })
@@ -912,11 +915,41 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
             ?.frozenAt
         ).toEqual(at(3))
 
+        // A created version is restored as a restore point is, and stays as it was.
+        const fromVersion = await artifacts.restoreTo({
+          projectId,
+          artifactId: "art_report",
+          from: 1,
+          baseRevision: 5,
+          author: otherOwner,
+          restoredAt: at(5),
+        })
+        expect(fromVersion.version).toMatchObject({
+          version: 2,
+          revision: 6,
+          title: "Q3 report",
+          author: otherOwner,
+        })
+        expect(fromVersion.version.frozenAt).toBeUndefined()
+        expect(
+          await artifacts.getRestorePoint({ projectId, artifactId: "art_report", revision: 5 })
+        ).toMatchObject({ title: "Agent's", version: 2, reason: "restore" })
         await expectArtifactError(
           artifacts.restoreTo({
             projectId,
             artifactId: "art_report",
-            revision: 9,
+            from: 9,
+            author: owner,
+            restoredAt: at(6),
+          }),
+          "artifact_not_found"
+        )
+
+        await expectArtifactError(
+          artifacts.restoreTo({
+            projectId,
+            artifactId: "art_report",
+            from: "r9",
             author: owner,
             restoredAt: at(5),
           }),
@@ -926,7 +959,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
           artifacts.restoreTo({
             projectId,
             artifactId: "art_report",
-            revision: 1,
+            from: "r1",
             baseRevision: 4,
             author: owner,
             restoredAt: at(5),
@@ -937,7 +970,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
           artifacts.restoreTo({
             projectId,
             artifactId: "art_missing",
-            revision: 1,
+            from: "r1",
             author: owner,
             restoredAt: at(5),
           }),
@@ -1457,7 +1490,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         const back = await artifacts.restoreTo({
           projectId,
           artifactId: "art_report",
-          revision: point?.revision ?? 0,
+          from: `r${point?.revision ?? 0}`,
           author: owner,
           restoredAt: at(4),
           document: restored,
@@ -1466,7 +1499,7 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         const again = await artifacts.restoreTo({
           projectId,
           artifactId: "art_report",
-          revision: back.artifact.revision - 1,
+          from: `r${back.artifact.revision - 1}`,
           author: owner,
           restoredAt: at(5),
         })

@@ -162,7 +162,7 @@ describe("sixb.artifacts.links", () => {
     const versions = await guest?.artifacts.listVersions(artifactId)
     expect(versions?.versions.map((version) => version.version)).toEqual([2])
     expect(await guest?.artifacts.listRestorePoints(artifactId)).toEqual([])
-    expect(await guest?.artifacts.getRestorePoint(artifactId, point!.revision)).toBeNull()
+    expect(await guest?.artifacts.getVersion(artifactId, `r${point!.revision}`)).toBeNull()
 
     // Its owner still reads every version.
     const all = await alice.artifacts.listVersions(artifactId)

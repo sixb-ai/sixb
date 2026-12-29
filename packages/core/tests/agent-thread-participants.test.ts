@@ -835,29 +835,42 @@ describe("artifacts a shared conversation shares", () => {
     const [point] = (await participant.artifacts.listRestorePoints(artifact.id)) ?? []
     expect(point).toMatchObject({ revision: 3, version: 1, frozen: true, reason: "turn" })
 
-    const restored = await participant.artifacts.restore(artifact.id, 3, { baseRevision: 4 })
+    const restored = await participant.artifacts.restore(artifact.id, "r3", { baseRevision: 4 })
     expect(restored.version).toMatchObject({
       version: 2,
       revision: 5,
       title: content.title,
       author: bob,
     })
-    expect(await owner.artifacts.getRestorePoint(artifact.id, 4)).toMatchObject({
+    expect(await owner.artifacts.getVersion(artifact.id, "r4")).toMatchObject({
+      version: 2,
+      revision: 4,
       title: "Turn's draft",
-      reason: "restore",
+      restorePoint: { reason: "restore" },
     })
+    // One kept of a version already created reads as that version did: created, by whom.
+    expect(await owner.artifacts.getVersion(artifact.id, "r3")).toMatchObject({
+      version: 1,
+      frozenAt: frozen.version.frozenAt,
+      frozenBy: frozen.version.frozenBy,
+      restorePoint: { reason: "turn" },
+    })
+
+    // A created version is restored by its number.
+    const again = await owner.artifacts.restore(artifact.id, 1, { baseRevision: 5 })
+    expect(again.version).toMatchObject({ version: 2, revision: 6, title: content.title })
 
     for (const refused of [
       () => other.artifacts.freeze(artifact.id),
-      () => other.artifacts.restore(artifact.id, 4),
+      () => other.artifacts.restore(artifact.id, "r4"),
     ]) {
       expect(await refused().catch((error: unknown) => error)).toMatchObject({
         code: "not_shared",
       })
     }
     expect(await other.artifacts.listRestorePoints(artifact.id)).toBeNull()
-    expect(await other.artifacts.getRestorePoint(artifact.id, 4)).toBeNull()
-    await expect(participant.artifacts.restore(artifact.id, 9)).rejects.toMatchObject({
+    expect(await other.artifacts.getVersion(artifact.id, "r4")).toBeNull()
+    await expect(participant.artifacts.restore(artifact.id, "r9")).rejects.toMatchObject({
       code: "restore_point_not_found",
     })
   })

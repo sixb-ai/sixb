@@ -3,10 +3,7 @@ import {
   type ListArtifactRestorePointsResponse,
   restoreArtifact,
 } from "@sixb/client"
-import {
-  getArtifactRestorePointOptions,
-  listArtifactRestorePointsOptions,
-} from "@sixb/client/hooks"
+import { getArtifactVersionOptions, listArtifactRestorePointsOptions } from "@sixb/client/hooks"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -346,8 +343,8 @@ export function RestoreDialog({
   const artifactId = detail.artifact.id
 
   const held = useQuery({
-    ...getArtifactRestorePointOptions({
-      path: { artifactId, revision: String(point?.revision ?? 0) },
+    ...getArtifactVersionOptions({
+      path: { artifactId, version: `r${point?.revision ?? 1}` },
     }),
     enabled: point !== null,
     staleTime: Number.POSITIVE_INFINITY,
@@ -360,7 +357,7 @@ export function RestoreDialog({
     setState("working")
     try {
       await restoreArtifact({
-        path: { artifactId, revision: String(point.revision) },
+        path: { artifactId, version: `r${point.revision}` },
         body: { baseRevision: detail.artifact.revision },
         throwOnError: true,
       })

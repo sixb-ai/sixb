@@ -1,4 +1,5 @@
 import type { VideoOutline } from "../artifacts/outline"
+import type { ArtifactVersionRef } from "../artifacts/version-ref"
 import type { VideoMediaFile, VideoSegment } from "../artifacts/video/export"
 import type { FileRef } from "../blob-storage/types"
 import type { JsonValue } from "../json"
@@ -47,7 +48,7 @@ export interface AgentModelCallCheckJob {
  */
 export interface ArtifactPdfJob {
   readonly artifactId: string
-  readonly version: number
+  readonly version: ArtifactVersionRef
   /**
    * What the version printed when it was asked for: once its content changes, the job prints
    * nothing, and the next ask prints what it holds then.

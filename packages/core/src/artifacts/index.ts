@@ -140,6 +140,12 @@ export {
   parseArtifactTheme,
 } from "./theme"
 export { ARTIFACT_TONES, type ArtifactTone } from "./tones"
+export {
+  type ArtifactRestorePointRef,
+  type ArtifactVersionRef,
+  artifactVersionRef,
+  parseArtifactVersionRef,
+} from "./version-ref"
 export { videoPosterMs } from "./video/project"
 export {
   type LiveSheetColumnSource,
