@@ -62,6 +62,11 @@ const CLI_API_ROUTES = [
   "GET /api/agent-memory/:repo",
   "POST /api/agent-memory/:repo/revisions",
   "GET /api/agent-threads/:threadId/messages",
+  "GET /api/artifacts",
+  "POST /api/artifacts",
+  "GET /api/artifacts/:artifactId",
+  "PUT /api/artifacts/:artifactId/content",
+  "GET /api/artifacts/:artifactId/versions/:version",
   "GET /api/artifacts/:artifactId/versions/:version/content",
   "GET /api/artifacts/:artifactId/versions/:version/media",
   "GET /api/artifacts/:artifactId/versions/:version/media/content",
@@ -72,9 +77,6 @@ const CLI_API_ROUTES = [
   "POST /api/artifacts/:artifactId/comments",
   "POST /api/artifacts/:artifactId/comments/:commentId/resolve",
 ] as const
-
-const ARTIFACTS_THROUGH_THE_RUNNER =
-  "The run's session reaches artifacts for publish_artifact and $SIXB_ARTIFACTS."
 
 const COPIES_THROUGH_DEV =
   "`sixb dev --branch`, the project's own `sixb`, opens the conversation's copy of production."
@@ -88,14 +90,10 @@ const INTENTIONAL_CLI_ROUTE_ALTERNATIVES = new Map([
     "GET /api/agent-threads/:threadId/messages/:messageId/files/content",
     "Run attachments are materialized in the sandbox before the model starts.",
   ],
-  // A runner's session publishes and reads the conversation's artifacts through these; the Agent
-  // publishes with publish_artifact and finds each latest version in $SIXB_ARTIFACTS.
-  ["GET /api/artifacts", ARTIFACTS_THROUGH_THE_RUNNER],
-  ["GET /api/artifacts/:artifactId", ARTIFACTS_THROUGH_THE_RUNNER],
-  ["GET /api/artifacts/:artifactId/versions/:version", ARTIFACTS_THROUGH_THE_RUNNER],
-  ["GET /api/artifacts/:artifactId/versions/:version/queries/:name", ARTIFACTS_THROUGH_THE_RUNNER],
-  ["POST /api/artifacts", ARTIFACTS_THROUGH_THE_RUNNER],
-  ["PUT /api/artifacts/:artifactId/content", ARTIFACTS_THROUGH_THE_RUNNER],
+  [
+    "GET /api/artifacts/:artifactId/versions/:version/queries/:name",
+    "The run's session reads what a version's queries return, for publish_artifact's layout check.",
+  ],
   ["POST /api/branches/copies", COPIES_THROUGH_DEV],
   ["POST /api/branches/copies/open", COPIES_THROUGH_DEV],
   ["POST /api/branches/copies/keep-open", COPIES_THROUGH_DEV],

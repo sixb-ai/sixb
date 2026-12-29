@@ -60,15 +60,44 @@ revision and who last wrote it, rather than replace changes you never saw:
 await sixb.artifacts.update(artifact.id, { ...input, baseRevision: artifact.revision })
 ```
 
-A canvas is edited by several people at once, so an update to one is merged instead. Your changes
-since `baseRevision` are applied, item by item and line by line, to what it holds now, and the
-result says `merged: true`. Where you and someone else set the same value, such as an item's
-position, yours wins; words you both typed in the same text are both kept. A canvas still fails
-with `artifact_moved` when Sixb no longer holds the files of `baseRevision`.
+A canvas, a document or a video is edited by several people at once, so an update to one is merged
+instead. Your changes since `baseRevision` are applied, item by item and line by line, to what it
+holds now, and the result says `merged: true`. Where you and someone else set the same value, such
+as an item's position, yours wins; words you both typed in the same text are both kept. Pass
+`baseFiles`, the files of `baseRevision`, so it always merges: without them, it still fails with
+`artifact_moved` when Sixb no longer holds that revision.
 
 From outside the server, use `POST /api/artifacts` and `PUT /api/artifacts/{artifactId}/content`
 with files uploaded through `POST /api/files`, or staged past 25 MiB, as `sixb files upload` does
 ([Files](../server/overview.md#files)).
+
+### Publish from the command line
+
+`sixb artifacts publish` publishes a folder, or one file, from your computer. The files are the ones
+each kind describes below:
+
+```bash
+sixb artifacts publish work/q3-review --kind document --title "Q3 operating review"
+```
+
+To change an artifact, download it, edit the files, and publish the folder again:
+
+```bash
+sixb artifacts pull art_k3m9q2x7tp work/q3-review
+sixb artifacts publish work/q3-review
+```
+
+- Both print JSON: the artifact's id, version and revision, and a publish's `warnings`, each with
+  what to fix.
+- The folder remembers its artifact in `.sixb-artifact.json`, so publishing it again updates that
+  artifact. Delete that file to publish the folder as a new one.
+- Files and folders whose names start with a dot are not published.
+- When someone else changed the artifact since, your changes to a document, a canvas or a video are
+  merged with theirs, and the folder gets the result. Any other kind is refused: pull the artifact
+  into another folder, and make your changes there.
+- `pull` refuses to replace changes you have not published, unless you pass `--discard`.
+- A single file has no folder to remember its artifact. Update it with `--id`, and `--revision`, the
+  one its publish printed.
 
 ### Videos and sounds
 

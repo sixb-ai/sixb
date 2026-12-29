@@ -1,6 +1,7 @@
 import type { ApiClient } from "../api-client"
 import { enumValue, isHelp, parseCommandArgs, requestsHelp } from "../arguments"
 import { fail, writeJson, writeText } from "../output"
+import { publishArtifact, pullArtifact } from "./artifact-publish"
 import { GROUP_HELP } from "./metadata"
 import { idSegment, readText } from "./shared"
 
@@ -38,6 +39,8 @@ export async function artifacts(api: ApiClient, args: readonly string[]): Promis
       })
     )
   }
+  if (group === "publish") return publishArtifact(api, args.slice(1))
+  if (group === "pull") return pullArtifact(api, args.slice(1))
   if (group === "get") {
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts get", 1)
     return writeJson(await api.get(`/api/artifacts/${idSegment(positionals[0]?.trim())}`))

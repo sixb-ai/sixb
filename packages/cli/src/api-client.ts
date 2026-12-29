@@ -47,7 +47,7 @@ export class ApiClient {
   }
 
   private async request(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     options: {
       readonly query?: Readonly<Record<string, string | undefined>>
@@ -85,6 +85,10 @@ export class ApiClient {
     options: { readonly signal?: AbortSignal } = {}
   ): Promise<unknown> {
     return this.request("POST", path, { body, signal: options.signal })
+  }
+
+  async putJson(path: string, body: unknown): Promise<unknown> {
+    return this.request("PUT", path, { body })
   }
 
   /**
