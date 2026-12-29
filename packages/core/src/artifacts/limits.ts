@@ -101,10 +101,14 @@ export const ARTIFACT_STATE_LIMITS = {
 } as const
 
 /**
- * The restore points each artifact keeps: one before each Agent turn's first write to it, and one
- * before each restore. Taking one more forgets the oldest.
+ * The restore points each artifact keeps: one before each Agent turn's first write to it, one
+ * before each restore, and one before a stretch of edits by anyone else. Taking one more forgets
+ * the oldest.
  */
-export const ARTIFACT_RESTORE_POINTS = 20
+export const ARTIFACT_RESTORE_POINTS = 50
+
+/** How long an artifact goes unwritten before the next edit starts another stretch of them. */
+export const ARTIFACT_EDITS_PAUSE_MS = 30 * 60 * 1000
 
 /** How many of the objects that hold an artifact one read lists. */
 export const ARTIFACT_HOLDERS_LIMIT = 20

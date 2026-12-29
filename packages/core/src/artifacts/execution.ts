@@ -266,8 +266,9 @@ export interface ArtifactsRuntime {
    */
   freeze(artifactId: string, input?: ArtifactRevisionInput): Promise<PublishedArtifactVersion>
   /**
-   * What the artifact's latest version held before each Agent turn's first write to it, and
-   * before each restore, newest first; `null` when the caller cannot read the artifact.
+   * What the artifact's latest version held before each Agent turn's first write to it, before
+   * each restore, and before each stretch of edits by anyone else, newest first; `null` when the
+   * caller cannot read the artifact.
    */
   listRestorePoints(artifactId: string): Promise<ArtifactRestorePointRecord[] | null>
   /**
@@ -1074,7 +1075,7 @@ export function createArtifactsRuntime(
    * keeps a document, written since the base, is merged into, not refused: the merge is checked.
    */
   const write = async (
-    input: ArtifactWrite & { readonly title: string }
+    input: ArtifactWrite & { readonly title: string; readonly restorePoint?: false }
   ): Promise<PublishedArtifact> => {
     const author = requireCaller()
     const context = { projectId: runtime.projectId, storage: requireStorage(), blobStorage }
@@ -1087,6 +1088,7 @@ export function createArtifactsRuntime(
         files: merged.files,
         ...(merged.baseRevision === undefined ? {} : { baseRevision: merged.baseRevision }),
         ...(merged.document ? { document: merged.document } : {}),
+        ...(input.restorePoint === false ? { restorePoint: false } : {}),
         author,
         readable: readableBy(rule()),
         checkQuery,
@@ -1189,6 +1191,7 @@ export function createArtifactsRuntime(
           ),
           baseRevision: baseRevision ?? open.version.revision,
           title: open.version.title,
+          restorePoint: false,
         })
         baseRevision = written.version.revision
       }

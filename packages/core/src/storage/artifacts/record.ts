@@ -1,5 +1,9 @@
 import { isArtifactKind } from "../../artifacts/kinds"
-import { ARTIFACT_COMMENT_LIMITS, ARTIFACT_STATE_LIMITS } from "../../artifacts/limits"
+import {
+  ARTIFACT_COMMENT_LIMITS,
+  ARTIFACT_EDITS_PAUSE_MS,
+  ARTIFACT_STATE_LIMITS,
+} from "../../artifacts/limits"
 import type { ArtifactOutline } from "../../artifacts/outline"
 import type { ArtifactReference } from "../../artifacts/references"
 import type { ArtifactVersionRef } from "../../artifacts/version-ref"
@@ -32,6 +36,7 @@ import type {
   ArtifactVersionRecord,
   ArtifactVideoExportAskRecord,
   ArtifactVideoRenderRecord,
+  PublishArtifactVersionInput,
 } from "./types"
 
 // Rows arrive from providers with camelCase keys. JSON columns may arrive parsed (jsonb) or as text
@@ -137,6 +142,35 @@ export function parseArtifactTurnWriteRow(row: Row): ArtifactTurnWriteRecord {
     revision: positiveInteger(row.revision, "revision", where),
     writes: positiveInteger(row.writes, "writes", where),
   }
+}
+
+/** What a restore point of the latest version is kept with, before a change replaces it. */
+export type KeptRestorePoint = Pick<
+  ArtifactRestorePointRecord,
+  "reason" | "turnRunId" | "createdAt"
+>
+
+/**
+ * The restore point a write keeps of the latest version it replaces, if any. An Agent turn's first
+ * write always keeps one, so the turn can be undone. Any other write starts a stretch of edits when
+ * the Agent wrote last, or when nobody wrote for a while, and keeps one then: the edits that follow
+ * keep none. A frozen version is not replaced, so an edit past one has nothing to keep.
+ */
+export function restorePointBeforeWrite(
+  latest: ArtifactVersionRecord,
+  write: Pick<PublishArtifactVersionInput, "restorePoint" | "turnRunId" | "version">,
+  turnWrote: boolean
+): KeptRestorePoint | null {
+  const createdAt = write.version.updatedAt
+  const { turnRunId } = write
+  if (turnRunId !== undefined) {
+    return turnWrote ? null : { reason: "turn", turnRunId, createdAt }
+  }
+
+  if (write.restorePoint === false || latest.frozenAt) return null
+  const quietMs = createdAt.getTime() - latest.updatedAt.getTime()
+  const starts = latest.origin !== undefined || quietMs >= ARTIFACT_EDITS_PAUSE_MS
+  return starts ? { reason: "edit", createdAt } : null
 }
 
 /**

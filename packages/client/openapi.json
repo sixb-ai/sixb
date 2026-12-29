@@ -80122,7 +80122,7 @@
     "/api/artifacts/{artifactId}/restore-points": {
       "get": {
         "summary": "List an artifact's restore points",
-        "description": "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.",
+        "description": "What the artifact's latest version held before each Agent turn's first write to it, before each restore, and before each stretch of edits by anyone else, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.",
         "tags": ["Artifact Versions"],
         "operationId": "listArtifactRestorePoints",
         "security": [
@@ -80239,7 +80239,7 @@
                         ],
                         "additionalProperties": false
                       },
-                      "description": "Newest first: an artifact keeps its last 20"
+                      "description": "Newest first: an artifact keeps its last 50"
                     }
                   },
                   "required": ["restorePoints"],

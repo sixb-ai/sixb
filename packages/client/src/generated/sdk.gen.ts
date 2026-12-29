@@ -4878,7 +4878,7 @@ export const resolveArtifactComment = <ThrowOnError extends boolean = false>(
 /**
  * List an artifact's restore points
  *
- * What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.
+ * What the artifact's latest version held before each Agent turn's first write to it, before each restore, and before each stretch of edits by anyone else, newest first. They are not versions: restoring one puts its content back in the latest version. GET /api/artifacts/{artifactId}/versions/r{revision} reads one, as every route of a version does.
  */
 export const listArtifactRestorePoints = <ThrowOnError extends boolean = false>(
   options: Options<ListArtifactRestorePointsData, ThrowOnError>

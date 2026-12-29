@@ -6,6 +6,7 @@ import {
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
+  type KeptRestorePoint,
   othersCommented,
   parseArtifactAccessRow,
   parseArtifactBoardPreviewRow,
@@ -20,6 +21,7 @@ import {
   parseArtifactVersionRow,
   parseArtifactVideoExportAskRow,
   parseArtifactVideoRenderRow,
+  restorePointBeforeWrite,
   restorePointRevision,
   storedCommentAnchor,
   turnUndoable,
@@ -34,7 +36,6 @@ import type {
   ArtifactPdfKeyInput,
   ArtifactPdfRecord,
   ArtifactRecord,
-  ArtifactRestorePointReason,
   ArtifactRestorePointRecord,
   ArtifactStateEntry,
   ArtifactStateKeyInput,
@@ -217,15 +218,13 @@ export class PgArtifactStorage implements ArtifactStorage {
       const latest = await latestVersion(tx, artifact)
       assertBase(artifact, latest, input.baseRevision)
 
-      // A turn's first write keeps what it replaces, so the turn can be undone.
       const { turnRunId } = input
-      if (turnRunId && !(await turnWrote(tx, artifact, turnRunId))) {
-        await keepRestorePoint(tx, latest, {
-          reason: "turn",
-          turnRunId,
-          createdAt: input.version.updatedAt,
-        })
-      }
+      const point = restorePointBeforeWrite(
+        latest,
+        input,
+        turnRunId !== undefined && (await turnWrote(tx, artifact, turnRunId))
+      )
+      if (point) await keepRestorePoint(tx, latest, point)
 
       const written = await writeLatest(tx, current, latest, input.version, input.document)
       await shareIn(tx, input.projectId, input.artifactId, input.version, turnRunId)
@@ -1266,11 +1265,7 @@ async function insertVersion(
 async function keepRestorePoint(
   sql: SQLClient,
   latest: ArtifactVersionRecord,
-  input: {
-    readonly reason: ArtifactRestorePointReason
-    readonly turnRunId?: string
-    readonly createdAt: Date
-  }
+  kept: KeptRestorePoint
 ): Promise<void> {
   const { projectId, artifactId } = latest
   await sql`
@@ -1281,8 +1276,8 @@ async function keepRestorePoint(
     )
     SELECT project_id, artifact_id, revision, version, frozen_at IS NOT NULL, title, entry, files,
            outline, refs, author_principal_type, author_principal_id, origin_thread_id,
-           origin_run_id, updated_at, ${input.reason}, ${input.turnRunId ?? null},
-           ${input.createdAt}
+           origin_run_id, updated_at, ${kept.reason}, ${kept.turnRunId ?? null},
+           ${kept.createdAt}
     FROM artifact_versions
     WHERE project_id = ${projectId} AND artifact_id = ${artifactId} AND version = ${latest.version}
   `

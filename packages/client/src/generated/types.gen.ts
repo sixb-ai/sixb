@@ -27711,7 +27711,7 @@ export type ListArtifactRestorePointsResponses = {
    */
   200: {
     /**
-     * Newest first: an artifact keeps its last 20
+     * Newest first: an artifact keeps its last 50
      */
     restorePoints: Array<{
       artifactId: string
