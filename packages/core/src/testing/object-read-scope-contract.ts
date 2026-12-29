@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { JsonValue } from "../json"
-import { executeObjectQuery, type ObjectQuery } from "../objects/query"
+import { executeObjectQuery, type ObjectQuery, type ObjectQueryTraverse } from "../objects/query"
 import { defineObjectType, link, OntologyRegistry, prop } from "../ontology"
 import {
   compileSelectedObjectReadScope,
@@ -762,6 +762,43 @@ export function runObjectReadScopeContractSuite<TStorage extends Storage>(
           "proposal-1",
           "proposal-3",
         ])
+
+        // Rows and counts, which providers may read in different ways.
+        const reached = async (
+          traversal: Omit<ObjectQueryTraverse, "kind" | "input">,
+          from: string
+        ) => {
+          const query: ObjectQuery = {
+            kind: "traverse",
+            input: { kind: "start", objectTypeId: from },
+            ...traversal,
+          }
+          const rows = await reader.queryObjects?.({ projectId, query })
+          const ids = (rows?.objects ?? []).map((row) => row.primaryId).sort()
+          expect(await reader.countObjects?.({ projectId, query })).toEqual({ count: ids.length })
+          return ids
+        }
+
+        expect(await reached({ direction: "outgoing", linkId: "related" }, Proposal.id)).toEqual([
+          "proposal-1",
+          "proposal-2",
+          "proposal-3",
+        ])
+        const attachments = { direction: "outgoing", linkId: "attachments" } as const
+        expect(await reached(attachments, Proposal.id)).toEqual(["item-hidden", "product-review"])
+        expect(
+          await reached({ ...attachments, endpointObjectTypeIds: [Product.id] }, Proposal.id)
+        ).toEqual(["product-review"])
+
+        const fromProposals = { direction: "incoming", sourceObjectTypeId: Proposal.id } as const
+        expect(await reached({ ...fromProposals, linkId: "related" }, Proposal.id)).toEqual([
+          "proposal-1",
+          "proposal-2",
+        ])
+        expect(await reached({ ...fromProposals, linkId: "attachments" }, LineItem.id)).toEqual([
+          "proposal-2",
+        ])
+        expect(await reached({ ...fromProposals, linkId: "attachments" }, Proposal.id)).toEqual([])
 
         await fixture.commit([{ id: "unlink-second", kind: "link.delete", ref: toSecond.ref }])
         expect((await visible()).map(([, primaryId]) => primaryId)).toEqual([

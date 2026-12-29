@@ -40,7 +40,7 @@ export function compilePgSelectedObjectReadSource(
   const source: PgSelectedObjectReadSource = {
     ...scopedQuerySource(() => relations),
     objectPropertyPermissionsTable: "_sixb_scope_object_permissions",
-    traversesByHash: true,
+    looksUpByHash: true,
     traversalProbe: { sql: "", args: [] },
   }
 

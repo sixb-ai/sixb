@@ -12,7 +12,7 @@ import { createTestStorage, disposeTestStorage } from "./helpers"
 // compared 13 million rows and took over 2 seconds. This counts the rows each plan goes through,
 // which is the same on every machine.
 //
-// Reproduce: remove `traversesByHash` from the selected source in read-scope.ts and a traversal goes
+// Reproduce: remove `looksUpByHash` from the selected source in read-scope.ts and a traversal goes
 // through millions of rows. Look a link's properties up in the reached links, once per link, instead
 // of joining `_sixb_scope_link_grants`, and a list of links goes through 90,000.
 
@@ -178,6 +178,35 @@ test("a traversal goes through each linked object a fixed number of times", asyn
   )
   expect(incoming.value.objects.map((row) => row.primaryId)).toEqual(["o-1"])
   expect(incoming.rows).toBeLessThan(maxRows)
+
+  // Counted from one source type, stored tables have a statement of their own.
+  const sources = await measured((reader) =>
+    reader.countObjects({
+      projectId,
+      query: {
+        kind: "traverse",
+        direction: "incoming",
+        linkId: "items",
+        sourceObjectTypeId: SourceType,
+        input: { kind: "start", objectTypeId: TargetType },
+      },
+    })
+  )
+  expect(sources.value).toEqual({ count: 1 })
+  expect(sources.rows).toBeLessThan(maxRows)
+})
+
+test("a union goes through each object a fixed number of times", async () => {
+  const targets: ObjectQuery = { kind: "start", objectTypeId: TargetType }
+  const query: ObjectQuery = { kind: "set", op: "union", inputs: [targets, targets] }
+
+  const page = await measured((reader) => reader.queryObjects({ projectId, query }))
+  expect(page.value.objects).toHaveLength(linked)
+  expect(page.rows).toBeLessThan(maxRows)
+
+  const count = await measured((reader) => reader.countObjects({ projectId, query }))
+  expect(count.value).toEqual({ count: linked })
+  expect(count.rows).toBeLessThan(maxRows)
 })
 
 test("checking that a linked object exists reads the primary key alone", async () => {
