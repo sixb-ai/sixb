@@ -6,20 +6,18 @@ import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { Layers } from "lucide-react"
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { artifactHref } from "../pages/routes"
 import { useFormat } from "../pages/section-ui"
 import { usePageTitle } from "../shell/page-title"
+import { PreviewPane } from "./artifact-preview"
 import { versionSummary } from "./card-details"
-import { ArtifactLabel, ArtifactPreview, SlideFace } from "./card-preview"
-import { ArtifactFrame } from "./frame"
+import { ArtifactLabel } from "./card-preview"
 import { ArtifactKindIcon } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
 import { useNearScreen } from "./near-screen"
-import { type ArtifactVersion, useArtifactTheme, useArtifactVersion } from "./queries"
-import { PageScreen } from "./renderers/page"
-import { artifactThemeAttributes } from "./theme"
+import { useArtifactVersion } from "./queries"
 
 type ArtifactSummary = ListArtifactsResponse["artifacts"][number]
 
@@ -260,19 +258,7 @@ function GalleryCard({ artifact }: { readonly artifact: ArtifactSummary }) {
         ref={pane}
         className="relative aspect-[16/10] overflow-hidden rounded-2xl border border-border/70 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[border-color,box-shadow,transform] duration-200 ease-out group-hover:-translate-y-0.5 group-hover:border-foreground/15 group-hover:shadow-[0_12px_32px_-14px_rgb(0_0_0/0.22)] motion-reduce:transition-none motion-reduce:group-hover:translate-y-0"
       >
-        {artifact.kind === "slides" && version.data ? (
-          <FirstSlide version={version.data} />
-        ) : artifact.kind === "page" && version.data ? (
-          <PageScreen version={version.data} />
-        ) : (
-          <ScaledPreview>
-            <ArtifactPreview
-              kind={artifact.kind}
-              version={version.data}
-              loading={version.isLoading}
-            />
-          </ScaledPreview>
-        )}
+        <PreviewPane kind={artifact.kind} version={version.data} loading={version.isLoading} />
       </div>
       <ArtifactLabel
         title={artifact.title}
@@ -310,69 +296,6 @@ function GalleryCard({ artifact }: { readonly artifact: ArtifactSummary }) {
         className="items-start px-1 pt-3"
       />
     </Link>
-  )
-}
-
-/**
- * The width a preview is laid out at before it is scaled to the card: a little wider than a
- * conversation's card, so a gallery card shows a little more of the artifact at a calmer size.
- */
-const PREVIEW_WIDTH = 300
-
-/**
- * A preview laid out at a card's width, then scaled to fill the pane, so the gallery shows the
- * face a conversation's card shows, larger, rather than the same type lost in more space.
- */
-function ScaledPreview({ children }: { readonly children: ReactNode }) {
-  const box = useRef<HTMLDivElement | null>(null)
-  const [scale, setScale] = useState(1)
-  useLayoutEffect(() => {
-    const element = box.current
-    if (!element) return
-    const measure = () => setScale(Math.max(element.clientWidth, 1) / PREVIEW_WIDTH)
-    measure()
-    if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-  return (
-    <div ref={box} aria-hidden="true" className="absolute inset-0">
-      <div
-        className="relative origin-top-left"
-        style={{ width: PREVIEW_WIDTH, height: `${100 / scale}%`, transform: `scale(${scale})` }}
-      >
-        {children}
-      </div>
-    </div>
-  )
-}
-
-/**
- * A deck's real first slide, live in a frame that fills it, on the ground a deck's card sets it
- * on, in the deck's own theme. It fades in over the slide's title, which stays if it never loads.
- */
-function FirstSlide({ version }: { readonly version: ArtifactVersion }) {
-  const theme = artifactThemeAttributes(useArtifactTheme(version))
-  return (
-    <div
-      className={cn(
-        "absolute inset-0 flex items-center justify-center bg-muted/70 px-[7%]",
-        theme.className
-      )}
-      style={theme.style}
-    >
-      <div className="relative aspect-video w-full overflow-hidden rounded-[5px] bg-background shadow-[0_1px_2px_rgb(0_0_0/0.08),0_6px_18px_rgb(0_0_0/0.08)] ring-1 ring-black/[0.05] dark:ring-white/10">
-        <ArtifactFrame
-          version={version}
-          title={version.title}
-          start={{ slide: 1, fill: true }}
-          decorative
-          fallback={<SlideFace version={version} />}
-          className="absolute inset-0"
-        />
-      </div>
-    </div>
   )
 }
 

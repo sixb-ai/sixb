@@ -382,6 +382,36 @@ const guest = useSharedGuest()
 if (guest) return <main>{children}</main>
 ```
 
+### Show its preview
+
+`ArtifactPreview` shows an artifact's picture, as its card in the gallery does, on a card, a row or a
+header of your own. Give it the id and a box with a width and a height; it fills the box, from a
+thumbnail to the width of a page:
+
+```tsx
+import { ArtifactPreview } from "@sixb/app"
+
+const plan = contract.properties.onboardingPlan
+
+{plan ? (
+  <a href={`/artifacts/${plan.id}`} className="block w-64 overflow-hidden rounded-xl border">
+    <div className="h-32">
+      <ArtifactPreview artifactId={plan.id} />
+    </div>
+    <p className="p-3 text-sm">{contract.properties.name}</p>
+  </a>
+) : null}
+```
+
+It shows every kind of artifact at its latest version: a canvas's boards, the start of a document, a
+sheet's first chart or rows, the first slide, the top of a page, a video's poster, or a file's image,
+rows or text. A file with no picture, such as a PDF, shows its format, name and size.
+
+The preview is decorative: it takes no clicks or focus, and screen readers skip it. Put it in a link
+of your own, with a name beside it. It loads once it nears the screen, so a long list is fine, and
+shows a small icon for an artifact that is gone or that the person cannot open. It works the same
+through a [shared link](../auth/shared-access.md#share-an-objects-artifacts).
+
 ## Choose who sees the Console
 
 The Console is for the people who build and run the project. Grant it with

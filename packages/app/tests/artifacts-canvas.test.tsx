@@ -261,7 +261,7 @@ describe("a canvas's card, with its boards' pictures", () => {
   // Guard proof: draw every board as its shape in thumbnail.tsx; the card shows Home as an empty
   // box though its picture is ready.
   test("draws each board whose picture is ready as its small picture, the others as their shapes", async () => {
-    const { ArtifactPreview } = await import("../src/artifacts/card-preview")
+    const { CardPreview } = await import("../src/artifacts/card-preview")
     const { artifactFileSource } = await import("../src/artifacts/file-source")
     const file = {
       blobId: "blob_canvas",
@@ -295,7 +295,7 @@ describe("a canvas's card, with its boards' pictures", () => {
 
     const view = render(
       <QueryClientProvider client={queries}>
-        <ArtifactPreview version={version} kind="canvas" loading={false} />
+        <CardPreview version={version} kind="canvas" loading={false} />
       </QueryClientProvider>
     )
 
@@ -311,7 +311,7 @@ describe("a canvas's card, with its boards' pictures", () => {
   test("draws what the boards lie on in the app's colors, and only the boards in the canvas's theme", async () => {
     // Reproduce by putting the canvas's theme on the whole card, as for a document: a canvas that
     // pins dark previews on a dark card in a light app, and opens on the app's light canvas.
-    const { ArtifactPreview } = await import("../src/artifacts/card-preview")
+    const { CardPreview } = await import("../src/artifacts/card-preview")
     const { artifactFileSource } = await import("../src/artifacts/file-source")
     const fileOf = (blobId: string) => ({
       blobId,
@@ -352,7 +352,7 @@ describe("a canvas's card, with its boards' pictures", () => {
 
     const view = render(
       <QueryClientProvider client={queries}>
-        <ArtifactPreview version={version} kind="canvas" loading={false} />
+        <CardPreview version={version} kind="canvas" loading={false} />
       </QueryClientProvider>
     )
 

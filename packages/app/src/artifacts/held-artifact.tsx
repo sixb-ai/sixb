@@ -7,7 +7,7 @@ import { artifactHref } from "../pages/routes"
 import { ArtifactCardFace } from "./card-preview"
 import { ArtifactKindIcon } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
-import { artifactVersionOptions, useArtifactUpdates } from "./queries"
+import { type ArtifactVersion, artifactVersionOptions, useArtifactUpdates } from "./queries"
 
 /**
  * Artifacts an object holds in a property, as its page shows them: each one a card with a preview of
@@ -35,15 +35,9 @@ const CARD_CLASS_NAME =
  */
 function HeldArtifactCard({ artifactId }: { readonly artifactId: string }) {
   const messages = useArtifactMessages().held
-  const query = useQuery(artifactVersionOptions(artifactId, "latest"))
-  useArtifactUpdates(artifactId)
+  const { version, problem, retry } = useLatestArtifact(artifactId)
 
-  // A read again that fails keeps what was read, unless the artifact is gone for the reader.
-  const version = query.data
-  const problem = query.error ? heldArtifactProblem(query.error) : null
-  const gone = problem === "gone" || problem === "notShared"
-
-  if (version && !gone) {
+  if (version) {
     return (
       <Link
         to={artifactHref(artifactId)}
@@ -63,9 +57,41 @@ function HeldArtifactCard({ artifactId }: { readonly artifactId: string }) {
     )
   }
 
-  if (query.isPending) return <HeldArtifactSkeleton label={messages.loading} />
+  if (!problem) return <HeldArtifactSkeleton label={messages.loading} />
 
-  return <UnavailableCard problem={problem ?? "failed"} onRetry={() => void query.refetch()} />
+  return <UnavailableCard problem={problem} onRetry={retry} />
+}
+
+/**
+ * An artifact's latest version, read once `enabled` and followed live: the version, or why there is
+ * none to show, or neither until it is read.
+ */
+export function useLatestArtifact(
+  artifactId: string,
+  enabled = true
+): {
+  readonly version: ArtifactVersion | undefined
+  readonly problem: HeldArtifactProblem | null
+  readonly loading: boolean
+  readonly retry: () => void
+} {
+  const query = useQuery({
+    ...artifactVersionOptions(artifactId, "latest"),
+    ...(enabled ? {} : { enabled: false }),
+  })
+  useArtifactUpdates(enabled ? artifactId : undefined)
+
+  // A read again that fails keeps what was read, unless the artifact is gone for the reader.
+  const failure = query.error ? heldArtifactProblem(query.error) : null
+  const gone = failure === "gone" || failure === "notShared"
+  const version = gone ? undefined : query.data
+
+  return {
+    version,
+    problem: version ? null : failure,
+    loading: query.isLoading,
+    retry: () => void query.refetch(),
+  }
 }
 
 /** Why a held artifact cannot be shown: it is gone, it is not the reader's to open, or reading it failed. */
@@ -100,7 +126,7 @@ function HeldArtifactSkeleton({ label }: { readonly label: string }) {
   )
 }
 
-const PROBLEM_ICONS = {
+export const PROBLEM_ICONS = {
   gone: FileX,
   notShared: Lock,
   failed: TriangleAlert,

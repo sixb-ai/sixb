@@ -10,7 +10,7 @@ import { LocaleProvider } from "@sixb/ui/lib/i18n"
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { type ReactNode, useLayoutEffect, useState } from "react"
-import { ArtifactPreview } from "../src/artifacts/card-preview"
+import { CardPreview } from "../src/artifacts/card-preview"
 import type { ArtifactVersion } from "../src/artifacts/queries"
 import { ChaptersPanel } from "../src/artifacts/renderers/video/chapters"
 import { VideoExportEntries, VideoExportMenu } from "../src/artifacts/renderers/video/export"
@@ -539,7 +539,7 @@ describe("a video's pictures", () => {
     client.setConfig({ baseUrl: "https://api.sixb.test" })
     const view = render(
       <Wrap>
-        <ArtifactPreview version={FILM} kind="video" loading={false} />
+        <CardPreview version={FILM} kind="video" loading={false} />
       </Wrap>
     )
     const poster = view.container.querySelector("img")
@@ -602,7 +602,7 @@ describe("a video's pictures", () => {
     }
     const view = render(
       <Wrap>
-        <ArtifactPreview version={film} kind="video" loading={false} />
+        <CardPreview version={film} kind="video" loading={false} />
       </Wrap>
     )
     // Its poster is read first: no recording is asked about while it may come.

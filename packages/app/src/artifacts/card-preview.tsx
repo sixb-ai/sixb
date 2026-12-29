@@ -22,7 +22,7 @@ import { ArtifactKindIcon, type ArtifactKindName } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
 import { type ArtifactVersion, useFileText, versionFileSource } from "./queries"
 import { useCanvasPreview } from "./renderers/canvas/renderer"
-import { CanvasThumbnail } from "./renderers/canvas/thumbnail"
+import { CanvasThumbnail, type PaneSize } from "./renderers/canvas/thumbnail"
 import { DesignedDocumentScreen, isDesignedDocument } from "./renderers/designed-document"
 import { PlayMark, VideoPoster } from "./renderers/media"
 import { PageScreen } from "./renderers/page"
@@ -41,7 +41,7 @@ const TAB_LIMIT = 4
  * above its tabs, a document's title and lede in its own type and theme, an image, the start of a
  * text, or a file's format. It fills the pane the card gives it.
  */
-export function ArtifactPreview({
+export function CardPreview({
   version,
   kind,
   loading,
@@ -77,7 +77,7 @@ export function ArtifactCardFace({
         aria-hidden="true"
         className="relative block h-[7.75rem] overflow-hidden border-b border-border/70"
       >
-        <ArtifactPreview kind={kind} version={version} loading={loading} />
+        <CardPreview kind={kind} version={version} loading={loading} />
       </span>
       <ArtifactLabel
         title={title}
@@ -238,15 +238,20 @@ export function VideoPicture({
   )
 }
 
-/** A canvas drawn small, once its `canvas.json` is read, its boards as their small pictures. */
-function CanvasPreview({
+/**
+ * A canvas drawn small, once its `canvas.json` is read, its boards as their small pictures, or in a
+ * `pane` of a known size, as pictures sharp enough for it.
+ */
+export function CanvasPreview({
   version,
   theme,
+  pane,
 }: {
   readonly version: ArtifactVersion
   readonly theme: ArtifactThemeAttributes
+  readonly pane?: PaneSize
 }) {
-  const { canvas, pictures } = useCanvasPreview(version)
+  const { canvas, pictures } = useCanvasPreview(version, pane)
   if (canvas === undefined) return <Skeleton pulse />
   return canvas ? (
     <CanvasThumbnail canvas={canvas} pictures={pictures} theme={theme} />
