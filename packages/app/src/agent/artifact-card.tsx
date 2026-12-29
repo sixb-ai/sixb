@@ -119,8 +119,7 @@ type Outlined = Parameters<typeof versionChanges>[0]
 
 /**
  * What a response changed in an artifact: `before`, the restore point taken before its first
- * write, and `after`, the next one taken, before the turn that followed, else the version as it
- * is now. A response from before restore points published a version: the one before it is
+ * write, and `after`, the first one taken since its last write, else the version as it is now. A response from before restore points published a version: the one before it is
  * `before`. Either is undefined until read, or when the restore point is gone, as the oldest are,
  * or the reader may not list them.
  */
@@ -137,10 +136,10 @@ function useTurnChange(
     retry: false,
   })
   const list = points.data?.restorePoints ?? []
-  // Newest first: the one after the turn's is the one before it in the list.
-  const index = list.findIndex((point) => point.reason === "turn" && point.turnRunId === runId)
-  const turn = index >= 0 ? list[index] : undefined
-  const next = index > 0 ? list[index - 1] : undefined
+  const turn = list.find((point) => point.reason === "turn" && point.turnRunId === runId)
+  // Newest first. A point kept between two of the turn's writes is not what the turn left.
+  const since = list.filter((point) => point.revision >= (artifact.revision ?? 0))
+  const next = turn && since.at(-1)
 
   const before = useRestorePoint(artifactId, turn?.revision)
   const afterPoint = useRestorePoint(artifactId, next?.revision)

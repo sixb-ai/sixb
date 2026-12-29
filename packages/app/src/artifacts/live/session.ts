@@ -460,6 +460,29 @@ export class LiveHub {
   }
 
   /**
+   * The artifact's revision once the server wrote what this page changed in it; null when it holds
+   * no live copy, or heard of no save. Rejects while the server can't write it.
+   */
+  async saved(artifactId: string): Promise<number | null> {
+    const artifact = this.held.get(artifactId)?.artifact
+    if (!artifact) return null
+
+    let unsubscribe: (() => void) | undefined
+    const settled = new Promise<number | null>((resolve, reject) => {
+      const settle = () => {
+        const { connection, left, save } = artifact.getState()
+        if (!artifact.hasUnsaved || left) resolve(save?.revision ?? null)
+        else if (connection === "offline" || save?.state === "failed") {
+          reject(new Error(`[SixbApp] The changes to artifact '${artifactId}' are not saved yet.`))
+        }
+      }
+      unsubscribe = artifact.subscribe(settle)
+      settle()
+    })
+    return settled.finally(unsubscribe)
+  }
+
+  /**
    * Leaves an artifact no view holds after {@link LINGER_MS}, once the server wrote what this
    * page changed in it: changes made offline, or whose view went away before they were saved,
    * wait in it for the next connection, and a view that comes back finds them. What others

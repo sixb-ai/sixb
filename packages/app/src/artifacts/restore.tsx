@@ -1,13 +1,13 @@
-import { restoreArtifact } from "@sixb/client"
+import { isSixbApiError, restoreArtifact } from "@sixb/client"
 import { getArtifactVersionQueryKey } from "@sixb/client/hooks"
 import type { ArtifactRestorePointRef, ArtifactVersionRef } from "@sixb/core/artifacts"
 import { Button } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
 import { LoaderCircle } from "lucide-react"
-import { type ReactNode, useEffect, useRef, useState } from "react"
-import { useCurrentUser } from "../session"
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { versionAddress } from "./file-source"
+import { useLiveHub } from "./live/hooks"
 import { useArtifactMessages } from "./messages"
 import { movedTo } from "./publish-edit"
 import { type ArtifactDetail, type ArtifactVersion, artifactChanged, holdsQueries } from "./queries"
@@ -17,8 +17,11 @@ import { useVersionName } from "./version-history"
 /** How long a restore offers its undo; its restore point stays in the history after. */
 const UNDO_MS = 10_000
 
-/** A restore refused because the artifact changed since the reader saw it, or that failed. */
-type Refused = "moved" | "failed"
+/**
+ * Why a restore did not go through: the artifact changed since the reader saw it, its restore point
+ * is no longer kept, or it failed.
+ */
+type Refused = "moved" | "gone" | "failed"
 
 /** What a restore replaced, to put back while nothing else changed. */
 interface Restored {
@@ -38,50 +41,69 @@ export interface ArtifactRestore {
 }
 
 /**
- * Restoring what the viewer shows. It goes from the artifact as the reader last saw it: what
- * someone else, or the Agent, changed while they looked at the past is never replaced unseen.
+ * Restoring what the viewer shows, `shown` while that is the past. It goes from the artifact as the
+ * reader last saw it: what someone else, or the Agent, changed while they looked at the past is
+ * never replaced unseen.
  */
 export function useRestore(
   detail: ArtifactDetail | undefined,
-  past: boolean,
+  shown: ArtifactVersionRef | null,
   showCurrent: () => void
 ): ArtifactRestore {
   const queries = useQueryClient()
-  const user = useCurrentUser()
+  const hub = useLiveHub()
   const [working, setWorking] = useState(false)
   const [refused, setRefused] = useState<Refused | null>(null)
   const [restored, setRestored] = useState<Restored | null>(null)
 
-  // The revision the reader saw last: the current one, until they open the past. What they typed
-  // right before that is saved a moment later, and is theirs.
-  const seen = useRef<number | null>(null)
+  // The revision the reader saw last: the current one, until they open the past.
+  const past = shown !== null
   const artifact = detail?.artifact
-  const latest = detail?.versions.find((entry) => entry.version === artifact?.latestVersion)
-  const own = latest?.author.type === "user" && latest.author.id === user?.id && !latest.origin
-  if (artifact && (!past || own || seen.current === null)) seen.current = artifact.revision
+  const artifactId = artifact?.id
+  const seen = useRef(0)
+  if (artifact && (!past || seen.current === 0)) seen.current = artifact.revision
 
-  // Leaving the past, or opening it, starts over. A restore leaves it itself, a moment after it is
-  // done, and keeps its undo.
+  // What they typed right before that is still being saved, and is theirs: a restore waits for it,
+  // and replaces it, rather than have it land in what was restored.
+  const typed = useRef<Promise<void>>(Promise.resolve())
+  const readTyped = useCallback(async () => {
+    const revision = artifactId ? await hub.saved(artifactId) : null
+    if (revision !== null) seen.current = Math.max(seen.current, revision)
+  }, [hub, artifactId])
   useEffect(() => {
-    setRefused(null)
+    if (!past) return
+    typed.current = readTyped()
+    // Tried again by the restore, which says so when it fails.
+    typed.current.catch(() => {})
+  }, [past, readTyped])
+
+  // Leaving the past, or opening another part of it, starts over. A restore leaves it itself, a
+  // moment after it is done, and keeps its undo.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a refusal is of what was shown.
+  useEffect(() => setRefused(null), [shown])
+  useEffect(() => {
     if (past) setRestored(null)
   }, [past])
+  // While an undo is at work, the bar stays to say how it went.
   useEffect(() => {
-    if (!restored) return
+    if (!restored || working) return
     const timer = window.setTimeout(() => {
       setRestored(null)
       setRefused(null)
     }, UNDO_MS)
     return () => window.clearTimeout(timer)
-  }, [restored])
+  }, [restored, working])
 
-  /** Resolves with the artifact's revision once restored, or null when it was refused. */
-  const put = async (from: ArtifactVersionRef, baseRevision: number): Promise<number | null> => {
-    if (!artifact) return null
-    const artifactId = artifact.id
+  /** Resolves with what it replaced once restored, or null when it was refused. */
+  const put = async (
+    from: ArtifactVersionRef,
+    base: () => Promise<number>
+  ): Promise<Restored | null> => {
+    if (!artifactId) return null
     setWorking(true)
     setRefused(null)
     try {
+      const baseRevision = await base()
       const { data } = await restoreArtifact({
         path: { artifactId, version: String(from) },
         body: { baseRevision },
@@ -94,13 +116,14 @@ export function useRestore(
         version
       )
       await artifactChanged(queries, artifactId)
-      return version.revision
+      return { replaced: `r${baseRevision}`, revision: version.revision }
     } catch (error) {
       const moved = movedTo(error)
       // Told of the change, the reader may restore over it.
       if (moved) seen.current = moved.revision
       else console.warn("[SixbApp] Could not restore the artifact:", error)
-      setRefused(moved ? "moved" : "failed")
+      const gone = isSixbApiError(error) && error.code === "restore_point_not_found"
+      setRefused(moved ? "moved" : gone ? "gone" : "failed")
       void artifactChanged(queries, artifactId)
       return null
     } finally {
@@ -113,17 +136,23 @@ export function useRestore(
     refused,
     restored,
     restore: async (from) => {
-      const base = seen.current
-      if (base === null) return
-      const revision = await put(from, base)
-      if (revision === null) return
-      setRestored({ replaced: `r${base}`, revision })
+      const done = await put(from, async () => {
+        typed.current = typed.current.catch(readTyped)
+        await typed.current
+        return seen.current
+      })
+      if (!done) return
+      setRestored(done)
       showCurrent()
     },
     undo: async () => {
-      if (!restored) return
-      const revision = await put(restored.replaced, restored.revision)
-      if (revision !== null) setRestored(null)
+      if (!restored || !artifactId) return
+      const done = await put(restored.replaced, async () => {
+        // What was typed since is a change as any other: once saved, it stops the undo.
+        await hub.saved(artifactId)
+        return restored.revision
+      })
+      if (done) setRestored(null)
     },
   }
 }
@@ -148,19 +177,14 @@ export function PastBar({
   const when = useWhen()
   const name = useVersionName()
   const { working, refused } = restore
+  const refusal = useRefusal(messages.versions.restoreMoved)
   const at = version.restorePoint?.createdAt ?? version.frozenAt ?? version.updatedAt
   const facts = [when(at), ...(holdsQueries(version) ? [messages.versions.todaysData] : [])]
 
   return (
     <Bar
       title={name(version)}
-      detail={
-        refused === "moved"
-          ? messages.versions.restoreMoved
-          : refused
-            ? messages.versions.restoreFailed
-            : facts.join(" · ")
-      }
+      detail={refused ? refusal(refused) : facts.join(" · ")}
       refused={refused !== null}
     >
       <Button
@@ -172,7 +196,7 @@ export function PastBar({
       >
         {messages.viewer.backToCurrent}
       </Button>
-      {canRestore ? (
+      {canRestore && refused !== "gone" ? (
         <Button
           size="sm"
           className="h-7 text-[13px]"
@@ -191,15 +215,14 @@ export function PastBar({
 export function RestoredBar({ restore }: { readonly restore: ArtifactRestore }) {
   const messages = useArtifactMessages().versions
   const { working, refused } = restore
+  const refusal = useRefusal(messages.undoMoved)
   return (
     <Bar
       title={messages.restored}
-      detail={
-        refused === "moved" ? messages.undoMoved : refused ? messages.restoreFailed : undefined
-      }
+      detail={refused ? refusal(refused) : undefined}
       refused={refused !== null}
     >
-      {refused === "moved" ? null : (
+      {refused === "moved" || refused === "gone" ? null : (
         <Button
           size="sm"
           variant="ghost"
@@ -215,6 +238,13 @@ export function RestoredBar({ restore }: { readonly restore: ArtifactRestore }) 
   )
 }
 
+/** Why a restore, or its undo, did not go through, in words: `moved` is each one's own. */
+function useRefusal(moved: string): (refused: Refused) => string {
+  const { viewer, versions } = useArtifactMessages()
+  return (refused) =>
+    refused === "moved" ? moved : refused === "gone" ? viewer.pointNotKept : versions.restoreFailed
+}
+
 function Bar({
   title,
   detail,
@@ -226,10 +256,18 @@ function Bar({
   readonly refused: boolean
   readonly children: ReactNode
 }) {
+  // What the reader pressed to get here may be gone, as More and Restore are: a keyboard goes on
+  // from the bar, not from the top of the page.
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (document.activeElement === document.body) bar.current?.focus({ preventScroll: true })
+  }, [])
   return (
     <div
+      ref={bar}
+      tabIndex={-1}
       data-artifact-past=""
-      className="flex min-h-[38px] shrink-0 items-center gap-2 border-b border-border/60 bg-muted/40 py-1 pr-2 pl-4 text-[13px]"
+      className="flex min-h-[38px] shrink-0 items-center gap-2 border-b border-border/60 bg-muted/40 py-1 pr-2 pl-4 text-[13px] outline-none"
     >
       <p role="status" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
         <span className="font-medium text-foreground tabular-nums">{title}</span>

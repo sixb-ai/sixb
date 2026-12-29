@@ -20,6 +20,7 @@ import {
   parseArtifactTheme,
 } from "@sixb/core/artifacts"
 import {
+  keepPreviousData,
   type QueryClient,
   queryOptions,
   useIsFetching,
@@ -39,16 +40,17 @@ const OPEN_VERSION_STALE_MS = 30_000
 
 /**
  * A version as a view reads it. A frozen version never changes, nor does a restore point, so
- * either is read once; the open one changes at each write, which `artifact.updated` announces to
- * the views that follow the artifact ({@link useArtifactUpdates}), and is read again when a view
- * opens after half a minute. So is `latest` when frozen: the next write opens a newer version.
+ * either is read once, whatever changes in the artifact; the open one changes at each write, which
+ * `artifact.updated` announces to the views that follow the artifact ({@link useArtifactUpdates}),
+ * and is read again when a view opens after half a minute. So is `latest` when frozen: the next
+ * write opens a newer version.
  */
 export function artifactVersionOptions(artifactId: string, version: ArtifactVersionRef | "latest") {
   return queryOptions({
     ...getArtifactVersionOptions({ path: { artifactId, version: String(version) } }),
     staleTime: (query) =>
       version !== "latest" && (query.state.data?.frozen || query.state.data?.restorePoint)
-        ? Number.POSITIVE_INFINITY
+        ? "static"
         : OPEN_VERSION_STALE_MS,
     retry: false,
   })
@@ -56,21 +58,28 @@ export function artifactVersionOptions(artifactId: string, version: ArtifactVers
 
 /**
  * A version, read again as soon as it is older than `revision`, a revision the view knows the
- * artifact has reached, such as its gallery entry's.
+ * artifact has reached, such as its gallery entry's. With `keepPrevious`, the version read before
+ * stays while another is read, as placeholder data.
  */
 export function useArtifactVersion(
   artifactId: string,
   version: ArtifactVersionRef | "latest",
-  options: { readonly enabled?: boolean; readonly revision?: number } = {}
+  options: {
+    readonly enabled?: boolean
+    readonly revision?: number
+    readonly keepPrevious?: boolean
+  } = {}
 ) {
   const query = useQuery({
     ...artifactVersionOptions(artifactId, version),
     enabled: options.enabled ?? true,
+    ...(options.keepPrevious ? { placeholderData: keepPreviousData } : {}),
   })
 
   const behind =
     options.revision !== undefined &&
     query.data !== undefined &&
+    !query.isPlaceholderData &&
     !query.data.frozen &&
     query.data.revision < options.revision
   const { refetch } = query

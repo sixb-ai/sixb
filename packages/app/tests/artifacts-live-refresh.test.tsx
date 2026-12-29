@@ -372,7 +372,7 @@ describe("an artifact the reader has open", () => {
       fetch: Object.assign(
         async (input: Request) => {
           reads.push(new URL(input.url).pathname)
-          return Response.json({ ...version, revision: reads.length })
+          return Response.json({ ...version, frozen: false, revision: reads.length })
         },
         { preconnect: globalThis.fetch.preconnect }
       ) as unknown as typeof fetch,
