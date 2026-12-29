@@ -98,12 +98,7 @@ import {
   directAccessOf,
   shareablePrincipal,
 } from "./sharing"
-import {
-  type ArtifactVersionRef,
-  artifactVersionRef,
-  readArtifactVersion,
-  restorePointRevision,
-} from "./version-ref"
+import { type ArtifactVersionRef, artifactVersionRef, readArtifactVersion } from "./version-ref"
 import {
   requestVideoExport,
   resolveVideoMedia,
@@ -965,7 +960,7 @@ export function createArtifactsRuntime(
     const artifact = await getReadable(artifactId)
     if (!artifact) return null
     const ref = asked === "latest" ? artifact.latestVersion : asked
-    if (restorePointRevision(ref) !== null && authority.type === "delegated") return null
+    if (typeof ref === "string" && authority.type === "delegated") return null
     if (ref !== artifact.latestVersion && latestOnly(artifactId)) return null
 
     const version = await readArtifactVersion(

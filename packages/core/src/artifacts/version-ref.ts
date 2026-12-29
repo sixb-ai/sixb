@@ -10,9 +10,9 @@ export type ArtifactRestorePointRef = `r${number}`
 /** What names one state of an artifact: a version by its number, or a restore point, as `r12`. */
 export type ArtifactVersionRef = number | ArtifactRestorePointRef
 
-/** The revision a ref names a restore point by; `null` for a version's number. */
-export function restorePointRevision(ref: ArtifactVersionRef): number | null {
-  return typeof ref === "number" ? null : Number(ref.slice(1))
+/** The revision a restore point's name holds. */
+export function restorePointRevision(ref: ArtifactRestorePointRef): number {
+  return Number(ref.slice(1))
 }
 
 /** Reads a ref as an address writes it, `2` or `r12`; `null` for anything else. */
@@ -37,11 +37,9 @@ export async function readArtifactVersion(
   ref: ArtifactVersionRef
 ): Promise<ArtifactVersionRecord | null> {
   const { projectId, artifactId } = input
-  const revision = restorePointRevision(ref)
-  if (revision === null) {
-    return storage.getVersion({ projectId, artifactId, version: ref as number })
-  }
+  if (typeof ref === "number") return storage.getVersion({ projectId, artifactId, version: ref })
 
+  const revision = restorePointRevision(ref)
   const point = await storage.getRestorePoint({ projectId, artifactId, revision })
   if (!point) return null
   return restorePointVersion(

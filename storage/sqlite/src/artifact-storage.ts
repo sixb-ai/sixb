@@ -331,11 +331,11 @@ export class SqliteArtifactStorage implements ArtifactStorage {
       if (!current) throw artifactStorageErrors.notFound(input.artifactId)
       const { artifact } = current
 
-      const point = restorePointRevision(input.from)
+      const { projectId, artifactId, from } = input
       const restored =
-        point === null
-          ? this.readVersion(input.projectId, input.artifactId, input.from as number)
-          : this.readRestorePoint(input.projectId, input.artifactId, point)
+        typeof from === "number"
+          ? this.readVersion(projectId, artifactId, from)
+          : this.readRestorePoint(projectId, artifactId, restorePointRevision(from))
       if (!restored) throw artifactStorageErrors.restoredNotFound(input.artifactId, input.from)
 
       const latest = this.latestVersion(artifact)

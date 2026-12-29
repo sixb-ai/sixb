@@ -256,12 +256,12 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     const stored = this.artifacts.get(key)
     if (!stored) throw artifactStorageErrors.notFound(input.artifactId)
 
-    const point = restorePointRevision(input.from)
+    const { from } = input
     const restored =
-      point === null
-        ? stored.versions.find((each) => each.version === input.from)
-        : stored.restorePoints.find((each) => each.revision === point)
-    if (!restored) throw artifactStorageErrors.restoredNotFound(input.artifactId, input.from)
+      typeof from === "number"
+        ? stored.versions.find((each) => each.version === from)
+        : stored.restorePoints.find((each) => each.revision === restorePointRevision(from))
+    if (!restored) throw artifactStorageErrors.restoredNotFound(input.artifactId, from)
     assertBase(stored, input.baseRevision)
 
     // What the restore replaces is kept first, so the restore can be undone.

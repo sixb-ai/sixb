@@ -340,8 +340,12 @@ async function runTokenOrigin(
   return run?.threadId ? { threadId: run.threadId, runId: run.id } : undefined
 }
 
+/** A version as an address names it. Its schema refused anything else, so none falls back. */
 function versionParam(value: string): ArtifactVersionRef | "latest" {
-  return parseArtifactVersionRef(value) ?? "latest"
+  if (value === "latest") return value
+  const ref = parseArtifactVersionRef(value)
+  if (ref === null) throw new Error(`[SixbServer] '${value}' names no artifact version.`)
+  return ref
 }
 
 function notFound(set: RouteSet) {
