@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, isAbsolute, join, relative } from "node:path"
 import type { ApiClient } from "./api-client"
 import { asRecord, idSegment, isFileError } from "./commands/shared"
 import { CliError, EXIT_API, fail } from "./output"
@@ -82,7 +82,7 @@ export async function readArtifactFolder(folder: string): Promise<ArtifactFolder
     !files
   ) {
     fail(
-      `'${path}' does not say which artifact this folder holds.`,
+      `'${shownPath(path)}' does not say which artifact this folder holds.`,
       "invalid_artifact_folder",
       "Pull the artifact to a new folder, or delete that file to publish this one as a new artifact."
     )
@@ -97,6 +97,13 @@ async function writeArtifactFolder(folder: string, held: ArtifactFolder): Promis
     join(folder, ARTIFACT_FOLDER_FILE),
     `${JSON.stringify({ id, kind, version, revision, files }, null, 2)}\n`
   )
+}
+
+/** A path as a message names it: from where the command runs, when it is under it. */
+export function shownPath(path: string): string {
+  const here = relative(process.cwd(), path)
+  if (here === "") return "."
+  return here.startsWith("..") || isAbsolute(here) ? path : here
 }
 
 /**
@@ -116,11 +123,13 @@ export async function listFolder(folder: string): Promise<LocalFile[]> {
         continue
       }
       if (entry.isSymbolicLink()) {
-        fail(`'${source}' is a link. Put the file itself in the folder to publish it.`)
+        fail(`'${shownPath(source)}' is a link. Put the file itself in the folder to publish it.`)
       }
       if (!entry.isFile()) continue
       if (files.length === MAX_ARTIFACT_FILES) {
-        fail(`'${folder}' holds more than ${MAX_ARTIFACT_FILES} files, the most a version holds.`)
+        fail(
+          `'${shownPath(folder)}' holds more than ${MAX_ARTIFACT_FILES} files, the most a version holds.`
+        )
       }
       files.push({ path, source, sizeBytes: (await stat(source)).size })
     }
