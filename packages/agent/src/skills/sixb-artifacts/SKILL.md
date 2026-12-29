@@ -78,8 +78,9 @@ sixb artifacts list --thread "$SIXB_THREAD_ID"
 sixb artifacts pull art_k3m9q2x7tp work/q3-review
 ```
 
-In a new message, pull into the folder before you edit it, even one you published from: the user
-may have edited the artifact in the app. What the pull says matters:
+In a new message, always pull before you edit, even an artifact you published yourself: the folder
+you published from may be gone, and the user may have edited the artifact in the app. What the pull
+says matters:
 
 - `"edited": true`: it was last written outside this conversation, most often by a person in the
   app. Start from it as it is, and keep its changes in yours unless the user asks you to undo

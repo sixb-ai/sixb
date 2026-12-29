@@ -439,7 +439,16 @@ function renderCli(input: RenderAgentSystemPromptInput): string[] {
   // Publishing and showing artifacts is the sixb-artifacts skill's: the skills catalog lists it.
   const files =
     mode === "conversation"
-      ? [`${attachments} in a reply.`]
+      ? [
+          `${attachments} in a reply.`,
+          // The history shows the folder an earlier turn published from, whose files are gone: a model
+          // that writes them again publishes a second artifact.
+          ...(input.workspace === undefined
+            ? [
+                "Files you write are gone by the user's next message; what you published stays. To change an artifact then, run `sixb artifacts pull <artifact-id> <folder>`, edit its files, and run `sixb artifacts publish <folder>`.",
+              ]
+            : []),
+        ]
       : mode === "subagent"
         ? [
             `${attachments} in your result.`,
