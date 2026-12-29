@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { ApiClient } from "../src/api-client"
 import browserScript from "../src/check/browser.cjs" with { type: "text" }
 import { localPolicy, serveFrame } from "../src/check/frame-server"
@@ -10,6 +11,7 @@ import pagesScript from "../src/check/pages.cjs" with { type: "text" }
 import { videoInstants, videoLook } from "../src/check/video"
 import { CliError } from "../src/output"
 import { type ArtifactInstance, folderOf, startArtifactInstance } from "./artifact-instance"
+import { isolatedConfig } from "./cli-process"
 
 // What a check says of what its browser saw, and what it says when it could not look. The browser
 // itself is `check.e2e.ts`'s.
@@ -182,6 +184,10 @@ describe("what a check found", () => {
 
     const sheet = pagesLook("document", { screenshots: ["/checks/document.png"] })
     expect(sheet).toContain("give its stylesheet an @page rule with a size to print it")
+
+    expect(pagesLook("page", { screenshots: [] })).toBe(
+      "No picture could be taken: the warnings say why."
+    )
   })
 })
 
@@ -359,7 +365,7 @@ describe("a publish's check", () => {
     // Guard proof: look at the exit code before the report; a browser that hung on its way out
     // then loses what it found.
     await nodeThat(
-      `echo '{"layout":"page","problems":[],"errors":["app.js did not load (404)"],"screenshots":[]}'; exit 137`
+      `echo '{"layout":"page","problems":[],"errors":["app.js did not load (404)"],"screenshots":["/checks/desktop.png","/checks/phone.png"]}'; exit 137`
     )
     const { check, warnings } = await publishPage()
     expect(check).toMatchObject({ status: "checked", revision: 1 })
@@ -475,6 +481,64 @@ describe("a publish's check", () => {
       updatedAt: new Date("2026-12-01T10:00:00.000Z"),
     })
   }
+
+  // Guard proof: drop either onInterrupt from check/index.ts; the browser's script never hears that
+  // its command ended, or the work folder stays.
+  test("leaves nothing running or behind when its command is stopped", async () => {
+    const { id } = await publishPage()
+
+    // A `node` that tells this test when it starts, and when it is told to stop.
+    const heard = {
+      started: Promise.withResolvers<string>(),
+      stopped: Promise.withResolvers<void>(),
+    }
+    const listener = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        if (new URL(request.url).pathname === "/started")
+          heard.started.resolve(await request.text())
+        else heard.stopped.resolve()
+        return new Response()
+      },
+    })
+    await writeFile(
+      join(root, "browser.ts"),
+      `const tell = (what: string) =>
+        fetch("${listener.url}" + what, { method: "POST", body: process.argv.at(-1) })
+      process.on("SIGTERM", async () => {
+        await tell("stopped")
+        process.exit()
+      })
+      await tell("started")
+      setTimeout(() => {}, 20_000)
+      export {}`
+    )
+    await nodeThat(`exec "${process.execPath}" "${join(root, "browser.ts")}" "$2"`)
+
+    const config = await isolatedConfig()
+    const command = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "../src/main.ts"), "artifacts", "check", id],
+      {
+        env: { ...process.env, ...config.env, ...instance.env },
+        stdout: "ignore",
+        stderr: "ignore",
+      }
+    )
+    try {
+      const work = dirname(await heard.started.promise)
+      expect(await readdir(work)).toContain("job.json")
+
+      command.kill("SIGTERM")
+      await command.exited
+      expect(command.signalCode).toBe("SIGTERM")
+      await heard.stopped.promise
+      expect(existsSync(work)).toBe(false)
+    } finally {
+      command.kill("SIGKILL")
+      await listener.stop(true)
+      await config.cleanup()
+    }
+  })
 
   test("is not run for what Sixb draws itself, nor with --no-check", async () => {
     await nodeThat("exit 1")

@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { createReadStream, rmSync } from "node:fs"
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative } from "node:path"
 import type { ApiClient } from "./api-client"
 import { asRecord, idSegment, isFileError } from "./commands/shared"
+import { onInterrupt } from "./interrupt"
 import { CliError, EXIT_API, fail } from "./output"
 
 // A folder that holds an artifact's files, for `sixb artifacts pull` and `publish`. It remembers
@@ -12,6 +13,9 @@ import { CliError, EXIT_API, fail } from "./output"
 
 /** Where a folder keeps which artifact it holds. Its leading dot keeps it out of a publish. */
 export const ARTIFACT_FOLDER_FILE = ".sixb-artifact.json"
+
+/** Where files are downloaded to, inside the folder, before they are put in place. */
+const STAGING_FOLDER = /^\.sixb-[\w-]+\.tmp$/
 
 /**
  * The most files one version holds (`ARTIFACT_LIMITS.maxFiles` in `@sixb/core`): a folder with more
@@ -36,8 +40,9 @@ export interface VersionFile {
 /** One file of the artifact a folder holds: in the folder, or left in Sixb. */
 export interface FolderFile extends VersionFile {
   /**
-   * A video's recording, which may weigh gigabytes and is worked around rather than edited: the
-   * folder does without it, and its next publish keeps it while a scene still plays it.
+   * Left in Sixb, and kept by the folder's next publish: a video's recording, which may weigh
+   * gigabytes and is worked around rather than edited, while a scene still plays it; and a file
+   * under a name that starts with a dot, which a folder never publishes.
    */
   readonly remote?: true
 }
@@ -144,6 +149,11 @@ export async function holdsFile(local: LocalFile, stored: StoredFile): Promise<b
   return local.sizeBytes === stored.sizeBytes && (await fileDigest(local.source)) === stored.digest
 }
 
+/** Whether a path has a name that starts with a dot, which a folder keeps out of a publish. */
+export function isHidden({ path }: Pick<VersionFile, "path">): boolean {
+  return path.split("/").some((name) => name.startsWith("."))
+}
+
 /** Whether a file is a video or a sound. */
 export function isRecording({ file }: VersionFile): boolean {
   return typeof file.mediaType === "string" && /^(video|audio)\//.test(file.mediaType)
@@ -163,10 +173,10 @@ export async function changedFiles(folder: string, held: ArtifactFolder): Promis
 }
 
 /**
- * Makes the folder hold the artifact as `next` has it: fetches the files it lacks, but a video's
- * recordings, and removes those of `present`, the files in it now, that `next` leaves out. Every
- * file is fetched and checked before the first is put in place, so a download that fails leaves the
- * folder as it was. Returns what the folder then holds.
+ * Makes the folder hold the artifact as `next` has it: fetches the files it lacks, but those
+ * that stay in Sixb, and removes those of `present`, the files in it now, that `next` leaves out.
+ * Every file is fetched and checked before the folder changes, so a download that fails leaves it
+ * as it was. Returns what the folder then holds.
  */
 export async function installFiles(
   api: ApiClient,
@@ -178,7 +188,8 @@ export async function installFiles(
   const holds = new Map(present.map(({ path, file }) => [path, file.digest]))
   const files = next.files.map(({ path, file }): FolderFile => {
     const here = holds.get(path) === file.digest
-    const remote = !here && next.kind === "video" && isRecording({ path, file })
+    const recording = next.kind === "video" && isRecording({ path, file })
+    const remote = !here && (recording || isHidden({ path }))
     return { path, file, ...(remote ? { remote } : {}) }
   })
   const missing = files.filter(
@@ -186,28 +197,13 @@ export async function installFiles(
   )
   for (const { path } of missing) checkVersionPath(path)
 
-  if (missing.length > 0) await fetchFiles(api, folder, next, missing, onFile)
-
   const kept = new Set(files.filter(({ remote }) => !remote).map(({ path }) => path))
-  for (const { path } of present) {
-    if (!kept.has(path)) await rm(join(folder, checkVersionPath(path)), { force: true })
-  }
-  const held = { ...next, files }
-  await writeArtifactFolder(folder, held)
-  return held
-}
+  const dropped = present.map(({ path }) => path).filter((path) => !kept.has(path))
 
-/** Fetches files of a version beside where they go, then puts them all in place. */
-async function fetchFiles(
-  api: ApiClient,
-  folder: string,
-  next: ArtifactFolder,
-  missing: readonly VersionFile[],
-  onFile?: (done: number, total: number) => void
-): Promise<void> {
   const staging = join(folder, `.sixb-${randomUUID()}.tmp`)
+  const clear = onInterrupt(() => rmSync(staging, { recursive: true, force: true }))
   try {
-    await mkdir(staging, { recursive: true })
+    if (missing.length > 0) await mkdir(staging, { recursive: true })
     for (const [index, { path, file }] of missing.entries()) {
       onFile?.(index, missing.length)
       const staged = join(staging, String(index))
@@ -229,14 +225,40 @@ async function fetchFiles(
       }
     }
 
+    // First what goes: a file may have become a folder, or a folder a file.
+    for (const path of dropped) await removeFile(folder, checkVersionPath(path))
     for (const [index, { path }] of missing.entries()) {
       const target = join(folder, path)
       await mkdir(dirname(target), { recursive: true })
       await rename(join(staging, String(index)), target)
     }
   } finally {
+    clear()
     await rm(staging, { recursive: true, force: true })
   }
+
+  const held = { ...next, files }
+  await writeArtifactFolder(folder, held)
+  return held
+}
+
+/** Removes a file of the folder, and the folders inside it that this leaves empty. */
+async function removeFile(folder: string, path: string): Promise<void> {
+  await rm(join(folder, path), { force: true })
+  for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) {
+    try {
+      await rmdir(join(folder, parent))
+    } catch {
+      return
+    }
+  }
+}
+
+/** Removes what a pull that was killed left in the folder, and returns the names of the rest. */
+export async function clearStaging(folder: string, names: readonly string[]): Promise<string[]> {
+  const left = names.filter((name) => STAGING_FOLDER.test(name))
+  for (const name of left) await rm(join(folder, name), { recursive: true, force: true })
+  return names.filter((name) => !left.includes(name))
 }
 
 /** The files a version or a folder lists, or undefined when the value lists none. */

@@ -7,10 +7,11 @@ import {
   formatArtifactAddress,
   parseArtifactAddress,
 } from "@sixb/core/artifacts"
+import { keepsDocument } from "@sixb/core/internal/artifacts/live"
 import { ARTIFACT_LIMITS } from "@sixb/core/internal/artifacts/publish"
 import { ARTIFACT_FOLDER_FILE, MAX_ARTIFACT_FILES } from "../src/artifact-folder"
 import { escapePart } from "../src/commands/artifact-parts"
-import { ARTIFACT_KINDS } from "../src/commands/artifact-publish"
+import { ARTIFACT_KINDS, MERGED_KINDS } from "../src/commands/artifact-publish"
 import { CliError } from "../src/output"
 import {
   type ArtifactInstance,
@@ -64,8 +65,9 @@ async function requestsOf(work: () => Promise<unknown>): Promise<string[]> {
 
 const DOCUMENT = "# Review\n\nIntro stays.\n\n## North\n\nQuiet.\n\n## South\n\nBusy.\n"
 
-test("restates the API's kinds and file limit", () => {
+test("restates the API's kinds, those that merge, and its file limit", () => {
   expect<readonly string[]>(ARTIFACT_KINDS).toEqual(API_KINDS)
+  expect([...MERGED_KINDS].sort()).toEqual(API_KINDS.filter(keepsDocument).sort())
   expect(MAX_ARTIFACT_FILES).toBe(ARTIFACT_LIMITS.maxFiles)
 })
 
@@ -232,7 +234,84 @@ describe("sixb artifacts pull", () => {
 
     await run("pull", id, copy)
     expect(await text(copy, "index.html")).toBe("<h1>Two</h1>")
-    expect(await readdir(join(copy, "data"))).toEqual([])
+    expect((await readdir(copy)).sort()).toEqual([ARTIFACT_FOLDER_FILE, "index.html"])
+  })
+
+  // Guard proof: put the new files in place before removeFile in installFiles; both pulls fail,
+  // one with a file where its folder goes, the other with a folder where its file goes.
+  test("follows a file that became a folder, and a folder that became a file", async () => {
+    const mine = await folderOf("mine", { "index.html": "<h1>One</h1>", data: "1" })
+    const { id } = await run("publish", mine, "--kind", "page", "--title", "Board")
+    const copy = join(root, "copy")
+    await run("pull", id, copy)
+
+    await rm(join(mine, "data"))
+    await folderOf("mine", { "data/rows/all.json": "[]" })
+    await run("publish", mine)
+    await run("pull", id, copy)
+    expect(await text(copy, "data/rows/all.json")).toBe("[]")
+
+    await rm(join(mine, "data"), { recursive: true })
+    await writeFile(join(mine, "data"), "2")
+    await run("publish", mine)
+    await run("pull", id, copy)
+    expect(await text(copy, "data")).toBe("2")
+  })
+
+  // Guard proof: list the folder without clearStaging in pulledBefore; the pull says the folder
+  // holds other files.
+  test("starts over in a folder where a pull was killed", async () => {
+    const mine = await folderOf("mine", { "index.html": "<h1>One</h1>" })
+    const { id } = await run("publish", mine, "--kind", "page", "--title", "Board")
+    const killed = `.sixb-${crypto.randomUUID()}.tmp`
+    const copy = await folderOf("copy", { [`${killed}/0`]: "<h1>O" })
+
+    await run("pull", id, copy)
+    expect((await readdir(copy)).sort()).toEqual([ARTIFACT_FOLDER_FILE, "index.html"])
+  })
+
+  // An artifact made in another way may hold a name that starts with a dot, which a folder never
+  // publishes. Guard proof: drop isHidden from keptInSixb; the update deletes both. Drop it from
+  // installFiles; the pull replaces the folder's own record with the artifact's file.
+  test("leaves files whose name starts with a dot in Sixb, and an update keeps them", async () => {
+    const paths = ["index.html", ".well-known/app.json", ARTIFACT_FOLDER_FILE]
+    const files = await Promise.all(
+      paths.map(async (path) => ({
+        path,
+        file: await instance.host.blobStorage.put({
+          body: new TextEncoder().encode(`<!-- ${path} -->`),
+          fileName: path,
+          mediaType: path === "index.html" ? "text/html" : "application/json",
+        }),
+      }))
+    )
+    const made = await instance.api.post("/api/artifacts", { kind: "page", title: "Board", files })
+    const { id } = (made as { artifact: { id: string } }).artifact
+
+    const copy = join(root, "copy")
+    await run("pull", id, copy)
+    expect((await readdir(copy)).sort()).toEqual([ARTIFACT_FOLDER_FILE, "index.html"])
+    // Nothing changed here: a second pull is no loss.
+    await run("pull", id, copy)
+
+    await writeFile(join(copy, "index.html"), "<h1>Two</h1>")
+    await run("publish", copy)
+    const version = await run("version", id, "latest")
+    expect(version.files.map(({ path }: { path: string }) => path).sort()).toEqual(paths.sort())
+  })
+
+  // Guard proof: read the artifact without the catch in publishTarget; the refusal says only that
+  // there is none, and every publish of the folder ends there.
+  test("says how to publish a folder again once its artifact is deleted", async () => {
+    const folder = await folderOf("mine", { "index.html": "<h1>One</h1>" })
+    const args = ["--kind", "page", "--title", "Board"]
+    const { id } = await run("publish", folder, ...args)
+    await instance.api.delete(`/api/artifacts/${id}`)
+
+    const { body } = await refusal("publish", folder, ...args)
+    expect(body.hint).toContain(`delete its ${ARTIFACT_FOLDER_FILE}`)
+    await rm(join(folder, ARTIFACT_FOLDER_FILE))
+    expect((await run("publish", folder, ...args)).created).toBe(true)
   })
 
   test("keeps changes that are not published, unless told to discard them", async () => {
@@ -283,7 +362,7 @@ describe("a video's recordings", () => {
   }
 
   // Guard proof: drop `remote` from installFiles; the pull downloads the footage. Drop
-  // keptRecordings from publishArtifact; the update loses it, and its scene plays nothing.
+  // keptInSixb from publishArtifact; the update loses it, and its scene plays nothing.
   test("stay in Sixb when it is pulled, and in the video while a scene plays them", async () => {
     const { id } = await run(
       "publish",
@@ -311,7 +390,7 @@ describe("a video's recordings", () => {
     expect(await paths(id)).not.toContain("media/take one.mp4")
   })
 
-  // Guard proof: look for the path as written alone in keptRecordings; the second scene, which
+  // Guard proof: look for the path as written alone in keptInSixb; the second scene, which
   // escapes it, loses its footage.
   test("are kept however a scene writes their path, and give way to one put in the folder", async () => {
     const { id } = await run(
@@ -337,6 +416,26 @@ describe("a video's recordings", () => {
     const take = files.find((file: { path: string }) => file.path === "media/take one.mp4")
     expect(take.file.sizeBytes).toBe("a better take".length)
     expect(await text(copy, "media/take one.mp4")).toBe("a better take")
+  })
+
+  // Guard proof: look for the recording's whole path in keptInSixb; the update loses it.
+  test("are kept when a scene names them from its own folder", async () => {
+    const beside = {
+      "index.html": FILM,
+      "scenes/demo.html": scene('<video src="clip.mp4" muted></video>'),
+      "scenes/clip.mp4": "the footage",
+    }
+    const folder = await folderOf("film", beside)
+    const { id } = await run("publish", folder, "--kind", "video", "--title", "Launch")
+    const copy = join(root, "copy")
+    expect((await run("pull", id, copy)).recordings).toEqual(["scenes/clip.mp4"])
+
+    await writeFile(
+      join(copy, "index.html"),
+      FILM.replace('data-duration="3"', 'data-duration="4"')
+    )
+    await run("publish", copy)
+    expect(await paths(id)).toContain("scenes/clip.mp4")
   })
 })
 

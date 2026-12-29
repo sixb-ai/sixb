@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process"
+import { rmSync } from "node:fs"
 import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, relative } from "node:path"
 import type { ApiClient } from "../api-client"
 import { asRecord, idSegment } from "../commands/shared"
+import { onInterrupt } from "../interrupt"
 import { CliError, statusLine } from "../output"
 import browserScript from "./browser.cjs" with { type: "text" }
 import { serveFrame } from "./frame-server"
@@ -52,6 +54,8 @@ const PAGES_DEADLINE_MS = 90_000
 const VIDEO_DEADLINE_MS = 200_000
 /** What a script is given to stop by itself, past its deadline, before it is killed. */
 const GRACE_MS = 15_000
+/** What it then has to take its browser with it: killed outright, it would leave one running. */
+const STOP_MS = 3_000
 /** How long a video's files may take to arrive before it is checked without the rest. */
 const FETCH_MS = 60_000
 const FETCHES_AT_ONCE = 4
@@ -115,6 +119,7 @@ export async function checkArtifact(
     recordings,
   })
   const work = await mkdtemp(join(tmpdir(), "sixb-check-"))
+  const clear = onInterrupt(() => rmSync(work, { recursive: true, force: true }))
   try {
     progress.show("Checking…")
     const pictures = await picturesFolder(`${input.id}-r${revision}`)
@@ -134,6 +139,7 @@ export async function checkArtifact(
   } finally {
     progress.clear()
     frame.close()
+    clear()
     await rm(work, { recursive: true, force: true })
   }
 }
@@ -304,12 +310,17 @@ function runNode(
       stderr += chunk
     })
 
+    let killing: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill("SIGKILL")
+      child.kill("SIGTERM")
+      killing = setTimeout(() => child.kill("SIGKILL"), STOP_MS)
     }, timeoutMs)
+    const clear = onInterrupt(() => child.kill("SIGTERM"))
     const end = (missing: boolean) => {
       clearTimeout(timer)
+      clearTimeout(killing)
+      clear()
       resolve({ stdout, stderr, missing, timedOut })
     }
     child.on("error", () => end(true))

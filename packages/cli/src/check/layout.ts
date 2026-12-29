@@ -63,6 +63,7 @@ export function pagesWarnings(layout: PagesLayout, report: PagesReport): CheckWa
  */
 export function pagesLook(layout: PagesLayout, report: PagesReport): string {
   const pictures = report.screenshots?.length ?? 0
+  if (pictures === 0) return "No picture could be taken: the warnings say why."
   const theme = "in light mode or the mode its theme.json pins"
   const next = "fix what the warnings name, and publish it again"
   switch (layout) {
