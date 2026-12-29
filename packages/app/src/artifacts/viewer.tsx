@@ -30,7 +30,8 @@ import { ArtifactReferencesProvider } from "./references/references"
 import { CanvasRenderer } from "./renderers/canvas/renderer"
 import { DesignedDocumentRenderer, isDesignedDocument } from "./renderers/designed-document"
 import { FileRenderer } from "./renderers/file"
-import { ViewerLoading, ViewerNotice } from "./renderers/notice"
+import { ViewerLoading, ViewerLoadingProvider } from "./renderers/loading"
+import { ViewerNotice } from "./renderers/notice"
 import { PageRenderer } from "./renderers/page"
 import { SheetRenderer } from "./renderers/sheet/sheet"
 import { SlidesRenderer } from "./renderers/slides/slides"
@@ -80,7 +81,9 @@ export function Viewer({
         ) : (
           <>
             {chrome.tab ? <FileTabActions tab={chrome.tab} target={target} /> : null}
-            <FileRenderer source={target.source} />
+            <ViewerLoadingProvider kind="file">
+              <FileRenderer source={target.source} />
+            </ViewerLoadingProvider>
           </>
         )}
       </div>
@@ -99,7 +102,6 @@ function ArtifactView({
   readonly chrome: ViewerChrome
   readonly defaultEditing: boolean
 }) {
-  const messages = useArtifactMessages().viewer
   const artifactQuery = useQuery({
     ...getArtifactOptions({ path: { artifactId: target.artifactId } }),
     retry: false,
@@ -170,10 +172,10 @@ function ArtifactView({
   }
   if (!detail || !shown) {
     return (
-      <>
+      <ViewerLoadingProvider kind={detail?.artifact.kind}>
         {chrome.tab ? null : <PageHeaderBar chrome={chrome} />}
-        <ViewerLoading label={messages.loading} />
-      </>
+        <ViewerLoading />
+      </ViewerLoadingProvider>
     )
   }
 
@@ -198,7 +200,7 @@ function ArtifactView({
     onVersionChange: showVersion,
   }
   return (
-    <>
+    <ViewerLoadingProvider kind={kind}>
       {chrome.tab ? (
         <ArtifactTabActions tab={chrome.tab} {...header} />
       ) : (
@@ -239,7 +241,7 @@ function ArtifactView({
         </LiveArtifactProvider>
       </EditSessionProvider>
       <DiscardDialog edit={edit} />
-    </>
+    </ViewerLoadingProvider>
   )
 }
 

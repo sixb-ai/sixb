@@ -16,6 +16,7 @@ import { type ArtifactMessages, useArtifactMessages } from "../../messages"
 import type { ArtifactVersion } from "../../queries"
 import { useOpenArtifactAddress } from "../../references/references"
 import { useArtifactThemeAttributes } from "../../theme"
+import { ViewerLoading } from "../loading"
 import { ViewerNotice } from "../notice"
 import { type DeckAction, deckKeyAction, slideFromPart } from "./navigation"
 
@@ -338,16 +339,15 @@ const EMBED_ZOOM = 1.5
  */
 function SlidePlaceholder() {
   return (
-    <div
-      aria-hidden="true"
-      className="absolute inset-0 grid place-items-center [container-type:size]"
-    >
+    <div className="absolute inset-0 grid place-items-center [container-type:size]">
       <div
         className="aspect-video rounded-[10px] bg-background ring-1 ring-border"
         style={{
           width: "min(100cqw - 2 * min(32px, 4cqw), (100cqh - 2 * min(32px, 4cqw)) * 16 / 9)",
         }}
-      />
+      >
+        <ViewerLoading />
+      </div>
     </div>
   )
 }

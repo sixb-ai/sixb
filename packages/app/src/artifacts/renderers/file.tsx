@@ -8,8 +8,9 @@ import { type FileSource, useFileName } from "../file-source"
 import { fileView } from "../file-view"
 import { useArtifactMessages } from "../messages"
 import { useFileText } from "../queries"
+import { ViewerLoading } from "./loading"
 import { AudioPlayer, VideoPlayer } from "./media"
-import { ViewerLoading, ViewerNotice } from "./notice"
+import { ViewerNotice } from "./notice"
 import { fileSheetModel } from "./sheet/model"
 import { SheetTable } from "./sheet/sheet"
 
@@ -59,7 +60,7 @@ function TextFile({ source, name, markdown }: FileProps & { readonly markdown: b
   const messages = useArtifactMessages().files
   const file = useFileText(source)
   if (file.tooLarge) return <DownloadCard source={source} name={name} tooLarge />
-  if (file.loading) return <ViewerLoading label={messages.loading} />
+  if (file.loading) return <ViewerLoading />
   if (file.error || file.text === undefined) {
     return <ViewerNotice title={file.error ? messages[file.error] : messages.noText} />
   }
@@ -92,11 +93,11 @@ function TableFile({ source, name, kind }: FileProps & { readonly kind: "csv" | 
   }, [file.text, kind, name, messages])
 
   if (file.tooLarge) return <DownloadCard source={source} name={name} tooLarge />
-  if (file.loading) return <ViewerLoading label={messages.loading} />
+  if (file.loading) return <ViewerLoading />
   if (file.error) {
     return <ViewerNotice title={messages.tableFailed} description={messages[file.error]} />
   }
-  if (!parsed) return <ViewerLoading label={messages.loading} />
+  if (!parsed) return <ViewerLoading />
   if ("error" in parsed) {
     return <ViewerNotice title={messages.tableFailed} description={parsed.error} />
   }

@@ -14,7 +14,8 @@ import { useArtifactMessages } from "../messages"
 import { type ArtifactVersion, useFileText, versionFileSource } from "../queries"
 import { useArtifactThemeAttributes } from "../theme"
 import { useFrameEditing, useLiveFrame } from "./live-frame"
-import { ViewerLoading, ViewerNotice } from "./notice"
+import { ViewerLoading } from "./loading"
+import { ViewerNotice } from "./notice"
 import { FrameScreen, usePageEvents } from "./page"
 import { PageEditor } from "./page-editor"
 
@@ -153,7 +154,7 @@ function DocumentReader({
       start={{ pages, ...(part ? { section: part } : {}) }}
       onEvent={onEvent}
       className="flex-1"
-      fallback={<ViewerLoading label={messages.viewer.loading} />}
+      fallback={<ViewerLoading />}
       failure={<ViewerNotice title={messages.document.loadFailed} />}
       overlay={<FrameEmbeds version={version} embeds={embeds} onScroll={scroll} />}
     />
@@ -255,7 +256,7 @@ function DocumentEditor({
       editable
       onEvent={onEvent}
       className="flex-1"
-      fallback={<ViewerLoading label={messages.viewer.loading} />}
+      fallback={<ViewerLoading />}
       failure={<ViewerNotice title={messages.document.loadFailed} />}
       overlay={<FrameEmbeds version={frame.shows} embeds={embeds} onScroll={scroll} />}
     />

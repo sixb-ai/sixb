@@ -7,7 +7,8 @@ import { useArtifactMessages } from "../messages"
 import { type ArtifactVersion, useArtifactTheme } from "../queries"
 import { useOpenArtifactAddress } from "../references/references"
 import { artifactThemeAttributes, useArtifactThemeAttributes } from "../theme"
-import { ViewerLoading, ViewerNotice } from "./notice"
+import { ViewerLoading } from "./loading"
+import { ViewerNotice } from "./notice"
 
 /**
  * A page: its `index.html` live in a sandboxed frame that fills the viewer, in the app's theme or
@@ -36,7 +37,7 @@ export function PageRenderer({ version }: { readonly version: ArtifactVersion })
         title={messages.page.frame(version.title)}
         onEvent={onEvent}
         className="flex-1"
-        fallback={<ViewerLoading label={messages.viewer.loading} />}
+        fallback={<ViewerLoading />}
         failure={<ViewerNotice title={messages.page.loadFailed} />}
         overlay={<FrameEmbeds version={version} embeds={embeds} onScroll={scroll} />}
       />
