@@ -12,6 +12,7 @@ import {
   type LocalFile,
   listFolder,
   readArtifactFolder,
+  shownPath,
   singleFilePath,
   type VersionFile,
   versionFiles,
@@ -97,7 +98,7 @@ export async function publishArtifact(api: ApiClient, args: readonly string[]): 
   const target = await publishTarget(api, { kind, title, id, revision, held })
 
   const files = folder ? await listFolder(folder) : [await singleFile(source, kindOf(target))]
-  if (files.length === 0) fail(`'${source}' holds no files to publish.`)
+  if (files.length === 0) fail(`'${shownPath(source)}' holds no files to publish.`)
 
   const paths = new Set(files.map(({ path }) => path))
   const attached = await attachments(options["--attach"] ?? [], paths)
@@ -424,23 +425,24 @@ async function pulledBefore(
     names = await readdir(folder)
   } catch (error) {
     if (isFileError(error, "ENOENT")) return []
-    if (isFileError(error, "ENOTDIR")) fail(`'${folder}' is a file, not a folder.`)
+    if (isFileError(error, "ENOTDIR")) fail(`'${shownPath(folder)}' is a file, not a folder.`)
     throw error
   }
 
   const held = await readArtifactFolder(folder)
   if (!held) {
-    if (names.length > 0) fail(`'${folder}' holds other files. Pull into a new folder.`)
+    if (names.length > 0) fail(`'${shownPath(folder)}' holds other files. Pull into a new folder.`)
     return []
   }
-  if (held.id !== id) fail(`'${folder}' holds artifact '${held.id}'. Pull into another folder.`)
+  if (held.id !== id)
+    fail(`'${shownPath(folder)}' holds artifact '${held.id}'. Pull into another folder.`)
 
   const changed = await changedFiles(folder, held)
   const here = held.files.filter(({ remote }) => !remote)
   if (changed.length === 0) return here
   if (!discard) {
     fail(
-      `'${folder}' has changes that are not published: ${changed.join(", ")}.`,
+      `'${shownPath(folder)}' has changes that are not published: ${changed.join(", ")}.`,
       "unpublished_changes",
       "Publish the folder, pull into another one, or pass --discard to lose the changes."
     )
@@ -542,7 +544,7 @@ function movedError(error: CliError, id: string): CliError {
 
 async function isFolder(source: string): Promise<boolean> {
   const info = await stat(source).catch((error: unknown) => {
-    if (isFileError(error, "ENOENT")) fail(`There is no file or folder at '${source}'.`)
+    if (isFileError(error, "ENOENT")) fail(`There is no file or folder at '${shownPath(source)}'.`)
     throw error
   })
   return info.isDirectory()

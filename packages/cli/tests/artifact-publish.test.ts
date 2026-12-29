@@ -174,6 +174,16 @@ describe("sixb artifacts publish", () => {
     expect(await text(theirs, "index.html")).toBe("<h1>Theirs</h1>")
   })
 
+  // A refusal shows in the chat: a sandbox's own folders say nothing to whoever reads it there.
+  // Guard proof: name the resolved path in the refusals of artifact-publish.ts.
+  test("names what it refuses from where the command runs", async () => {
+    const missing = await refusal("publish", "work/none", "--kind", "document", "--title", "Review")
+    expect(missing.body.message).toBe("There is no file or folder at 'work/none'.")
+    expect((await refusal("publish", join(root, "none"))).body.message).toContain(
+      `'${join(root, "none")}'`
+    )
+  })
+
   test("refuses what it cannot publish before it sends a file", async () => {
     const linked = await folderOf("linked", { "document.md": DOCUMENT })
     await symlink("/etc/hosts", join(linked, "hosts.txt"))

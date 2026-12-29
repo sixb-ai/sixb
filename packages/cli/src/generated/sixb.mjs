@@ -2325,7 +2325,7 @@ import { basename as basename4, join as join7, resolve as resolve2 } from "node:
 import { createHash as createHash2, randomUUID as randomUUID5 } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir as mkdir3, readdir, readFile as readFile6, rename as rename3, rm as rm5, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname5, join as join5 } from "node:path";
+import { basename as basename2, dirname as dirname5, isAbsolute as isAbsolute2, join as join5, relative } from "node:path";
 var ARTIFACT_FOLDER_FILE = ".sixb-artifact.json";
 var MAX_ARTIFACT_FILES = 500;
 async function readArtifactFolder(folder) {
@@ -2344,7 +2344,7 @@ async function readArtifactFolder(folder) {
   } catch {}
   const files = versionFiles(held.files);
   if (typeof held.id !== "string" || typeof held.kind !== "string" || typeof held.version !== "number" || typeof held.revision !== "number" || !files) {
-    fail(`'${path}' does not say which artifact this folder holds.`, "invalid_artifact_folder", "Pull the artifact to a new folder, or delete that file to publish this one as a new artifact.");
+    fail(`'${shownPath(path)}' does not say which artifact this folder holds.`, "invalid_artifact_folder", "Pull the artifact to a new folder, or delete that file to publish this one as a new artifact.");
   }
   const { id, kind, version, revision } = held;
   return { id, kind, version, revision, files };
@@ -2353,6 +2353,12 @@ async function writeArtifactFolder(folder, held) {
   const { id, kind, version, revision, files } = held;
   await writeFile4(join5(folder, ARTIFACT_FOLDER_FILE), `${JSON.stringify({ id, kind, version, revision, files }, null, 2)}
 `);
+}
+function shownPath(path) {
+  const here = relative(process.cwd(), path);
+  if (here === "")
+    return ".";
+  return here.startsWith("..") || isAbsolute2(here) ? path : here;
 }
 async function listFolder(folder) {
   const files = [];
@@ -2367,12 +2373,12 @@ async function listFolder(folder) {
         continue;
       }
       if (entry.isSymbolicLink()) {
-        fail(`'${source}' is a link. Put the file itself in the folder to publish it.`);
+        fail(`'${shownPath(source)}' is a link. Put the file itself in the folder to publish it.`);
       }
       if (!entry.isFile())
         continue;
       if (files.length === MAX_ARTIFACT_FILES) {
-        fail(`'${folder}' holds more than ${MAX_ARTIFACT_FILES} files, the most a version holds.`);
+        fail(`'${shownPath(folder)}' holds more than ${MAX_ARTIFACT_FILES} files, the most a version holds.`);
       }
       files.push({ path, source, sizeBytes: (await stat2(source)).size });
     }
@@ -2486,7 +2492,7 @@ async function fileDigest(path) {
 import { spawn } from "node:child_process";
 import { access, mkdir as mkdir4, mkdtemp, rm as rm6, symlink, writeFile as writeFile5 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname as dirname6, join as join6, relative } from "node:path";
+import { delimiter, dirname as dirname6, join as join6, relative as relative2 } from "node:path";
 
 // src/check/browser.cjs
 var browser_default = `// What both of the check's scripts need: the browser they open, and the line of JSON they report.
@@ -4420,7 +4426,7 @@ async function lookAtVideo(api, video, {
   if ("reason" in report)
     return report;
   return {
-    look: videoLook(frames, report, (path) => relative(pictures, path)),
+    look: videoLook(frames, report, (path) => relative2(pictures, path)),
     warnings: videoCheckWarnings(video, report, missing)
   };
 }
@@ -4430,7 +4436,7 @@ async function layOutProject(api, { frame, files }, project, recordings) {
   const signal = AbortSignal.timeout(FETCH_MS);
   const layOut = async ({ path, from, missing: why }) => {
     const target = join6(project, path);
-    if (relative(project, target).startsWith(".."))
+    if (relative2(project, target).startsWith(".."))
       return;
     await mkdir4(dirname6(target), { recursive: true });
     const here = recordings.get(path);
@@ -4720,7 +4726,7 @@ async function publishArtifact(api, args) {
   const target = await publishTarget(api, { kind, title, id, revision, held });
   const files = folder ? await listFolder(folder) : [await singleFile(source, kindOf(target))];
   if (files.length === 0)
-    fail(`'${source}' holds no files to publish.`);
+    fail(`'${shownPath(source)}' holds no files to publish.`);
   const paths = new Set(files.map(({ path }) => path));
   const attached = await attachments(options["--attach"] ?? [], paths);
   for (const { path } of attached)
@@ -4937,23 +4943,23 @@ async function pulledBefore(folder, id, discard) {
     if (isFileError2(error, "ENOENT"))
       return [];
     if (isFileError2(error, "ENOTDIR"))
-      fail(`'${folder}' is a file, not a folder.`);
+      fail(`'${shownPath(folder)}' is a file, not a folder.`);
     throw error;
   }
   const held = await readArtifactFolder(folder);
   if (!held) {
     if (names.length > 0)
-      fail(`'${folder}' holds other files. Pull into a new folder.`);
+      fail(`'${shownPath(folder)}' holds other files. Pull into a new folder.`);
     return [];
   }
   if (held.id !== id)
-    fail(`'${folder}' holds artifact '${held.id}'. Pull into another folder.`);
+    fail(`'${shownPath(folder)}' holds artifact '${held.id}'. Pull into another folder.`);
   const changed = await changedFiles(folder, held);
   const here = held.files.filter(({ remote }) => !remote);
   if (changed.length === 0)
     return here;
   if (!discard) {
-    fail(`'${folder}' has changes that are not published: ${changed.join(", ")}.`, "unpublished_changes", "Publish the folder, pull into another one, or pass --discard to lose the changes.");
+    fail(`'${shownPath(folder)}' has changes that are not published: ${changed.join(", ")}.`, "unpublished_changes", "Publish the folder, pull into another one, or pass --discard to lose the changes.");
   }
   const unchanged = here.filter(({ path }) => !changed.includes(path));
   return [
@@ -5023,7 +5029,7 @@ function movedError(error, id) {
 async function isFolder(source) {
   const info = await stat5(source).catch((error) => {
     if (isFileError2(error, "ENOENT"))
-      fail(`There is no file or folder at '${source}'.`);
+      fail(`There is no file or folder at '${shownPath(source)}'.`);
     throw error;
   });
   return info.isDirectory();
