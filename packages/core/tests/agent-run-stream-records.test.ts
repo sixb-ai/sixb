@@ -194,6 +194,37 @@ describe("agent run stream records", () => {
     expect(Object.hasOwn(completed, "summary")).toBe(false)
   })
 
+  // Removal proof: drop the `agent.artifact.published` case from isAgentRunStreamEvent; a client
+  // then skips the record, and the artifact shows only once the turn ends.
+  test("validates what a turn published", () => {
+    const published = {
+      schemaVersion: 1 as const,
+      type: "agent.artifact.published" as const,
+      projectId: "stream-records-tests",
+      runId: "agt_run_1",
+      threadId: "agt_thr_1",
+      attempt: 0,
+      occurredAt: OCCURRED_AT.toISOString(),
+      artifact: {
+        artifactId: "art_review0001",
+        kind: "document" as const,
+        title: "Q3 review",
+        version: 1,
+        revision: 2,
+        created: true,
+      },
+    }
+
+    expect(isAgentRunStreamEvent(published)).toBe(true)
+    // Each write is a record of its own.
+    expect(agentRunStreamIdempotencyKey(published)).toBe(
+      "agt_run_1:0:artifact:art_review0001:2:published"
+    )
+    expect(
+      isAgentRunStreamEvent({ ...published, artifact: { ...published.artifact, kind: "poem" } })
+    ).toBe(false)
+  })
+
   // Removal proof: drop the `agent.inbox.read` case from isAgentRunStreamEvent; a client then
   // skips the record, and the message shows only once the turn ends.
   test("validates the messages a step read from the inbox", () => {

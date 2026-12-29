@@ -63,6 +63,17 @@ authored by the requester, and names the run and the conversation as its origin.
 still holds its execution, and a child's parent still runs, before it prepares the version and again
 in the transaction that stores it.
 
+Storage records each write under its turn, and every reader learns of it from that record, never from
+what the command printed, which a pipe or a redirection may hide:
+
+```text
+stored                 agent.artifact.published on the turn's stream, before the command goes on
+                       to check it (best effort)
+opened late            agent.ui.steps carries what the turn published so far (`artifacts`)
+turn finished          `finish` ends the turn's last reply with an `artifacts` part, which the
+                       conversation keeps and a fork copies; the model never reads it
+```
+
 ## Operations
 
 ```text

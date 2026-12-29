@@ -22,7 +22,12 @@ import {
 import { isSixbError } from "@sixb/core/internal/errors"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import type { LanguageModel, LanguageModelStreamEvent } from "@sixb/core/models"
-import { compileSelectedObjectReadScope, type ObjectReadStorage } from "@sixb/core/storage"
+import {
+  type ConversationAgentRunRecord,
+  type CreateArtifactInput,
+  compileSelectedObjectReadScope,
+  type ObjectReadStorage,
+} from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import { createPgClient, type SQL } from "../src/pg-client"
@@ -251,6 +256,8 @@ test("a turn starts, answers and starts the next beside a tool's search that tak
     limit: { meter: "tokens.total", amount: 1_000_000 },
   })
   const { run } = await runs.request({ text: "Which orders are late?" })
+  // Published by the turn's command, through the API: another process, with a pool of its own.
+  await created.artifacts.create(artifactOf(run))
   const { release } = await holdLists()
 
   const answered = await within(5_000, answerNextTurn(run.threadId))
@@ -260,6 +267,15 @@ test("a turn starts, answers and starts the next beside a tool's search that tak
   if (next !== "still waiting") await next.close()
 
   expect(answered).toMatchObject({ id: run.id, status: "succeeded" })
+  // Its end reads what it published, which its reply keeps.
+  const { messages } = await created.agents.messages.list({
+    projectId: PROJECT,
+    threadId: run.threadId,
+  })
+  expect(messages.flatMap(({ parts }) => parts)).toContainEqual({
+    type: "artifacts",
+    artifacts: [expect.objectContaining({ artifactId: "art_late", created: true })],
+  })
   expect(waiting).toEqual([])
   expect(next).toMatchObject({ run: { threadId: run.threadId, status: "running" } })
 })
@@ -296,6 +312,29 @@ async function answerNextTurn(threadId: string) {
     ])
   } finally {
     await session.close()
+  }
+}
+
+/** A document the run published. */
+function artifactOf(run: ConversationAgentRunRecord): CreateArtifactInput {
+  const owner = { type: "user", id: "usr_ava" } as const
+
+  return {
+    projectId: PROJECT,
+    id: "art_late",
+    kind: "document",
+    owner,
+    turnRunId: run.id,
+    version: {
+      title: "Late orders",
+      entry: "document.md",
+      files: [],
+      outline: { kind: "document", headings: [] },
+      references: [],
+      author: owner,
+      origin: { threadId: run.threadId, runId: run.id },
+      updatedAt: new Date("2026-12-30T10:00:00.000Z"),
+    },
   }
 }
 

@@ -1,3 +1,4 @@
+import type { ArtifactKind } from "../artifacts/kinds"
 import type { FileRef } from "../blob-storage"
 import type { JsonValue } from "../json"
 import type { ProviderData } from "../models"
@@ -197,6 +198,27 @@ export interface AgentChildQuestionsPart {
   readonly questions: readonly AgentKeyedChildQuestion[]
 }
 
+/** An artifact a turn published, as the turn last wrote it. */
+export interface AgentPublishedArtifact {
+  readonly artifactId: string
+  readonly kind: ArtifactKind
+  readonly title: string
+  readonly version: number
+  readonly revision: number
+  /** The turn created it, rather than changed one that was there before. */
+  readonly created: boolean
+}
+
+/**
+ * What a turn published, its sub-agents' publishes among them, at the end of its last reply. Sixb
+ * writes it from its own records as the turn ends, never from what a command printed. The model
+ * does not read it.
+ */
+export interface AgentArtifactsPart {
+  readonly type: "artifacts"
+  readonly artifacts: readonly AgentPublishedArtifact[]
+}
+
 /** Ordered, hidden provider state required to replay a model response losslessly. */
 export interface AgentProviderStatePart {
   readonly type: "provider-state"
@@ -244,6 +266,7 @@ export type AgentMessagePart =
   | AgentApprovalOutcomePart
   | AgentMailPart
   | AgentChildQuestionsPart
+  | AgentArtifactsPart
   | AgentToolCallPart
   | AgentProviderStatePart
 

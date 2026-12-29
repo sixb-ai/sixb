@@ -50,7 +50,7 @@ import { measuringAgentContextTokenRates, readAgentContextTokenRates } from "./c
 import { AgentToolPublicError } from "./errors"
 import { createAgentRunExecutionToken } from "./ids"
 import { agentRunConversationShared } from "./participants"
-import { announceAgentTurnEnded } from "./run-artifacts"
+import { announceAgentTurnEnded, readTurnArtifacts } from "./run-artifacts"
 import {
   AgentExecutionLostError,
   AgentRunRefusedError,
@@ -620,7 +620,7 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         host.storage,
         run,
         { ...outcome, ...fence },
-        messages ?? []
+        await withTurnArtifacts(host.storage, run, messages ?? [])
       )
       await host.afterFinish?.(finished).catch((error: unknown) => {
         console.error(`[Sixb] What follows agent run '${run.id}' failed; repair retries it.`, error)
@@ -969,6 +969,34 @@ function sameKind<TRun extends AgentRunRecord>(
 
 /** Short in-place retries that absorb a transient storage blip without re-running the model. */
 const FINISH_BACKOFF_MS = [50, 200, 600] as const
+
+/**
+ * A turn's messages, its last reply holding what the turn published, from what storage recorded as
+ * each was published. An answer is worth more than that list: one that cannot be read is left out.
+ */
+async function withTurnArtifacts(
+  storage: AgentRunSessionHost["storage"],
+  run: AgentRunRecord,
+  messages: readonly AppendAgentMessageInput[]
+): Promise<readonly AppendAgentMessageInput[]> {
+  const last = [...messages].reverse().find((message) => message.role === "assistant")
+  if (run.kind !== "conversation" || !storage.artifacts || !last) return messages
+
+  try {
+    const turn = { projectId: run.projectId, turnRunId: run.id }
+    const artifacts = await readTurnArtifacts(storage.artifacts, turn)
+    if (artifacts.length === 0) return messages
+
+    return messages.map((message) =>
+      message === last
+        ? { ...message, parts: [...message.parts, { type: "artifacts" as const, artifacts }] }
+        : message
+    )
+  } catch (error) {
+    console.error(`[Sixb] What agent run '${run.id}' published could not be read:`, error)
+    return messages
+  }
+}
 
 async function finishWithRetries(
   storage: AgentRunSessionHost["storage"],

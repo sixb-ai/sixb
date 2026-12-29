@@ -13,7 +13,8 @@ import {
   type AgentRunArtifactPublish,
   publishRunArtifact,
 } from "../src/agents"
-import { announceAgentTurnEnded } from "../src/agents/run-artifacts"
+import { announceAgentTurnEnded, readTurnArtifacts } from "../src/agents/run-artifacts"
+import { agentRunStreamId, isAgentRunStreamEvent } from "../src/agents/streams/protocol"
 import { BOARD_PREVIEW_JOB } from "../src/artifacts/canvas-display"
 import { artifactLiveStream } from "../src/artifacts/live/presence"
 import { emptyGrantIndex } from "../src/authorization/types"
@@ -489,6 +490,75 @@ describe("a run's artifacts", () => {
       },
     ])
   })
+
+  // Guard proof: drop announcePublished from publishRunArtifact; nobody following the turn hears of
+  // it before the turn ends. Send a child's under its own run, and the turn's followers miss it.
+  test("tells whoever follows the turn what it publishes, a child's too", async () => {
+    const { storage, started, runSdk, host, artifacts, as, document } = await setup()
+    const plan = await artifacts.publish({
+      kind: "document",
+      title: "Plan",
+      files: await document("# Plan\n"),
+    })
+    const child = await startChild(storage, started)
+    await publishRunArtifact(
+      { projectId, storage, broker: host.broker },
+      { run: child, executionToken: "exec_child", sdk: runSdk },
+      {
+        artifactId: plan.artifact.id,
+        title: "Plan, revised",
+        files: await document("# Plan, revised\n"),
+      }
+    )
+
+    const { records } = await host.broker.read({ projectId, streamId: agentRunStreamId("run_bob") })
+    const events = records.map(({ payload }) => payload)
+    expect(events.every(isAgentRunStreamEvent)).toBe(true)
+    const written = { artifactId: plan.artifact.id, kind: "document", version: 1, created: true }
+    expect(events).toMatchObject([
+      {
+        type: "agent.artifact.published",
+        runId: "run_bob",
+        artifact: { ...written, title: "Plan", revision: 1 },
+      },
+      {
+        type: "agent.artifact.published",
+        runId: "run_bob",
+        artifact: { ...written, title: "Plan, revised", revision: 2 },
+      },
+    ])
+
+    // Someone creates the version and opens the next: the turn wrote the first.
+    // Guard proof: answer the latest version in versionAtRevision.
+    await as(alice).artifacts.freeze(plan.artifact.id)
+    await as(alice).artifacts.update(plan.artifact.id, {
+      kind: "document",
+      title: "Alice's plan",
+      files: await document("# Plan, by Alice\n"),
+    })
+    expect(await readTurnArtifacts(storage.artifacts, { projectId, turnRunId: "run_bob" })).toEqual(
+      [{ ...written, kind: "document", title: "Plan, revised", revision: 2 }]
+    )
+  })
+
+  test("publishes though nobody can be told", async () => {
+    const { storage, started, runSdk, document } = await setup()
+    const warned = spyOn(console, "warn").mockImplementation(() => {})
+    const broker = new InMemoryBroker()
+    broker.append = () => Promise.reject(new Error("The broker is away."))
+    try {
+      const published = await publishRunArtifact(
+        { projectId, storage, broker },
+        { run: started, executionToken: "exec_bob", sdk: runSdk },
+        { kind: "document", title: "Plan", files: await document("# Plan\n") }
+      )
+      expect(published.version.title).toBe("Plan")
+      expect(warned).toHaveBeenCalledTimes(1)
+    } finally {
+      warned.mockRestore()
+    }
+  })
+
   // Guard proof: drop announceAgentBoards from publishRunArtifact; the canvas's viewers
   // never learn which boards the turn is changing.
   test("tells a canvas's viewers which boards the turn changes, and when the turn ends", async () => {

@@ -25,6 +25,7 @@ export type {
   AgentApprovalActivityEvent,
   AgentComputerActivityEvent,
   AgentInboxReadMessage,
+  AgentPublishedArtifact,
   AgentRunActivityEvent,
   AgentRunFailure,
   AgentRunStepsEvent,

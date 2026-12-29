@@ -11,7 +11,9 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
+import type { AgentRunStreamEvent } from "@sixb/core/agents/streams"
 import { publishAgentRunCancel } from "@sixb/core/internal/agents"
+import { agentRunStreamDefinition, agentRunStreamId } from "@sixb/core/internal/agents/streams"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
 import type { LanguageModelRequest } from "@sixb/core/models"
@@ -140,6 +142,46 @@ sixb artifacts publish work/review`,
     )
   }, 30_000)
 
+  // Removal proof: drop announcePublished from publishRunArtifact, and the turn's followers hear of
+  // nothing; drop withTurnArtifacts from the session's `finish`, and the reply holds nothing.
+  test("is told as it is published, and kept with the reply, whatever the command prints", async () => {
+    const told: string[] = []
+    let whileRunning: string[] = []
+    turn = async (request, call) => {
+      if (call === 1) return { bash: `(${WRITE_AND_PUBLISH}) >/dev/null 2>&1; echo done` }
+      expect(JSON.stringify(request.messages.at(-1))).not.toContain("art_")
+      whileRunning = [...told]
+      return { answer: "The Q3 review is ready." }
+    }
+    const run = await ask({ text: "Write the Q3 review" })
+    const stream = { projectId: PROJECT_ID, streamId: agentRunStreamId(run.id) }
+    await host.broker.ensureStream({
+      projectId: PROJECT_ID,
+      stream: agentRunStreamDefinition(run.id),
+    })
+    const unfollow = await host.broker.subscribe({ ...stream, from: "earliest" }, (records) => {
+      for (const { payload } of records) {
+        const event = payload as unknown as AgentRunStreamEvent
+        if (event.type === "agent.artifact.published") told.push(event.artifact.title)
+      }
+    })
+    expect(await ended(run.id)).toBe("succeeded")
+    unfollow()
+
+    expect(whileRunning).toEqual(["Q3 review"])
+    const { id } = await onlyArtifact()
+    expect(await publishedWith(run)).toEqual([
+      {
+        artifactId: id,
+        kind: "document",
+        title: "Q3 review",
+        version: 1,
+        revision: 1,
+        created: true,
+      },
+    ])
+  }, 30_000)
+
   // Removal proof: pass the child's own run as `turnRunId` in publishRunArtifact; its artifact
   // then outlives the retry of the turn it worked for.
   test("by a child is its parent's conversation's, and goes when the turn is retried", async () => {
@@ -170,6 +212,7 @@ sixb artifacts publish work/review`,
     expect(artifact.owner).toEqual(ava)
     expect(origin?.threadId).toBe(request.threadId)
     expect(origin?.runId).not.toBe(request.id)
+    expect(await publishedWith(request)).toMatchObject([{ artifactId: artifact.id }])
 
     turn = () => ({ answer: "Retried." })
     await asAva().agent.runs.retry(request.id)
@@ -273,6 +316,17 @@ async function onlyArtifact() {
     throw new Error(`Expected one artifact, found ${artifacts.length}.`)
   }
   return artifact
+}
+
+/** What a run's saved reply says its turn published. */
+async function publishedWith(run: { readonly id: string; readonly threadId: string }) {
+  const { threadId } = run
+  const { messages } = await storage.agents.messages.list({ projectId: PROJECT_ID, threadId })
+  return messages
+    .filter((message) => message.runId === run.id)
+    .flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.type === "artifacts" ? part.artifacts : []))
+    )
 }
 
 function versionOf(artifactId: string) {

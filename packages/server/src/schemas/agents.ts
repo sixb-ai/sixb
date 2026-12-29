@@ -1,5 +1,6 @@
 import { AGENT_MESSAGE_DELIVERIES, MAX_AGENT_CONTEXT_ENTRIES } from "@sixb/core"
 import { MAX_AGENT_CONTEXT_LABEL_LENGTH } from "@sixb/core/agents/context"
+import { ARTIFACT_KINDS } from "@sixb/core/artifacts"
 import { CONTROL_CHARACTER } from "@sixb/core/internal/agent-run-storage-provider"
 import { LANGUAGE_MODEL_TIERS } from "@sixb/core/models"
 import {
@@ -485,6 +486,22 @@ const AgentChildQuestionsPartSchema = z.object({
   questions: z.array(z.object({ id: z.string(), key: z.string(), text: z.string() })),
 })
 
+/** What the turn published, at the end of its last reply. */
+const AgentArtifactsPartSchema = z.object({
+  type: z.literal("artifacts"),
+  artifacts: z.array(
+    z.object({
+      artifactId: z.string(),
+      kind: z.enum(ARTIFACT_KINDS),
+      title: z.string(),
+      version: z.number(),
+      revision: z.number(),
+      /** The turn created it, rather than changed one that was there before. */
+      created: z.boolean(),
+    })
+  ),
+})
+
 export const AgentMessagePartSchema = z.union([
   AgentTextPartSchema,
   AgentContinuationPartSchema,
@@ -498,6 +515,7 @@ export const AgentMessagePartSchema = z.union([
   AgentToolCallErrorSchema,
   AgentMailPartSchema,
   AgentChildQuestionsPartSchema,
+  AgentArtifactsPartSchema,
 ])
 
 export const AgentRunDiagnosticSchema = z.object({

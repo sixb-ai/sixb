@@ -12,6 +12,7 @@ export {
   agentRunStreamEventBase,
   agentRunStreamId,
   agentRunStreamIdempotencyKey,
+  appendAgentRunEvent,
   DEFAULT_AGENT_ACTIVITY_STREAM_RETENTION,
   DEFAULT_AGENT_RUN_STEPS_RETENTION,
   DEFAULT_AGENT_RUN_STREAM_RETENTION,

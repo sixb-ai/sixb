@@ -33981,6 +33981,61 @@
                             },
                             "required": ["type", "questions"],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["artifacts"]
+                              },
+                              "artifacts": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "artifactId": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "document",
+                                        "sheet",
+                                        "slides",
+                                        "page",
+                                        "canvas",
+                                        "video",
+                                        "file"
+                                      ]
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "version": {
+                                      "type": "number"
+                                    },
+                                    "revision": {
+                                      "type": "number"
+                                    },
+                                    "created": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "artifactId",
+                                    "kind",
+                                    "title",
+                                    "version",
+                                    "revision",
+                                    "created"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["type", "artifacts"],
+                            "additionalProperties": false
                           }
                         ]
                       }
@@ -49566,6 +49621,61 @@
                                   },
                                   "required": ["type", "questions"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["artifacts"]
+                                    },
+                                    "artifacts": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "artifactId": {
+                                            "type": "string"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "document",
+                                              "sheet",
+                                              "slides",
+                                              "page",
+                                              "canvas",
+                                              "video",
+                                              "file"
+                                            ]
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "version": {
+                                            "type": "number"
+                                          },
+                                          "revision": {
+                                            "type": "number"
+                                          },
+                                          "created": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "artifactId",
+                                          "kind",
+                                          "title",
+                                          "version",
+                                          "revision",
+                                          "created"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "artifacts"],
+                                  "additionalProperties": false
                                 }
                               ]
                             }
@@ -51839,6 +51949,61 @@
                                 },
                                 "required": ["type", "questions"],
                                 "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["artifacts"]
+                                  },
+                                  "artifacts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "artifactId": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "document",
+                                            "sheet",
+                                            "slides",
+                                            "page",
+                                            "canvas",
+                                            "video",
+                                            "file"
+                                          ]
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "version": {
+                                          "type": "number"
+                                        },
+                                        "revision": {
+                                          "type": "number"
+                                        },
+                                        "created": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "artifactId",
+                                        "kind",
+                                        "title",
+                                        "version",
+                                        "revision",
+                                        "created"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["type", "artifacts"],
+                                "additionalProperties": false
                               }
                             ]
                           }
@@ -53334,6 +53499,61 @@
                                   },
                                   "required": ["type", "questions"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["artifacts"]
+                                    },
+                                    "artifacts": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "artifactId": {
+                                            "type": "string"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "document",
+                                              "sheet",
+                                              "slides",
+                                              "page",
+                                              "canvas",
+                                              "video",
+                                              "file"
+                                            ]
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "version": {
+                                            "type": "number"
+                                          },
+                                          "revision": {
+                                            "type": "number"
+                                          },
+                                          "created": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "artifactId",
+                                          "kind",
+                                          "title",
+                                          "version",
+                                          "revision",
+                                          "created"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "artifacts"],
+                                  "additionalProperties": false
                                 }
                               ]
                             }
@@ -54726,6 +54946,61 @@
                                   }
                                 },
                                 "required": ["type", "questions"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["artifacts"]
+                                  },
+                                  "artifacts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "artifactId": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "document",
+                                            "sheet",
+                                            "slides",
+                                            "page",
+                                            "canvas",
+                                            "video",
+                                            "file"
+                                          ]
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "version": {
+                                          "type": "number"
+                                        },
+                                        "revision": {
+                                          "type": "number"
+                                        },
+                                        "created": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "artifactId",
+                                        "kind",
+                                        "title",
+                                        "version",
+                                        "revision",
+                                        "created"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["type", "artifacts"],
                                 "additionalProperties": false
                               }
                             ]
@@ -57128,6 +57403,61 @@
                                   }
                                 },
                                 "required": ["type", "questions"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["artifacts"]
+                                  },
+                                  "artifacts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "artifactId": {
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "document",
+                                            "sheet",
+                                            "slides",
+                                            "page",
+                                            "canvas",
+                                            "video",
+                                            "file"
+                                          ]
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "version": {
+                                          "type": "number"
+                                        },
+                                        "revision": {
+                                          "type": "number"
+                                        },
+                                        "created": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "artifactId",
+                                        "kind",
+                                        "title",
+                                        "version",
+                                        "revision",
+                                        "created"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["type", "artifacts"],
                                 "additionalProperties": false
                               }
                             ]
@@ -66981,6 +67311,61 @@
                                     }
                                   },
                                   "required": ["type", "questions"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["artifacts"]
+                                    },
+                                    "artifacts": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "artifactId": {
+                                            "type": "string"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "document",
+                                              "sheet",
+                                              "slides",
+                                              "page",
+                                              "canvas",
+                                              "video",
+                                              "file"
+                                            ]
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "version": {
+                                            "type": "number"
+                                          },
+                                          "revision": {
+                                            "type": "number"
+                                          },
+                                          "created": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "artifactId",
+                                          "kind",
+                                          "title",
+                                          "version",
+                                          "revision",
+                                          "created"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "artifacts"],
                                   "additionalProperties": false
                                 }
                               ]
