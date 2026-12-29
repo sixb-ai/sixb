@@ -804,6 +804,8 @@ export const en = {
     pipelineRun: { title: "Checked a pipeline run", running: "Checking a pipeline run" },
     upload: { title: "Uploaded a file", running: "Uploading a file" },
     download: { title: "Downloaded a file", running: "Downloading a file" },
+    checkArtifact: { title: "Checked an artifact", running: "Checking an artifact" },
+    lookUpArtifacts: { title: "Looked up artifacts", running: "Looking up artifacts" },
     models: { title: "Checked the available models", running: "Checking the available models" },
     askModel: { title: "Asked another model", running: "Asking another model" },
     makeImage: {
@@ -926,15 +928,15 @@ export const en = {
         ? "1 artifact in this conversation"
         : `${number(total)} artifacts in this conversation`,
     all: "All artifacts",
-    /** A `publish_artifact` call, by the title it names (`title` may be empty). */
+    /** A publish, by the title it names (`title` may be empty). */
     publishing: (title: string) => `Publishing ${title || "an artifact"}`,
     published: (title: string) => `Published ${title || "an artifact"}`,
     publishFailed: (title: string) => `Couldn't publish ${title || "an artifact"}`,
-    /** A `publish_artifact` call with an id, which changes an artifact's current version. */
+    /** A publish that changes an artifact that was there before. */
     updating: (title: string) => `Updating ${title || "an artifact"}`,
     updated: (title: string) => `Updated ${title || "an artifact"}`,
     updateFailed: (title: string) => `Couldn't update ${title || "an artifact"}`,
-    /** An `open_artifact` call, which installs an artifact for the agent to read or revise. */
+    /** A pull, which brings an artifact's files to the agent to read or change. */
     opening: (title: string) => `Opening ${title || "an artifact"}`,
     opened: (title: string) => `Opened ${title || "an artifact"}`,
     openFailed: (title: string) => `Couldn't open ${title || "an artifact"}`,

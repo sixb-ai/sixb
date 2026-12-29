@@ -3,11 +3,11 @@ import { useArtifactMessages } from "../../artifacts/messages"
 import { ActivityStatusText } from "../components/activity-status"
 import { useAgentMessages } from "../i18n"
 import type { NormalizedTool } from "../parts"
-import { isUpdate, publishedArtifact, publishTitle } from "./interpret"
+import { isUpdate, publishTitle, publishToolResult } from "./interpret"
 
 /**
- * A publish in the work trace: what it published, with any warnings, or why it was refused. The
- * answer's rows show the result; this row keeps each attempt. A write to an open version names
+ * A call to a publish tool, as earlier threads hold them, in the work trace: what it published, with
+ * any warnings, or why it was refused. A write to an open version names
  * no version: the version is the current one, which changes until someone creates it. A call from
  * before open versions published a version for good, which it names.
  */
@@ -15,7 +15,7 @@ export function PublishArtifactToolView({ tool }: { tool: NormalizedTool }) {
   const messages = useAgentMessages().artifacts
   const versionLabel = useArtifactMessages().viewer.version
   const title = publishTitle(tool)
-  const published = publishedArtifact(tool)
+  const published = publishToolResult(tool)
   const running = tool.state === "input-streaming" || tool.state === "input-available"
   const failed = tool.state === "output-error"
   const update = isUpdate(tool)

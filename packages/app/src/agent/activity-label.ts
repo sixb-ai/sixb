@@ -12,7 +12,6 @@ import { describeEdit, describeWrite } from "./file-edits/interpret"
 import { type AgentMessages, en } from "./i18n/en"
 import { childQuestions, describeMessageAgent } from "./message-agent/interpret"
 import type { NormalizedPart, NormalizedTool } from "./parts"
-import { isPublishTool, publishTitle } from "./publish-artifact/interpret"
 import { coerceReadInput, coerceReadOutput, describeRead } from "./read/interpret"
 import { describeGlob, describeGrep } from "./search/interpret"
 import { webFetchQuestion, webFetchUrl } from "./utils/web-fetch"
@@ -85,12 +84,6 @@ function toolProgressLabel(
   if (question) return messages.activity.agentAsks(question.key, question.text)
   const delegation = describeDelegationTool(tool, parts, messages)
   if (delegation) return delegation.running
-  if (isPublishTool(tool.toolName)) {
-    const title = publishTitle(tool)
-    if (tool.state === "output-error") return messages.artifacts.publishFailed(title)
-    if (tool.state === "output-available") return messages.artifacts.published(title)
-    return messages.artifacts.publishing(title)
-  }
 
   const name = humanize(tool.toolName)
   return name ? messages.activity.using(name) : messages.activity.working

@@ -22,6 +22,7 @@ import { ArtifactCardFace } from "../src/artifacts/card-preview"
 import { en as artifactsEn, fr as artifactsFr } from "../src/artifacts/messages"
 import { fileSheetModel } from "../src/artifacts/renderers/sheet/model"
 import { artifactVersion, failFileText, seedVersion, textFiles } from "./helpers/artifacts"
+import { publishOutput, publishRan, ran } from "./helpers/published"
 
 function publish(artifactId: string, version: number, title: string): NormalizedPart {
   return {
@@ -67,7 +68,8 @@ function render(node: ReactNode): string {
   )
 }
 
-describe("what a turn published", () => {
+// What earlier threads hold: calls to the tools the Agent published with before `sixb artifacts`.
+describe("what a turn published with a tool", () => {
   const parts: NormalizedPart[] = [
     publish("art_review0001", 1, "Q3 review draft"),
     { kind: "text", text: "Drafted it; tightening the numbers." },
@@ -206,6 +208,97 @@ describe("an artifact's rows across turns", () => {
     )
     const pressed = [...html.matchAll(/aria-pressed="(true|false)"/g)].map((match) => match[1])
     expect(pressed).toEqual(["false", "true"])
+  })
+})
+
+describe("what a turn's commands published", () => {
+  const review = { id: "art_review0001", title: "Q3 review" }
+
+  test("is one row per artifact, as the turn last wrote it", () => {
+    const parts = [
+      publishRan("review", { ...review, title: "Q3 review draft" }),
+      publishRan("review", { ...review, revision: 2, created: false }),
+      publishRan("brief", { id: "art_brief00001", title: "Board brief", created: false }),
+    ]
+    expect(
+      turnArtifacts(parts).map(({ title, revision, created }) => [title, revision, created])
+    ).toEqual([
+      ["Q3 review", 2, true],
+      ["Board brief", 1, false],
+    ])
+    const html = render(<AssistantBody parts={parts} />)
+    expect(html).toContain('aria-label="Open Q3 review"')
+    expect(html).toContain('aria-label="Open Board brief"')
+    expect(html).not.toContain("Q3 review draft")
+  })
+
+  // Reproduce: read stdout alone in publishedBy; the turn then shows nothing of what it published
+  // in each of these.
+  test("shows though the call kept none of its result", () => {
+    const { stdout, stderr } = publishOutput(review)
+    const command = "sixb artifacts publish review --kind document --title 'Q3 review'"
+    const shown = (part: NormalizedPart) => turnArtifacts([part]).map(({ title }) => title)
+
+    expect(shown(ran(`${command} > out.json`, { stderr }))).toEqual(["Q3 review"])
+    expect(shown(ran(`${command} | jq -r .id`, { stdout: "art_review0001\n", stderr }))).toEqual([
+      "Q3 review",
+    ])
+    // Cut off while its check ran.
+    const cutOff = ran(command, { stderr, exitCode: 137, timedOut: true })
+    expect(shown(cutOff)).toEqual(["Q3 review"])
+    expect(unpublishedTitles([cutOff])).toEqual([])
+    // Run in the background, and read by a later wait.
+    const waited: NormalizedPart = {
+      kind: "tool",
+      tool: {
+        toolName: "wait",
+        state: "output-available",
+        input: { ids: ["bg_1"] },
+        output: {
+          commands: [
+            {
+              id: "bg_1",
+              command,
+              startedAt: "2026-12-29T09:00:00.000Z",
+              status: "exited",
+              exitCode: 0,
+              output: `${stderr}${stdout}`,
+            },
+          ],
+        },
+      },
+    }
+    expect(shown(waited)).toEqual(["Q3 review"])
+  })
+
+  // Reproduce: drop the check of `created` from printedPublishes; the turn then claims an artifact
+  // it only read.
+  test("is not what they only read", () => {
+    const { created: _created, ...pulled } = JSON.parse(publishOutput(review).stdout)
+    const parts = [
+      ran("sixb artifacts pull art_review0001 review", { stdout: `${JSON.stringify(pulled)}\n` }),
+      ran("sixb artifacts list", { stdout: '{"artifacts":[{"id":"art_review0001"}]}\n' }),
+    ]
+    expect(turnArtifacts(parts)).toEqual([])
+  })
+
+  test("names what they could not publish, until a later one does", () => {
+    const refused = (command: string) =>
+      ran(command, { stderr: '{"error":{"message":"document.md is missing."}}\n', exitCode: 1 })
+    const first = refused("sixb artifacts publish work/review --kind document --title 'Q3 review'")
+
+    expect(unpublishedTitles([first])).toEqual(["Q3 review"])
+    expect(render(<AssistantBody parts={[first]} />)).toContain("Couldn&#x27;t publish Q3 review")
+    expect(unpublishedTitles([first, publishRan("work/review", review)])).toEqual([])
+    // Made again from another folder.
+    expect(unpublishedTitles([first, publishRan("again", review)])).toEqual([])
+    // A revision that failed after the first version still failed: its folder says which.
+    expect(
+      unpublishedTitles([
+        publishRan("work/review", review),
+        refused("cd work && sixb artifacts publish review"),
+      ])
+    ).toEqual(["Q3 review"])
   })
 })
 

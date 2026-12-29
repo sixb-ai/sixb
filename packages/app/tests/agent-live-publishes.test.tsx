@@ -5,8 +5,10 @@ import { MemoryRouter } from "react-router-dom"
 import { ArtifactPanelRoot, useArtifactPanel } from "../src/agent/artifact-panel"
 import { createLiveRunState, type LiveRunState } from "../src/agent/live-run"
 import type { NormalizedPart } from "../src/agent/parts"
+import { artifactsBeingWritten } from "../src/agent/publish-artifact/interpret"
 import { useLivePublishes } from "../src/agent/publish-artifact/use-live-publishes"
 import { installDom } from "./helpers/dom"
+import { publishRan, ran, running } from "./helpers/published"
 
 const browser = installDom([
   "document",
@@ -25,21 +27,7 @@ const browser = installDom([
   "cancelAnimationFrame",
 ])
 
-const published: NormalizedPart = {
-  kind: "tool",
-  tool: {
-    toolName: "publish_artifact",
-    state: "output-available",
-    input: { title: "Q3 review" },
-    output: {
-      artifactId: "art_review0001",
-      version: 1,
-      kind: "document",
-      title: "Q3 review",
-      warnings: [],
-    },
-  },
-}
+const published = publishRan("review", { id: "art_review0001", title: "Q3 review" })
 
 function Conversation({ live }: { readonly live: LiveRunState }) {
   useLivePublishes(live)
@@ -130,24 +118,15 @@ describe("a run's first publish", () => {
 })
 
 describe("a run's writes to an artifact", () => {
-  /** An `update_artifact` call that wrote the current version, version 2, at `revision`. */
-  const wrote = (revision: number): NormalizedPart => ({
-    kind: "tool",
-    tool: {
-      toolName: "update_artifact",
-      state: "output-available",
-      input: { id: "art_review0001", title: "Q3 review" },
-      output: {
-        artifactId: "art_review0001",
-        version: 2,
-        revision,
-        open: true,
-        kind: "document",
-        title: "Q3 review",
-        warnings: [],
-      },
-    },
-  })
+  /** A publish that wrote the current version, version 2, at `revision`. */
+  const wrote = (revision: number) =>
+    publishRan("review", {
+      id: "art_review0001",
+      title: "Q3 review",
+      version: 2,
+      revision,
+      created: false,
+    })
 
   test("each read the artifact again, though its version stays the same", async () => {
     // Reproduce by keeping a write by its version: the second write reads nothing again, and the
@@ -181,5 +160,31 @@ describe("a run's writes to an artifact", () => {
       view.rerender(ui([wrote(5), wrote(7)]))
     })
     expect(reads()).toBe(2)
+  })
+
+  // Reproduce: return nothing from artifactsBeingWritten for a folder a pull brought; its tab then
+  // says nothing while the revision is on its way.
+  test("say so in its tab while a command writes it", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+    const pulled = ran("sixb artifacts pull art_review0001 work/review", {
+      stdout: `${JSON.stringify({ id: "art_review0001", title: "Q3 review", folder: "work/review" })}\n`,
+    })
+    const ui = (parts: readonly NormalizedPart[]) => (
+      <QueryClientProvider client={cache}>
+        <MemoryRouter>
+          <ArtifactPanelRoot scopeKey="thread">
+            <Conversation live={{ ...createLiveRunState("run_writing"), active: true, parts }} />
+          </ArtifactPanelRoot>
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    expect(artifactsBeingWritten([pulled])).toEqual([])
+    const parts = [pulled, running("cd work && sixb artifacts publish review/")]
+    expect(artifactsBeingWritten(parts)).toEqual(["art_review0001"])
+    expect(artifactsBeingWritten([published, running("sixb artifacts publish other")])).toEqual([])
+
+    const view = render(ui([published]))
+    await act(async () => view.rerender(ui([published, ...parts])))
+    expect(view.getByRole("tab").querySelector(".animate-spin") === null).toBe(false)
   })
 })

@@ -830,6 +830,8 @@ export const fr: Translation<AgentMessages> = {
     },
     upload: { title: "Fichier téléversé", running: "Téléversement d’un fichier" },
     download: { title: "Fichier téléchargé", running: "Téléchargement d’un fichier" },
+    checkArtifact: { title: "Artefact vérifié", running: "Vérification d’un artefact" },
+    lookUpArtifacts: { title: "Artefacts consultés", running: "Consultation des artefacts" },
     models: {
       title: "Modèles disponibles consultés",
       running: "Consultation des modèles disponibles",

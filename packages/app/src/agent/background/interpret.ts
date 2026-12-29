@@ -355,6 +355,15 @@ function reportsOf(tool: NormalizedTool): readonly unknown[] {
   return isRecord(value) && Array.isArray(value.commands) ? value.commands : []
 }
 
+/** What a call read of the output of the background commands it names. */
+export function backgroundOutput(tool: NormalizedTool): string {
+  if (!BACKGROUND_TOOLS.has(tool.toolName)) return ""
+  return reportsOf(tool)
+    .map((report) => outputOf(report)?.output)
+    .filter((output) => typeof output === "string")
+    .join("\n")
+}
+
 function outputOf(output: unknown): Record<string, unknown> | null {
   const value = toolResultValue(output)
   return isRecord(value) ? value : null

@@ -12,7 +12,7 @@ import { artifactHref } from "../pages/routes"
 import { useArtifactPanel } from "./artifact-panel"
 import { ThumbnailRow, ThumbnailRows } from "./components/thumbnail-rows"
 import { useAgentMessages } from "./i18n"
-import type { PublishedArtifact, TurnArtifact } from "./publish-artifact/interpret"
+import type { PublishedArtifact } from "./publish-artifact/printed"
 
 /**
  * What one response published, on the answer's reading path: one list, a row for each artifact it
@@ -22,7 +22,7 @@ export function ArtifactCards({
   artifacts,
   runId,
 }: {
-  readonly artifacts: readonly TurnArtifact[]
+  readonly artifacts: readonly PublishedArtifact[]
   readonly runId: string | null
 }) {
   const messages = useAgentMessages().artifacts
