@@ -63,6 +63,16 @@ export function mapTypeName(type: Pick<MapType, "id" | "name">): string {
   return type.name && type.name !== type.id ? type.name : humanize(type.id)
 }
 
+/** What a link or an action is called: as its project wrote it, or `worksAt` as "Works at". */
+export function mapPhrase(definition: { readonly id: string; readonly name: string }): string {
+  if (definition.name && definition.name !== definition.id) return definition.name
+  const [first = "", ...rest] = humanize(definition.id).split(" ")
+  // A word in capitals is an acronym.
+  return [first, ...rest.map((word) => (/^[A-Z]{2,}/.test(word) ? word : word.toLowerCase()))].join(
+    " "
+  )
+}
+
 /** The folder a type's area is named after: the first of its path. */
 export function mapFolder(type: Pick<MapType, "folder">): string {
   return type.folder?.split("/")[0] ?? ""
@@ -96,10 +106,9 @@ export function buildOntologyMap(types: readonly MapType[]): OntologyMap {
 
 function edgesOf(types: readonly MapType[], byId: ReadonlyMap<string, MapType>): MapEdge[] {
   return types.flatMap((type) =>
-    type.links.flatMap((link) => {
+    type.links.flatMap((link): MapEdge[] => {
       const targets = [link.targetObjectTypeId].flat()
-      const label = link.name && link.name !== link.id ? link.name : humanize(link.id)
-      const edge = { from: type.id, label, many: link.cardinality === "many" }
+      const edge = { from: type.id, label: mapPhrase(link), many: link.cardinality === "many" }
       if (targets.includes("*")) return [{ ...edge, to: undefined }]
       return [...new Set(targets)].filter((id) => byId.has(id)).map((to) => ({ ...edge, to }))
     })
@@ -170,8 +179,10 @@ function areaOf(
       )
 
   const tops = ordered(members.filter((type) => !parents.has(type.id)))
+  // Apart from the rest, so only where there is a rest.
+  const someLinked = tops.some((node) => degreeOf(node.id) > 0 || node.children.length > 0)
   const isAlone = (node: MapNode) =>
-    members.length > 1 && degreeOf(node.id) === 0 && node.children.length === 0
+    someLinked && degreeOf(node.id) === 0 && node.children.length === 0
   const alone = tops.filter(isAlone)
   const roots = tops.filter((node) => !isAlone(node))
 
@@ -230,6 +241,86 @@ export function linkNameSaysMore(label: string, target: string): boolean {
   const name = label.toLowerCase().replaceAll("-", " ")
   const type = target.toLowerCase().replaceAll("-", " ")
   return name !== type && name !== `${type}s` && !type.endsWith(` ${name}`)
+}
+
+/** How a type links with another: the names worth showing, and which way the links point. */
+export interface MapNeighbour {
+  readonly names: readonly string[]
+  /** The links leave the type, reach it, or both. */
+  readonly out: boolean
+  readonly in: boolean
+}
+
+/** The other types a type links with, by id. A link to any type is not one with each of them. */
+export function mapNeighbours(
+  map: OntologyMap,
+  names: ReadonlyMap<string, string>,
+  id: string
+): ReadonlyMap<string, MapNeighbour> {
+  const neighbours = new Map<string, MapNeighbour>()
+  for (const edge of map.edges) {
+    if (edge.to === undefined || (edge.from === id) === (edge.to === id)) continue
+    const out = edge.from === id
+    const other = out ? edge.to : edge.from
+    const known = neighbours.get(other) ?? { names: [], out: false, in: false }
+    neighbours.set(other, {
+      names: linkNameSaysMore(edge.label, names.get(edge.to) ?? edge.to)
+        ? [...known.names, edge.label]
+        : known.names,
+      out: known.out || out,
+      in: known.in || !out,
+    })
+  }
+  return neighbours
+}
+
+/** The types on one side of a type, by folder, each with the links between them. */
+export interface MapSide {
+  readonly folder: string
+  readonly types: readonly {
+    /** `undefined` for a link to any type. */
+    readonly id: string | undefined
+    readonly links: readonly { readonly name: string | undefined; readonly many: boolean }[]
+  }[]
+}
+
+/** What links to a type, or what it links to, for the Map's view of one type. */
+export function mapSide(
+  map: OntologyMap,
+  types: readonly MapType[],
+  id: string,
+  side: "in" | "out"
+): readonly MapSide[] {
+  const byId = new Map(types.map((type) => [type.id, type]))
+  const nameOf = (type: MapType | undefined) => (type ? mapTypeName(type) : "")
+  const others = new Map<string | undefined, { name: string | undefined; many: boolean }[]>()
+  for (const edge of map.edges) {
+    if (side === "out" ? edge.from !== id : !reaches(edge, id)) continue
+    const other = side === "out" ? edge.to : edge.from
+    const target = nameOf(byId.get(edge.to ?? ""))
+    const link = {
+      name: linkNameSaysMore(edge.label, target) ? edge.label : undefined,
+      many: edge.many,
+    }
+    others.set(other, [...(others.get(other) ?? []), link])
+  }
+
+  const byFolder = new Map<string, MapSide["types"][number][]>()
+  const inOrder = [...others]
+    .map(([other, links]) => ({ id: other, links, type: byId.get(other ?? "") }))
+    .sort((a, b) => compare(nameOf(a.type), nameOf(b.type)))
+  for (const { id: other, links, type } of inOrder) {
+    const folder = type ? mapFolder(type) : ""
+    byFolder.set(folder, [...(byFolder.get(folder) ?? []), { id: other, links }])
+  }
+  return [...byFolder]
+    .sort(([a], [b]) => compare(a, b))
+    .map(([folder, members]) => ({ folder, types: members }))
+}
+
+// A type's link to itself shows once, on the way out.
+function reaches(edge: MapEdge, id: string): boolean {
+  return edge.from !== id && (edge.to === id || edge.to === undefined)
 }
 
 /**

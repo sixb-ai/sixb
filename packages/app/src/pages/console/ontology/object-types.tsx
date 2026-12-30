@@ -3,16 +3,18 @@ import { listObjectTypesOptions } from "@sixb/client/hooks"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import { CornerDownRight, LayoutGrid, Link2, Rows3, Zap } from "lucide-react"
-import { useMemo, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { type ReactNode, useMemo, useState } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { FolderContents, useFolderBrowser } from "../../folders"
 import { objectTypeHref } from "../../routes"
 import { SectionPage } from "../../section-page"
-import { apiErrorMessage, PanelEmpty, SkeletonText } from "../../section-ui"
+import { apiErrorMessage, PageTabs, PanelEmpty, SkeletonText } from "../../section-ui"
 import { CountSkeleton, SkeletonBlock } from "../skeletons"
 import { CollectionToolbar } from "./components/collection-toolbar"
 import { LetterAvatar } from "./components/common"
 import { humanizeIdentifier } from "./lib/labels"
+import { ObjectTypesMap } from "./map"
+import { useMapMessages } from "./map-messages"
 
 export { ConsoleObjectTypePage } from "./object-type"
 
@@ -22,8 +24,30 @@ type PropertySummary = ObjectTypeSummary["properties"][number]
 const PROPERTY_PREVIEW_LIMIT = 4
 const noObjectTypes: ObjectTypeSummary[] = []
 
-/** Console › Object types: every type, searchable by its fields, links and actions. */
+/** Console › Object types: every type as a list, or as a map of how they link (`?view=map`). */
 export function ConsoleObjectTypesPage() {
+  const messages = useMapMessages()
+  const [params, setParams] = useSearchParams()
+  const view = params.get("view") === "map" ? "map" : "list"
+  const views = (
+    <PageTabs
+      variant="segmented"
+      className="mt-0 self-center"
+      label={messages.views.label}
+      tabs={[
+        { id: "list", label: messages.views.list },
+        { id: "map", label: messages.views.map },
+      ]}
+      value={view}
+      onChange={(next) => setParams(next === "map" ? { view: next } : {})}
+    />
+  )
+  if (view === "map") return <ObjectTypesMap selected={params.get("type")} views={views} />
+  return <ObjectTypesList views={views} />
+}
+
+/** Every type, searchable by its fields, links and actions. */
+function ObjectTypesList({ views }: { readonly views: ReactNode }) {
   const navigate = useNavigate()
   const [search, setSearch] = useState("")
   const typesQuery = useQuery({ ...listObjectTypesOptions(), retry: false })
@@ -50,7 +74,13 @@ export function ConsoleObjectTypesPage() {
   })
 
   return (
-    <SectionPage section="console" page="object-types" width="wide" {...browser.frame}>
+    <SectionPage
+      section="console"
+      page="object-types"
+      width="wide"
+      actions={views}
+      {...browser.frame}
+    >
       <div className="-mt-4 flex flex-col">
         <CollectionToolbar
           search={{

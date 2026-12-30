@@ -3,7 +3,10 @@ import {
   arrangeAreas,
   buildOntologyMap,
   linkNameSaysMore,
+  mapNeighbours,
   type MapNode,
+  mapPhrase,
+  mapSide,
   type MapType,
 } from "../src/pages/console/ontology/lib/ontology-map"
 
@@ -51,6 +54,13 @@ describe("the ontology map", () => {
     expect(outline(areas[0]?.alone ?? [])).toBe("Number Counter")
     // The only type of its area is never listed apart, linked or not.
     expect(outline(areas[1]?.roots ?? [])).toBe("Organization")
+  })
+
+  test("lists a folder's types as rows when none of them links", () => {
+    const { areas } = buildOntologyMap([type("Rate", "money"), type("Budget", "money")])
+
+    expect(outline(areas[0]?.roots ?? [])).toBe("Budget, Rate")
+    expect(areas[0]?.alone).toEqual([])
   })
 
   test("nests by what a type extends, then by the type that starts its name", () => {
@@ -134,5 +144,37 @@ describe("the ontology map", () => {
     expect(linkNameSaysMore("Threads", "Thread")).toBe(false)
     expect(linkNameSaysMore("Request", "Signature Request")).toBe(false)
     expect(linkNameSaysMore("Client contact", "Person")).toBe(true)
+  })
+
+  test("says which way a type's links point, and names those that say more than the type", () => {
+    const types = [
+      type("Person", "network", { worksAt: "Organization", friend: "Person" }),
+      type("Contract", "contracts", { client: "Organization", organization: "Organization" }),
+      type("Note", undefined, { about: "*" }),
+      type("Organization", "network", { owner: "Person" }),
+    ]
+    const map = buildOntologyMap(types)
+    const names = new Map(types.map((each) => [each.id, each.name]))
+
+    // A link to any type is not a line to each of them.
+    expect([...mapNeighbours(map, names, "Organization")]).toEqual([
+      ["Person", { names: ["Works at", "Owner"], out: true, in: true }],
+      ["Contract", { names: ["Client"], out: false, in: true }],
+    ])
+
+    // One type's view does show it, on the types it may reach and on the type that has it.
+    const idsOf = (id: string, side: "in" | "out") =>
+      mapSide(map, types, id, side).flatMap((area) => area.types.map((each) => each.id))
+    expect(idsOf("Organization", "in")).toEqual(["Note", "Contract", "Person"])
+    expect(idsOf("Note", "out")).toEqual([undefined])
+    // A link to itself shows once.
+    expect(idsOf("Person", "out")).toEqual(["Organization", "Person"])
+    expect(idsOf("Person", "in")).toEqual(["Note", "Organization"])
+  })
+
+  test("reads an id as a phrase, and keeps a name as it was written", () => {
+    expect(mapPhrase({ id: "worksAt", name: "worksAt" })).toBe("Works at")
+    expect(mapPhrase({ id: "openPR", name: "openPR" })).toBe("Open PR")
+    expect(mapPhrase({ id: "worksAt", name: "Employer" })).toBe("Employer")
   })
 })

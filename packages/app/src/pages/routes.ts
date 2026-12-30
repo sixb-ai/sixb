@@ -32,6 +32,13 @@ export function objectsOfTypeHref(objectTypeId: string): string {
   return `/console/objects?type=${encodeURIComponent(objectTypeId)}`
 }
 
+/** The Map in Console › Object types, on one type and its links when given. */
+export function objectTypesMapHref(objectTypeId?: string): string {
+  const params = new URLSearchParams({ view: "map" })
+  if (objectTypeId) params.set("type", objectTypeId)
+  return `/console/object-types?${params}`
+}
+
 /** Console › Graph with one type selected. */
 export function graphTypeHref(objectTypeId: string): string {
   return `/console/graph?type=${encodeURIComponent(objectTypeId)}`
