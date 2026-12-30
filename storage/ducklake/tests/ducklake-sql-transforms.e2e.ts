@@ -354,6 +354,42 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLake %s SQL transforms", (cata
     expect(await storage.listVersions(totalsDataset.id)).toHaveLength(1)
   })
 
+  // Red check: drop `input.beforeCommit?.()` from `execute`; the refused version lands.
+  once("writes nothing when beforeCommit refuses, once the rows are ready", async () => {
+    await commitRows(storage, ordersDataset, [
+      { orderId: "ord_1", customerId: "cust_1", amount: 10 },
+    ])
+    const customersDataset = defineDataset("canonical.order_customers", {
+      schema: [col("customerId", "string")],
+    })
+    await storage.createDataset(customersDataset)
+    const sql: SqlTransformBody<"duckdb"> = ({ orders }) =>
+      `SELECT DISTINCT customerId FROM ${orders}`
+    const transform = {
+      sources: { orders: { dataset: ordersDataset } },
+      target: customersDataset,
+      mode: "snapshot",
+      sql,
+    } as const
+
+    const refused = await storage.sql
+      .execute({ ...transform, beforeCommit: () => Promise.reject(new Error("run cancelled")) })
+      .catch((error: unknown) => error)
+
+    expect(String(refused)).toContain("run cancelled")
+    expect(await storage.getLatestVersion(customersDataset.id)).toBeNull()
+
+    let asked = 0
+    const committed = await storage.sql.execute({
+      ...transform,
+      beforeCommit: async () => {
+        asked += 1
+      },
+    })
+    expect(asked).toBe(1)
+    expect(committed.rowCount).toBe(1)
+  })
+
   once("pins SQL execute sources before committing the target snapshot", async () => {
     const ordersVersion = await commitRows(storage, ordersDataset, [
       { orderId: "ord_1", customerId: "cust_1", amount: 10 },

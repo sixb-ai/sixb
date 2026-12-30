@@ -2,8 +2,10 @@ import type { EventDraft } from "../events/types"
 import type {
   PipelineRunRecord,
   PipelineRunStatus,
+  PipelineRunStorage,
   PipelineStepRunRecord,
 } from "../storage/pipeline-runs"
+import { endedWith } from "../storage/run-claim"
 import type { PipelineDefinition } from "./types"
 
 /** Where a step stands in its run. */
@@ -87,6 +89,26 @@ export function pipelineStepFinishedEvent(
       ...(step.error ? { error: step.error } : {}),
     },
   }
+}
+
+/** What tells of a cancelled run: the steps that ended with it, at its time, then the run. */
+export async function pipelineRunCancelledEvents(
+  runs: Pick<PipelineRunStorage, "listSteps">,
+  run: PipelineRunRecord,
+  pipeline: PipelineDefinition | null | undefined
+): Promise<readonly EventDraft[]> {
+  const { steps } = await runs.listSteps({
+    projectId: run.projectId,
+    pipelineRunId: run.id,
+    order: "asc",
+  })
+
+  return [
+    ...steps
+      .filter((step) => endedWith(run, step))
+      .map((step) => pipelineStepFinishedEvent(step, pipelineStepPosition(pipeline, steps, step))),
+    pipelineRunFinishedEvent(run),
+  ]
 }
 
 function stepPayload(step: PipelineStepRunRecord, position: PipelineStepPosition) {

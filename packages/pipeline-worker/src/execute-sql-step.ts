@@ -62,6 +62,7 @@ export async function executeSqlStep(input: {
   readonly outputDataset: DatasetDefinition
   readonly expectedLatestVersionId: string | null
   readonly resolvedInputs: readonly ResolvedStepInput[]
+  readonly beforeCommit: () => Promise<void>
 }): Promise<{
   readonly version: DatasetVersion
   readonly versionCreated: boolean
@@ -137,6 +138,7 @@ export async function executeSqlStep(input: {
       stepId: step.id,
     },
     commitMessage: `pipeline ${pipeline.id} step ${step.id} run ${job.id}`,
+    beforeCommit: input.beforeCommit,
   })
 
   const { outcome, ...version } = commit

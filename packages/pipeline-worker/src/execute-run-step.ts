@@ -22,6 +22,7 @@ export async function executeRunStep(input: {
   readonly outputDataset: DatasetDefinition
   readonly expectedLatestVersionId: string | null
   readonly resolvedInputs: readonly ResolvedStepInput[]
+  readonly beforeCommit: () => Promise<void>
 }): Promise<{
   readonly version: DatasetVersion
   readonly versionCreated: boolean
@@ -87,6 +88,7 @@ export async function executeRunStep(input: {
 
     await step.executor.handler(context)
     throwIfAborted(signal)
+    await input.beforeCommit()
 
     const commit = await write.commit({
       expectedLatestVersionId: input.expectedLatestVersionId,

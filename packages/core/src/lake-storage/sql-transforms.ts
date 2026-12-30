@@ -58,6 +58,11 @@ export interface ExecuteSqlTransformInput<TSqlDialect extends SqlDialect = SqlDi
   /** Atomic target version guard; null requires that no version exists. */
   readonly expectedLatestVersionId?: string | null
   readonly commitMessage?: string
+  /**
+   * Awaited once the rows are ready, just before they commit. When it rejects, `execute` rejects
+   * with it and nothing is written. It may be asked again when the commit is tried again.
+   */
+  readonly beforeCommit?: () => Promise<void>
 }
 
 export interface PreviewSqlTransformInput<TSqlDialect extends SqlDialect = SqlDialect> {

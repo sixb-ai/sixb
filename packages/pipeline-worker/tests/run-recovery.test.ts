@@ -1,4 +1,4 @@
-import { describe, expect, setSystemTime, test } from "bun:test"
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import {
   col,
   type DatasetRow,
@@ -13,7 +13,12 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { claimTestRun, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
+import {
+  claimTestRun,
+  createTestSixb,
+  RecoveryGate,
+  runRunRecoveryContractSuite,
+} from "@sixb/core/testing"
 import { PipelineWorker } from "../src"
 
 const projectId = "pipeline-recovery"
@@ -244,6 +249,57 @@ describe("PipelineWorker recovery", () => {
     return died
   }
 
+  // Drop `beforeCommit` from `executeRunStep` to watch the rows of a cancelled run land.
+  test("a run cancelled inside a step keeps what the earlier ones wrote, and writes no more", async () => {
+    const gate = new RecoveryGate()
+    const { pipeline } = createPipeline(gate)
+    const host = await createHost(pipeline)
+    await queueRun(host)
+    const said = [spyOn(console, "warn"), spyOn(console, "error")]
+
+    const worker = new WatchedPipelineWorker(host)
+    await worker.start()
+    await gate.reached
+    const result = await createTestSixb(host).pipelines.runs.cancel(runId)
+    gate.open()
+    await worker.ended
+    await worker.stop()
+    const lines = said.flatMap((spy) => spy.mock.calls)
+    for (const spy of said) spy.mockRestore()
+
+    expect(result).toMatchObject({ outcome: "cancelled" })
+    expect(await runStatus(host)).toBe("cancelled")
+    const { steps } = await readSteps(host)
+    expect(steps.map((step) => [step.stepId, step.status])).toEqual([
+      ["clean", "succeeded"],
+      ["publish", "cancelled"],
+    ])
+    expect(await readRows(host, cleaned.id)).toHaveLength(2)
+    expect(await readRows(host, published.id)).toEqual([])
+    expect(lines).toEqual([])
+  })
+
+  test("a run cancelled while a step commits finishes that step, and can then be cancelled", async () => {
+    const { pipeline } = createPipeline()
+    const host = await createHost(pipeline)
+    await queueRun(host)
+    const committed = dieAfterCommitTo(host, published.id)
+    const worker = new WatchedPipelineWorker(host)
+    await worker.start()
+    await committed.reached
+
+    expect(await createTestSixb(host).pipelines.runs.cancel(runId)).toMatchObject({
+      outcome: "saving",
+      run: { status: "running" },
+    })
+
+    committed.open()
+    await worker.ended
+    expect(await runStatus(host)).toBe("succeeded")
+    expect(await readRows(host, published.id)).toHaveLength(2)
+    await worker.stop()
+  })
+
   // Drop the lookup in `runStep` to watch the append land twice.
   test("records a step whose commit landed before the crash, without running it again", async () => {
     const { pipeline, starts } = createPipeline()
@@ -445,10 +501,22 @@ describe("PipelineWorker recovery", () => {
       .run(async ({ inputs, output }) => {
         attempts += 1
         await output.writeRows(inputs.raw.readRows())
-        await (attempts === 1 ? zombie : redo).wait()
+        if (attempts > 1) await redo.wait()
       })
     const host = await createHost(definePipeline("customers").then(clean))
     await queueRun(host)
+
+    // The first execution passed its fence, and sleeps right before its commit.
+    const beginWrite = host.lakeStorage.beginWrite.bind(host.lakeStorage)
+    host.lakeStorage.beginWrite = async (input) => {
+      const session = await beginWrite(input)
+      const commit = session.commit.bind(session)
+      session.commit = async (commitInput) => {
+        await zombie.wait()
+        return commit(commitInput)
+      }
+      return session
+    }
 
     const dead = new WatchedPipelineWorker(host)
     await dead.start()
@@ -459,7 +527,7 @@ describe("PipelineWorker recovery", () => {
     await second.start()
     await redo.reached
 
-    // The first execution wakes up and commits before the redo does.
+    // It wakes up and commits before the redo does.
     zombie.open()
     await dead.ended
     expect(await readRows(host, cleaned.id)).toHaveLength(2)

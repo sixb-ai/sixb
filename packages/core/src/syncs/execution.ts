@@ -1,7 +1,9 @@
 import { assertAuthorized, isRuntimeAllowed } from "../authorization"
 import type { ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
+import { cancelSyncRun } from "../runs/cancel"
 import type { SixbRuntimeContext } from "../runtime/types"
+import type { CancelRunResult } from "../storage/run-claim"
 import type { RunSpan } from "../storage/run-listing"
 import type {
   ListLatestSyncRunsResult,
@@ -31,6 +33,12 @@ export interface SyncRunsRuntime {
     input?: Omit<ListSyncRunSpansInput, "projectId" | "syncIds" | "visibleConnectionIds">
   ): Promise<readonly RunSpan[]>
   listLatest(syncIds: readonly string[]): Promise<ListLatestSyncRunsResult>
+  /**
+   * Ends a run that is queued or running, with the grant that starts one. None of its rows reach the
+   * dataset: a run already saving them is left to finish, and answers `saving`. Null for a run the
+   * caller may not see.
+   */
+  cancel(runId: string): Promise<CancelRunResult<SyncRunRecord> | null>
 }
 
 export interface SyncsRuntime {
@@ -86,6 +94,17 @@ export function createSyncsRuntime(
     }
   }
 
+  const getRun = async (runId: string) => {
+    if (authority.type === "denied" || authority.type === "delegated") return null
+    const run =
+      (await runtime.storage.syncRuns?.getById({ projectId: runtime.projectId, id: runId })) ?? null
+    if (!run || !allowed(run.syncId)) return null
+
+    const visible = await visibleConnectionIds([source.getById(run.syncId)])
+    const hidden = run.connectionId !== undefined && visible?.includes(run.connectionId) === false
+    return hidden ? null : run
+  }
+
   return {
     list: () =>
       authority.type === "denied" || authority.type === "delegated"
@@ -107,19 +126,13 @@ export function createSyncsRuntime(
       return requestSyncRun(runtime, execution, sync, options, connections)
     },
     runs: {
-      getById: async (runId) => {
-        if (authority.type === "denied" || authority.type === "delegated") return null
-        const run =
-          (await runtime.storage.syncRuns?.getById({
-            projectId: runtime.projectId,
-            id: runId,
-          })) ?? null
-        if (!run || !allowed(run.syncId)) return null
+      getById: getRun,
+      cancel: async (runId) => {
+        const run = await getRun(runId)
+        if (!run) return null
 
-        const visible = await visibleConnectionIds([source.getById(run.syncId)])
-        const hidden =
-          run.connectionId !== undefined && visible?.includes(run.connectionId) === false
-        return hidden ? null : run
+        assertAuthorized(runtime, { kind: "sync.run", syncId: run.syncId })
+        return cancelSyncRun(runtime, run)
       },
       list: async (input = {}) => {
         const storage = runtime.storage.syncRuns

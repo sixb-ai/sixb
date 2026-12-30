@@ -373,9 +373,9 @@ type ProjectionSuccessfulCompletion =
   | { readonly protocol: "replacement" }
   | { readonly protocol: "telemetry"; readonly inputExhausted: true }
 
-/** A run that ended without a failure: nothing is left to do or report. */
+/** A run that ended without a failure, or was cancelled: nothing is left to do or report. */
 function isSettled(run: ProjectionRunRecord): boolean {
-  return run.status === "succeeded" || run.status === "superseded"
+  return ["succeeded", "superseded", "cancelled"].includes(run.status)
 }
 
 async function findSettledRun(input: HeldProjectionJob): Promise<ProjectionRunRecord | null> {

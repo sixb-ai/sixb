@@ -1,3 +1,4 @@
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   col,
   type DatasetRow,
@@ -14,7 +15,7 @@ import {
 import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
 import type { ReadDatasetRowsInput } from "@sixb/core/lake-storage"
-import { RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
+import { createTestSixb, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { ProjectionWorker } from "../src"
 
 const Room = defineObjectType({
@@ -179,4 +180,64 @@ runRunRecoveryContractSuite("Projection", async () => {
     },
     dispose: () => first.stop(),
   }
+})
+
+describe("cancelling a projection run", () => {
+  const countRooms = async (host: SixbHost) => {
+    const { objects } = await host.storage.objects.list({
+      projectId: host.id,
+      objectTypeId: "Room",
+    })
+    return objects.length
+  }
+
+  test("a run cancelled while it reads writes nothing more, and says nothing", async () => {
+    const lakeStorage = new BlockingLakeStorage()
+    const host = createHost(lakeStorage)
+    const runId = await dispatchRooms(host, lakeStorage)
+    const said = [spyOn(console, "warn"), spyOn(console, "error")]
+    const worker = new WatchedProjectionWorker(host)
+    await worker.start()
+    await lakeStorage.gate.reached
+
+    const result = await createTestSixb(host).projections.runs.cancel(runId)
+    lakeStorage.gate.open()
+    await worker.ended
+    await worker.stop()
+    const lines = said.flatMap((spy) => spy.mock.calls)
+    for (const spy of said) spy.mockRestore()
+
+    expect(result).toMatchObject({ outcome: "cancelled", run: { status: "cancelled" } })
+    expect(await countRooms(host)).toBe(0)
+    expect(lines).toEqual([])
+  })
+
+  // Drop the check for the run's last commit from `cancelProjectionRun`: the run then ends
+  // cancelled with everything it was for applied.
+  test("a run cancelled after its last commit is left to say it succeeded", async () => {
+    const lakeStorage = new InMemoryLakeStorage()
+    const host = createHost(lakeStorage)
+    const runId = await dispatchRooms(host, lakeStorage)
+    const read = () => host.storage.projectionRuns!.getById({ projectId: host.id, id: runId })
+    const runUntilOver = async () => {
+      const worker = new ProjectionWorker(host)
+      await worker.start()
+      await waitFor(async () => (await read())?.status === "succeeded")
+      await worker.stop()
+    }
+    await runUntilOver()
+    // As its worker leaves it between the two: applied, and not yet over.
+    const { rows } = host.storage.projectionRuns as unknown as { rows: Map<string, object> }
+    const [key, ended] = [...rows.entries()][0] as [string, object]
+    rows.set(key, { ...ended, status: "running", finishedAt: undefined, executionToken: "held" })
+
+    expect(await createTestSixb(host).projections.runs.cancel(runId)).toMatchObject({
+      outcome: "saving",
+      run: { status: "running" },
+    })
+
+    rows.set(key, { ...rows.get(key), leaseExpiresAt: new Date(0), availableAt: undefined })
+    await runUntilOver()
+    expect(await countRooms(host)).toBe(1)
+  })
 })

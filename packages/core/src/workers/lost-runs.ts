@@ -3,14 +3,15 @@ import { captureSixbFailure, withFailureMessage } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
 import { appendEventsIn } from "../events/log-entries"
 import type { EventDraft } from "../events/types"
-import {
-  pipelineRunFinishedEvent,
-  pipelineStepFinishedEvent,
-  pipelineStepPosition,
-} from "../pipelines/run-events"
+import { pipelineRunCancelledEvents } from "../pipelines/run-events"
 import type { PipelineDefinition } from "../pipelines/types"
 import type { ListLostRunsInput, LostRunBounds, Storage, StorageTransaction } from "../storage"
-import { type ClaimableRun, ORPHANED_RUN_AFTER_MS, STALE_RUN_AFTER_MS } from "../storage/run-claim"
+import {
+  type ClaimableRun,
+  endedWith,
+  ORPHANED_RUN_AFTER_MS,
+  STALE_RUN_AFTER_MS,
+} from "../storage/run-claim"
 import { syncRunFinishedEvent } from "../syncs/run-events"
 import {
   cancelWorkflowChildren,
@@ -301,21 +302,8 @@ function pipelineRuns({ projectId, storage, pipelines }: KindInput) {
       })
       if (!tx.pipelineRuns || !ended) return null
 
-      const { steps } = await tx.pipelineRuns.listSteps({
-        projectId,
-        pipelineRunId: run.id,
-        order: "asc",
-      })
       const pipeline = pipelines?.getById(ended.pipelineId)
-
-      return [
-        ...steps
-          .filter((step) => endedWith(ended, step))
-          .map((step) =>
-            pipelineStepFinishedEvent(step, pipelineStepPosition(pipeline, steps, step))
-          ),
-        pipelineRunFinishedEvent(ended),
-      ]
+      return pipelineRunCancelledEvents(tx.pipelineRuns, ended, pipeline)
     },
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
@@ -399,14 +387,6 @@ function workflowRuns({ projectId, storage, broker, now, workflowConcurrencyLimi
       return settled
     },
   } satisfies RunKind<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
-}
-
-/** `cancelLost` ends a run and what it left running at one time. */
-function endedWith(
-  run: { readonly finishedAt?: Date },
-  part: { readonly status: string; readonly finishedAt?: Date }
-): boolean {
-  return part.status === "cancelled" && part.finishedAt?.getTime() === run.finishedAt?.getTime()
 }
 
 function lostWorkerFailure(input: EndLostRunsInput, run: LostRunCandidate): LostRunFailure {
