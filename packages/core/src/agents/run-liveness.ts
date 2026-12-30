@@ -1,7 +1,7 @@
 import { captureSixbFailure, withFailureMessage } from "../errors/internal"
 import { AGENT_RUN_FAILURE_CODES, type AgentRunRecord } from "../storage/agents"
 import { AgentExecutionLostError } from "./run-fence"
-import { type AgentRunSessionHost, claimAgentRun, finishAndAnnounce } from "./run-session"
+import { type AgentRunSessionHost, claimAgentRun, finishWithSavedWork } from "./run-session"
 
 // A run is held by whoever renews its lease. Once the lease recorded on the run lapses, its run
 // token fails closed and nothing may write to it any more, so the run can be ended here, by the
@@ -71,22 +71,16 @@ export async function endInterruptedAgentRun(
         : { parentRunId: run.parentRunId, runId: run.id },
     at: completedAt,
   })
-  const outcome = {
-    status: "cancelled",
-    error,
-    completedAt,
-    finishReason: "interrupted",
-  } as const
-  const work = await host.storage.agents.runs.getWork({ projectId: host.projectId, id: run.id })
   try {
-    return await finishAndAnnounce(session, outcome, work)
+    return await finishWithSavedWork(host, session, {
+      status: "cancelled",
+      error,
+      completedAt,
+      finishReason: "interrupted",
+    })
   } catch (failure) {
     if (failure instanceof AgentExecutionLostError) return null
-    if (work.length === 0) throw failure
-
-    // Work that cannot be kept must not keep the run, and its conversation, from ever ending.
-    console.error(`[Sixb] Agent run '${run.id}' ends without the work it saved.`, failure)
-    return finishAndAnnounce(session, outcome)
+    throw failure
   }
 }
 

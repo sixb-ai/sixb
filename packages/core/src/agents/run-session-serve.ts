@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { captureSixbFailure, createSixbError, withFailureMessage } from "../errors/internal"
 import type { LanguageModelRequest } from "../models/language-model"
 import type { ModelMessage } from "../models/messages"
@@ -16,6 +17,7 @@ import {
   type AgentRunSessionHost,
   claimAgentRun,
   finishAndAnnounce,
+  finishWithSavedWork,
   openAgentRunSession,
 } from "./run-session"
 import { JSON_LINES, SESSION_HEARTBEAT_MS, withHeartbeats } from "./run-session-heartbeat"
@@ -519,6 +521,9 @@ async function streamModelCall(
   try {
     opened = await model.stream({
       ...call,
+      // Each request is a call of its own: one made again, as its answer was lost, is admitted and
+      // recorded apart from the first, which may have been billed.
+      callId: `model_call_${randomUUID()}`,
       messages: withFileUrls(call.messages),
       signal: request.signal,
     })
@@ -669,9 +674,9 @@ function decodeBody(request: SessionRequest): unknown {
 }
 
 /**
- * Fail the run whose runner sent its session more than it reads: the runner could not record
- * that end itself, as the end it would send carries the same work, and the run would wait for the
- * sweep with no reason given. The runner learns its run is no longer its own.
+ * Fail the run whose runner sent its session more than it reads, with the work it saved before: the
+ * runner could not record that end itself, as the end it would send carries the same work, and the
+ * run would wait for the sweep with no reason given. The runner learns its run is no longer its own.
  */
 async function failTooLarge(
   host: AgentRunSessionHost,
@@ -701,7 +706,7 @@ async function failTooLarge(
 
   const session = await openAgentRunSession(host, run)
   try {
-    await finishAndAnnounce(session, { status: "failed", error, completedAt })
+    await finishWithSavedWork(host, session, { status: "failed", error, completedAt })
   } catch (failure) {
     if (!(failure instanceof AgentExecutionLostError)) throw failure
   } finally {
