@@ -181,7 +181,7 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
     },
     inbox: {
       // What streamed before the step reaches the server first: the read lands after it.
-      takeSteers: async (step) => call("inbox.takeSteers", [step], { events: await live.take() }),
+      takeSteers: (step) => live.before((events) => call("inbox.takeSteers", [step], { events })),
     },
     children: {
       get: (runId) => call("children.get", [runId]),
@@ -213,8 +213,9 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
     saveWork: (messages) => call("saveWork", [messages]),
     async finish(outcome, messages) {
       // What it streamed goes first; the server announces the end it records.
-      const events = await live.take()
-      const finished = await call<AgentRunRecord>("finish", [outcome, messages], { events })
+      const finished = await live.before((events) =>
+        call<AgentRunRecord>("finish", [outcome, messages], { events })
+      )
       live.end()
       return finished
     },
@@ -385,20 +386,20 @@ interface LiveRecord {
 
 /**
  * A sink that sends its records in batches: each method returns once its record is queued, as
- * live records are best effort. `take` hands over those still queued, for the request they go
- * before to carry them, once those already on their way arrived.
+ * live records are best effort. `before` makes a request that carries those still queued, for what
+ * it does to come after them. One goes up at a time, so none overtakes another.
  */
 function batchedEvents(deliver: (batch: readonly LiveRecord[]) => Promise<void>): {
   readonly sink: StreamSink
   flush(): Promise<void>
-  take(): Promise<readonly LiveRecord[]>
+  before<T>(request: (batch: readonly LiveRecord[]) => Promise<T>): Promise<T>
   end(): void
 } {
   let queued: LiveRecord[] = []
   // Once the run ended, its token reaches nothing: the server announced the end.
   let ended = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let sending = Promise.resolve()
+  let sending: Promise<unknown> = Promise.resolve()
   const unqueue = () => {
     clearTimeout(timer)
     timer = undefined
@@ -406,14 +407,16 @@ function batchedEvents(deliver: (batch: readonly LiveRecord[]) => Promise<void>)
     queued = []
     return batch
   }
-  const flush = () => {
+  const before = <T>(request: (batch: readonly LiveRecord[]) => Promise<T>): Promise<T> => {
     const batch = unqueue()
-    if (batch.length > 0) sending = sending.then(() => deliver(batch))
-    return sending
+    const answered = sending.then(() => request(batch))
+    // Its caller hears it fail; what comes after still goes.
+    sending = answered.catch(() => {})
+    return answered
   }
-  const take = async () => {
-    await sending
-    return unqueue()
+  const flush = async () => {
+    if (queued.length > 0) await before(deliver)
+    else await sending
   }
   const enqueue = (method: string) => async (record: unknown) => {
     if (ended) return
@@ -436,7 +439,7 @@ function batchedEvents(deliver: (batch: readonly LiveRecord[]) => Promise<void>)
       },
     },
     flush,
-    take,
+    before,
     end() {
       ended = true
       unqueue()

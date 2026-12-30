@@ -337,13 +337,25 @@ describe("a runner outside the worker", () => {
 
   // Removal proof: answer a body past AGENT_RUN_SESSION_BODY_MAX_BYTES as any session error
   // (drop failTooLarge in serveOperation); the turn then stays running until the sweep cancels it,
-  // with no reason given.
-  test("fails its turn, saying why, when it sends its session more than the session reads", async () => {
+  // with no reason given. End it with finishAndAnnounce there; the steps it had saved are lost.
+  test("fails its turn, saying why and keeping its saved steps, when it sends more than the session reads", async () => {
     const { person, ask, claim, reached, storage } = await setup()
     const ava = await person("ava")
     const runId = await ask(ava, "Read every report in this folder.")
     const session = await claim(ava, runId)
     if (!session) throw new Error("Expected the claimed turn's session.")
+
+    const { threadId } = session.run
+    await session.saveWork([
+      {
+        id: "msg_work",
+        projectId,
+        threadId,
+        runId,
+        role: "assistant",
+        parts: [{ type: "text", text: "The first report is in order." }],
+      },
+    ])
 
     const refused = await callModel(session, AGENT_RUN_SESSION_BODY_MAX_BYTES + 1).catch(
       (error: unknown) => error
@@ -354,6 +366,8 @@ describe("a runner outside the worker", () => {
     const run = await storage.agents.runs.getById({ projectId, id: runId })
     expect(run).toMatchObject({ status: "failed", error: { code: "agent.execution_failed" } })
     expect(run?.error?.message).toContain("Start a new conversation")
+    const { messages } = await storage.agents.messages.list({ projectId, threadId })
+    expect(messages.map((message) => message.id)).toContain("msg_work")
     await session.close()
   })
 

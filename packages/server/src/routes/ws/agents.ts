@@ -36,6 +36,17 @@ interface AgentStreamSubscriptionState {
  */
 const HEARTBEAT_MS = 15_000
 
+/**
+ * Heartbeats a client may leave unanswered before its socket is closed: about two minutes, as long
+ * as Bun keeps an idle one, which a socket with heartbeats never is.
+ */
+const UNANSWERED_HEARTBEATS = 8
+
+interface Heartbeat {
+  readonly timer: ReturnType<typeof setInterval>
+  unanswered: number
+}
+
 const SubscribeSchema = z.object({
   type: z.literal("subscribe"),
   runId: z.string().min(1),
@@ -125,16 +136,27 @@ export async function canAccessAgentThreadActivity(
 
 export function registerAgentStreamRoutes(app: Elysia, server: SixbServer) {
   const states = new WeakMap<object, AgentStreamSubscriptionState>()
-  const heartbeats = new WeakMap<object, ReturnType<typeof setInterval>>()
+  const heartbeats = new WeakMap<object, Heartbeat>()
 
   return app.ws("/ws/agents", {
     open(ws) {
       states.set(wsStateKey(ws), { channel: null, runId: null, unsubscribe: null })
       safeSend(ws, { type: "connected", channel: "agents", heartbeatMs: HEARTBEAT_MS })
-      heartbeats.set(
-        wsStateKey(ws),
-        setInterval(() => safeSend(ws, { type: "heartbeat" }), HEARTBEAT_MS)
-      )
+      const beat = () => {
+        if (heartbeat.unanswered === UNANSWERED_HEARTBEATS) return ws.terminate()
+
+        heartbeat.unanswered += 1
+        safeSend(ws, { type: "heartbeat" })
+        // Only a ping is answered by every client, whatever its version.
+        ws.ping()
+      }
+      const heartbeat: Heartbeat = { timer: setInterval(beat, HEARTBEAT_MS), unanswered: 0 }
+      heartbeats.set(wsStateKey(ws), heartbeat)
+    },
+
+    pong(ws) {
+      const heartbeat = heartbeats.get(wsStateKey(ws))
+      if (heartbeat) heartbeat.unanswered = 0
     },
 
     async message(ws, message) {
@@ -164,7 +186,7 @@ export function registerAgentStreamRoutes(app: Elysia, server: SixbServer) {
     },
 
     close(ws) {
-      clearInterval(heartbeats.get(wsStateKey(ws)))
+      clearInterval(heartbeats.get(wsStateKey(ws))?.timer)
       heartbeats.delete(wsStateKey(ws))
       stopSubscription(states.get(wsStateKey(ws)))
       states.delete(wsStateKey(ws))

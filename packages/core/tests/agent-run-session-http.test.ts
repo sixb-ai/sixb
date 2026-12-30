@@ -8,6 +8,7 @@ import {
   createHttpAgentRunSession,
   serveAgentRunSession,
 } from "../src/agents"
+import { decodeWireValue } from "../src/agents/run-session-wire"
 import { createAgentRunnerToken } from "../src/agents/run-token"
 import type { UserPrincipal } from "../src/auth"
 import type { AgentRunRecord } from "../src/storage/agents"
@@ -182,6 +183,38 @@ describe("a runner whose answers are lost", () => {
     expect(heard).toEqual(["callTool"])
   })
 
+  // Guard proof: pass the runner's own callId on in streamModelCall; a usage limit admitted the
+  // first call under it and refuses the second, which ends the turn.
+  test("makes a model call again as a call of its own, under a usage limit", async () => {
+    jest.useFakeTimers()
+    const { session, storage, run } = await losingAnswers()
+    const { projectId, executionId } = run
+    await storage.aiLimits.createPolicy({
+      id: "limit-1",
+      projectId,
+      subject: { type: "project" },
+      limit: { meter: "tokens.total", amount: 1_000_000 },
+    })
+    const model = await underFakeTime(
+      session.models.language({ provider: "test", modelId: "test-model" })
+    )
+
+    const { events } = await underFakeTime(
+      model.stream({
+        callId: "call-1",
+        messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
+        tools: [],
+        signal: new AbortController().signal,
+      })
+    )
+    const types: string[] = []
+    for await (const event of events) types.push(event.type)
+
+    expect(types.at(-1)).toBe("finish")
+    const summary = await storage.aiUsage.summarizeExecution({ projectId, executionId })
+    expect(summary).toMatchObject({ modelCallCount: 2 })
+  })
+
   // Guard proof: refuse a `takeSteers` asked again for its own step; the message is claimed, and
   // no one ever reads it.
   test("reads a message sent to it, though the first answer that carried it was lost", async () => {
@@ -201,4 +234,55 @@ describe("a runner whose answers are lost", () => {
     expect(read.map((item) => item.id)).toEqual(["inbox-1"])
     expect(await underFakeTime(session.inbox.takeSteers({ stepIndex: 2 }))).toEqual([])
   })
+})
+
+describe("a runner's live records", () => {
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  // Guard proof: in batchedEvents, let `before` wait for what is on its way, then take the queue
+  // and send outside of `sending`; the timer took it meanwhile, and the step or the end overtakes it.
+  test.each(["inbox.takeSteers", "finish"] as const)(
+    "arrive in order, before the %s that follows them",
+    async (following) => {
+      jest.useFakeTimers()
+      const { host, run } = await seedAgentRun()
+      const claimed = await claimAgentRunForRunner(host, { run, leaseExpiresAt: LEASE })
+      if (!claimed) throw new Error("Expected the run to be claimed.")
+      const arrived: string[] = []
+      const session = createHttpAgentRunSession({
+        apiUrl: "http://sixb.test",
+        ...claimed,
+        fetch: async (request) => {
+          const operation = new URL(request.url).pathname.split("/session/")[1] ?? ""
+          const { events = [] } = decodeWireValue(await request.clone().text()) as {
+            events?: { input: { chunkIndex: number } }[]
+          }
+          // Records on their own take longer than the batch after them waits.
+          if (operation === "events") await new Promise((resolve) => setTimeout(resolve, 300))
+          arrived.push(...events.map(({ input }) => `chunk ${input.chunkIndex}`), operation)
+          return (await serveAgentRunSession(host, request)) ?? new Response(null, { status: 404 })
+        },
+      })
+      const chunk = (chunkIndex: number) =>
+        session.events.publishUiChunk({
+          run: session.run,
+          chunkIndex,
+          chunk: { type: "text-delta", id: "t1", delta: "Q2" },
+        })
+
+      await chunk(0)
+      jest.advanceTimersByTime(100)
+      await chunk(1)
+      await underFakeTime<unknown>(
+        following === "finish"
+          ? session.finish({ status: "succeeded", finishReason: "stop" })
+          : session.inbox.takeSteers({ stepIndex: 1 }),
+        50
+      )
+
+      expect(arrived).toEqual(["chunk 0", "events", "chunk 1", following])
+    }
+  )
 })

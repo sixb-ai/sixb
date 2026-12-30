@@ -157,7 +157,7 @@ renewLease       answers whether the run, or the turn a child stops with, was ca
 ```
 
 A connection that is lost loses no run. A request is made again for about a minute, as long as a
-lease lasts, so every operation answers the same when asked twice:
+lease lasts, so every operation is safe to ask twice:
 
 - A claim names itself (`claimId`), and the run's execution token comes from that name: asked again,
   it answers the run it already holds.
@@ -165,6 +165,10 @@ lease lasts, so every operation answers the same when asked twice:
   once.
 - `callTool` and `artifacts.publish` act, so they are made again only when the connection never
   opened. Otherwise the agent reads that the call may have gone through, and checks.
+- `models.stream` is a new call each time, admitted and recorded on its own: the lost one may have
+  been billed.
+- `finish` asked again after it was recorded answers that the run is no longer its runner's, which a
+  runner takes for its end.
 - `renewLease` is never made again: the next one is.
 
 While the server works on an answer it sends a blank line every 10 seconds, which JSON ignores. A

@@ -851,6 +851,25 @@ export async function finishAndAnnounce(
   return finished
 }
 
+/** End a run in its runner's place, with the work the runner saved. */
+export async function finishWithSavedWork(
+  host: Pick<AgentRunSessionHost, "projectId" | "storage">,
+  session: AgentRunSession,
+  outcome: AgentRunOutcome
+): Promise<AgentRunRecord> {
+  const { id } = session.run
+  const work = await host.storage.agents.runs.getWork({ projectId: host.projectId, id })
+  try {
+    return await finishAndAnnounce(session, outcome, work)
+  } catch (failure) {
+    if (failure instanceof AgentExecutionLostError || work.length === 0) throw failure
+
+    // Work that cannot be kept must not keep the run, and its conversation, from ever ending.
+    console.error(`[Sixb] Agent run '${id}' ends without the work it saved.`, failure)
+    return finishAndAnnounce(session, outcome)
+  }
+}
+
 /** A project's members and a run's authority, as the in-process session reads them. */
 export function agentRunPeople(
   host: Pick<AgentRunSessionHost, "projectId" | "security"> & {
