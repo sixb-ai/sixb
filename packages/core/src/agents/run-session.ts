@@ -26,6 +26,7 @@ import type { Storage, StorageTransaction } from "../storage"
 import {
   type AgentInboxItemRecord,
   type AgentRunRecord,
+  type AgentRunStepWork,
   type AgentStorage,
   AgentStorageError,
   type AgentThreadSandboxState,
@@ -90,6 +91,7 @@ import {
   readAgentRunContext,
   readAgentTurnHistory,
 } from "./run-turn"
+import { joinRunWork } from "./run-work"
 import type { AgentInboxReadMessage } from "./streams"
 import { subscribeAgentRunCancel } from "./streams/protocol"
 import { subagentSandboxFiles } from "./subagent-runs"
@@ -143,11 +145,10 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
    */
   renewLease(leaseExpiresAt: string): Promise<void>
   /**
-   * Keep what the run did so far, as the messages it would finish with, each time in place of the
-   * last. Should its runner disappear, whoever ends the run finishes it with them (see
-   * endInterruptedAgentRun).
+   * Keep steps of the run, each in place of what was kept of it before. Should its runner
+   * disappear, whoever ends the run finishes it with them (see endInterruptedAgentRun).
    */
-  saveWork(messages: readonly AppendAgentMessageInput[]): Promise<void>
+  saveWork(steps: readonly AgentRunStepWork[]): Promise<void>
   /**
    * End the run, with what it did appended first in the same transaction. Absorbs a transient
    * storage failure with a few short retries; see {@link AgentExecutionLostError} and
@@ -623,8 +624,8 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         throw error
       }
     },
-    saveWork: (messages) =>
-      fenced(run.id, () => agents.runs.saveWork({ ...fence, messages }), { ended: true }),
+    saveWork: (steps) =>
+      fenced(run.id, () => agents.runs.saveWork({ ...fence, steps }), { ended: true }),
     async finish(outcome, messages) {
       const finished = await finishWithRetries(
         host.storage,
@@ -858,7 +859,9 @@ export async function finishWithSavedWork(
   outcome: AgentRunOutcome
 ): Promise<AgentRunRecord> {
   const { id } = session.run
-  const work = await host.storage.agents.runs.getWork({ projectId: host.projectId, id })
+  const work = joinRunWork(
+    await host.storage.agents.runs.getWork({ projectId: host.projectId, id })
+  )
   try {
     return await finishAndAnnounce(session, outcome, work)
   } catch (failure) {

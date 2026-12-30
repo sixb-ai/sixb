@@ -26,6 +26,7 @@ import type { ConversationAgentRunRecord, UserPrincipal } from "@sixb/core/stora
 import { createTestAgentExecution } from "@sixb/core/testing"
 import { conversationModelMessages } from "../src/conversation-messages"
 import { runAgentTurn, type TurnChildren } from "../src/run-agent-turn"
+import { RunWork } from "../src/run-work"
 import { agentThreadModelContext } from "../src/thread-context"
 import { WorkerTestModel } from "./worker-model-fixture"
 
@@ -168,6 +169,7 @@ async function runTurn(
     },
     run: session.run,
     session,
+    work: new RunWork(session),
     signal: options.signal
       ? AbortSignal.any([options.signal, session.cancelled])
       : session.cancelled,
@@ -440,6 +442,7 @@ describe("a turn's mid-run steers", () => {
       },
       run: session.run,
       session,
+      work: new RunWork(session),
       signal: AbortSignal.any([stop.signal, session.cancelled]),
       threadContext: agentThreadModelContext(turn.history),
     })
@@ -560,7 +563,7 @@ describe("a turn's mid-run steers", () => {
 // A sub-agent's question reaches a turn as a steer does, but is kept inside the Agent's own
 // message, where the model read it.
 describe("a sub-agent's question", () => {
-  // Removal proofs: push `delivery.questions` before the steers in turnWorkMessages, or leave them
+  // Removal proofs: push `delivery.questions` before the steers in turnStepMessages, or leave them
   // out; the replay then differs from the request the turn sent.
   test.each(["in-process", "http"] as const)(
     "replays byte-identically after a steer read with it (%s)",
@@ -621,7 +624,7 @@ describe("a sub-agent's question", () => {
     }
   )
 
-  // Removal proof: drop the `answered` check from turnWorkMessages; the stopped turn keeps a
+  // Removal proof: keep a stopped step that got to nothing in runAgentTurn; the turn keeps a
   // question the model never answered, and the next one is not told.
   test("is told again by the next turn when the turn stops before a step reads it", async () => {
     const requests: LanguageModelRequest[] = []

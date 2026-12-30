@@ -21,6 +21,7 @@ import { createModelCatalog } from "@sixb/core/models"
 import type { ConversationAgentRunRecord } from "@sixb/core/storage"
 import { createTestAgentExecution } from "@sixb/core/testing"
 import { runAgentTurn } from "../src/run-agent-turn"
+import { RunWork } from "../src/run-work"
 import { agentThreadModelContext } from "../src/thread-context"
 import { WorkerTestModel } from "./worker-model-fixture"
 
@@ -121,6 +122,7 @@ async function runTurn(
     },
     run: session.run,
     session,
+    work: new RunWork(session),
     // As a runner joins its stop with the session's, which a Stop aborts.
     signal: session.cancelled,
     stopSignal: new AbortController().signal,

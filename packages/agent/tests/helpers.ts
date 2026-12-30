@@ -17,6 +17,7 @@ import {
 } from "@sixb/core/internal/agents"
 import { createModelCatalog } from "@sixb/core/models"
 import { runAgentTurn, type RunAgentTurnInput } from "../src/run-agent-turn"
+import { RunWork } from "../src/run-work"
 import { agentThreadModelContext } from "../src/thread-context"
 import { commandScript } from "./command-script"
 
@@ -112,7 +113,7 @@ const EMPTY_SECURITY = { groups: [], roles: [] } as unknown as SecurityDefinitio
  * session's broker is its own: these tests cancel through their signal, not a published cancel.
  */
 export async function runTurnInSession(
-  input: Omit<RunAgentTurnInput, "session" | "threadContext"> & {
+  input: Omit<RunAgentTurnInput, "session" | "threadContext" | "work"> & {
     /** The history the turn runs on; read through its session, as the worker does, when omitted. */
     readonly threadContext?: RunAgentTurnInput["threadContext"]
     /** Where the turn's live records go; nowhere when omitted. */
@@ -150,7 +151,13 @@ export async function runTurnInSession(
     // As the session hands a runner its model: each call admitted and recorded for the run.
     const { providerId: provider, modelId } = turn.plan.model
     const model = await session.models.language({ provider, modelId })
-    return await runAgentTurn({ ...turn, plan: { ...turn.plan, model }, session, threadContext })
+    return await runAgentTurn({
+      ...turn,
+      plan: { ...turn.plan, model },
+      session,
+      threadContext,
+      work: new RunWork(session),
+    })
   } finally {
     session.close()
   }

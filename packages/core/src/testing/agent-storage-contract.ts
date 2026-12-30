@@ -2970,7 +2970,7 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
 
     // ── saved work ──────────────────────────────────────────────────────────────────────────────
 
-    test("keeps the latest work of a running run, for whoever takes it over", async () => {
+    test("keeps each step of a running run, for whoever takes it over", async () => {
       await withStorage(async (storage, fixture) => {
         await storage.threads.create(threadInput())
         await createAndStartRun(
@@ -2986,7 +2986,7 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
 
         // A tool's own data may look like a message's dates, and stays what it was.
         const answer = (text: string): AppendAgentMessageInput => ({
-          id: "msg_work",
+          id: `msg_${text}`,
           projectId,
           threadId: "thr_1",
           runId: "run_1",
@@ -3005,16 +3005,19 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
           createdAt: at("2026-06-23T10:01:00.000Z"),
           completedAt: at("2026-06-23T10:01:30.000Z"),
         })
+        // Past ten steps, in no order, and one of them saved again as it ended.
+        const step = (index: number, text = `Step ${index}`) => ({
+          step: index,
+          messages: [answer(text)],
+        })
+        const executionToken = "exec_1"
         await storage.runs.saveWork({
           ...run,
-          executionToken: "exec_1",
-          messages: [answer("One step")],
+          executionToken,
+          steps: [step(10), step(1, "Asked")],
         })
-        await storage.runs.saveWork({
-          ...run,
-          executionToken: "exec_1",
-          messages: [answer("Two steps")],
-        })
+        await storage.runs.saveWork({ ...run, executionToken, steps: [step(2)] })
+        await storage.runs.saveWork({ ...run, executionToken, steps: [step(1), step(0)] })
         const { messages } = await storage.messages.list({ projectId, threadId: "thr_1" })
         expect(messages).toEqual([])
 
@@ -3024,10 +3027,14 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
           ifLapsedBy: at("2026-06-23T10:03:00.000Z"),
         })
         await expectAgentError(
-          storage.runs.saveWork({ ...run, executionToken: "exec_1", messages: [answer("Late")] }),
+          storage.runs.saveWork({ ...run, executionToken, steps: [step(1, "Late")] }),
           "execution_lost"
         )
-        expect(await storage.runs.getWork(run)).toEqual([answer("Two steps")])
+        const kept = [step(0), step(1), step(2), step(10)]
+        expect(await storage.runs.getWork(run)).toEqual(kept)
+
+        await storage.runs.saveWork({ ...run, executionToken: "exec_2", steps: [step(11)] })
+        expect(await storage.runs.getWork(run)).toEqual([...kept, step(11)])
 
         await storage.runs.finish({ ...run, executionToken: "exec_2", status: "cancelled" })
         expect(await storage.runs.getWork(run)).toEqual([])

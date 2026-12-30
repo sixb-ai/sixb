@@ -134,6 +134,13 @@ type ToolOutcome =
 /** The stored file of a call whose output was too large for the context (`outputFileOf`). */
 export type AgentToolOutputFileOf = (toolCallId: string) => AgentToolCallFile | undefined
 
+/** What a call without a result says when its step was stopped before running it. */
+export const CANCELLED_TOOL_RESULT_TEXT = "Tool execution was cancelled."
+
+/** What a call says until it answers: all its conversation learns of it should its runner disappear. */
+export const UNANSWERED_TOOL_RESULT_TEXT =
+  "Interrupted before it answered: it may have run. Check before doing it again."
+
 /** Project validated model-loop steps into Sixb's durable trace contract. */
 export function agentTraceFromModelSteps(
   steps: readonly ModelStep[],
@@ -141,30 +148,12 @@ export function agentTraceFromModelSteps(
   outputFileOf?: AgentToolOutputFileOf
 ): readonly AgentMessagePart[] {
   return steps.flatMap((step) =>
-    tracePartsFromModelContent(step.content, { errorDetails, outputFileOf })
+    agentTraceFromStepContent(step.content, { errorDetails, outputFileOf })
   )
 }
 
-/** Convert an aborted model loop, retaining only coherent content from its in-flight step. */
-export function agentTraceFromPartialModelLoop(
-  steps: readonly ModelStep[],
-  partialContent: readonly ModelAssistantPart[],
-  errorDetails?: AgentErrorDetails,
-  outputFileOf?: AgentToolOutputFileOf
-): readonly AgentMessagePart[] {
-  return [
-    ...agentTraceFromModelSteps(steps, errorDetails, outputFileOf),
-    ...(partialContent.length === 0
-      ? []
-      : tracePartsFromModelContent(partialContent, {
-          errorDetails,
-          outputFileOf,
-          missingToolResultText: "Tool execution was cancelled.",
-        })),
-  ]
-}
-
-function tracePartsFromModelContent(
+/** One step's trace, `step-start` first, from its content: the whole of it, or what it got to. */
+export function agentTraceFromStepContent(
   content: readonly ModelAssistantPart[],
   options: {
     readonly errorDetails?: AgentErrorDetails

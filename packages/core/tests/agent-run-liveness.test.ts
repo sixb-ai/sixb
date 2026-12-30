@@ -114,7 +114,7 @@ describe("endLapsedAgentRuns", () => {
     expect((await read("run-lapsed")).status).toBe("cancelled")
   })
 
-  /** A lapsed turn that read one message sent to it, between its two steps. */
+  /** A lapsed turn that read one message sent to it, after its first step. */
   const lapsedWithWork = async (steerId: string) => {
     const seeded = setup()
     const { storage, turn } = seeded
@@ -151,15 +151,22 @@ describe("endLapsedAgentRuns", () => {
       projectId: PROJECT_ID,
       id: run.id,
       executionToken,
-      messages: [
-        said("step-1", "assistant", "Looking."),
-        said(steerId, "user", "Only the west."),
-        said("step-2", "assistant", "The west is up."),
+      steps: [
+        { step: 0, messages: [said("step-1", "assistant", "Looking.")] },
+        {
+          step: 1,
+          messages: [
+            said(steerId, "user", "Only the west."),
+            said("step-2", "assistant", "The west"),
+          ],
+        },
+        { step: 2, messages: [said("step-3", "assistant", " is up.")] },
       ],
     })
     const thread = async () =>
       (await storage.agents.messages.list({ projectId: PROJECT_ID, threadId })).messages.map(
-        (message) => message.id
+        ({ id, parts }) =>
+          `${id}: ${parts.map((part) => part.type === "text" && part.text).join("")}`
       )
     return { ...seeded, thread }
   }
@@ -172,7 +179,11 @@ describe("endLapsedAgentRuns", () => {
     expect(await endLapsedAgentRuns(host, { leaseMs: LEASE_MS })).toBe(1)
 
     expect((await read("run-lapsed")).status).toBe("cancelled")
-    expect(await thread()).toEqual(["step-1", "message-steer", "step-2"])
+    expect(await thread()).toEqual([
+      "step-1: Looking.",
+      "message-steer: Only the west.",
+      "step-2: The west is up.",
+    ])
     expect(
       await storage.agents.inbox.list({ projectId: PROJECT_ID, threadId: "thread-run-lapsed" })
     ).toEqual([])

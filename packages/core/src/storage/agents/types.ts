@@ -677,12 +677,17 @@ export interface ConfirmAgentRunExecutionOwnershipInput {
   readonly leaseExpiresAt: Date
 }
 
+/** What one step of a run adds to its conversation: the messages read right before it, and it. */
+export interface AgentRunStepWork {
+  readonly step: number
+  readonly messages: readonly AppendAgentMessageInput[]
+}
+
 export interface SaveAgentRunWorkInput {
   readonly id: string
   readonly projectId: string
   readonly executionToken: string
-  /** Everything the run did so far, as the messages it would finish with. */
-  readonly messages: readonly AppendAgentMessageInput[]
+  readonly steps: readonly AgentRunStepWork[]
 }
 
 export interface RequestAgentRunCancelInput {
@@ -960,12 +965,13 @@ export interface AgentRunStore {
    */
   confirmExecutionOwnership(input: ConfirmAgentRunExecutionOwnershipInput): Promise<AgentRunRecord>
   /**
-   * Keep what a running run did so far, replacing what it kept before, for whoever ends it when its
-   * runner no longer can. Fenced by token. No thread reads it, and `finish` drops it.
+   * Keep steps of a running run, each in place of what it kept of that step before, for whoever
+   * ends it when its runner no longer can. Fenced by token. No thread reads them, and `finish`
+   * drops them.
    */
   saveWork(input: SaveAgentRunWorkInput): Promise<void>
-  /** What a running run last kept, whichever execution saved it; empty when none was. */
-  getWork(params: { projectId: string; id: string }): Promise<readonly AppendAgentMessageInput[]>
+  /** The steps a running run kept, in order, whichever execution saved them. */
+  getWork(params: { projectId: string; id: string }): Promise<readonly AgentRunStepWork[]>
   /**
    * Record that a running run was asked to stop, keeping the first time it was. A run in any other
    * state is returned as it is: a queued one is cancelled with `finishQueued`.

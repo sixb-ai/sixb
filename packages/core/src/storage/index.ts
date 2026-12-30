@@ -141,6 +141,7 @@ export type {
   AgentRunKind,
   AgentRunRecord,
   AgentRunStatus,
+  AgentRunStepWork,
   AgentRunStore,
   AgentStorage,
   AgentStorageErrorCode,

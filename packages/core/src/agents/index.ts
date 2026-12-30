@@ -325,6 +325,7 @@ export type {
   AgentTurnHistory,
 } from "./run-turn"
 export { readAgentTurnHistory } from "./run-turn"
+export { joinRunWork } from "./run-work"
 export type {
   AgentDefinitions,
   AgentDefinitionsInput,

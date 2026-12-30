@@ -348,12 +348,17 @@ describe("a runner outside the worker", () => {
     const { threadId } = session.run
     await session.saveWork([
       {
-        id: "msg_work",
-        projectId,
-        threadId,
-        runId,
-        role: "assistant",
-        parts: [{ type: "text", text: "The first report is in order." }],
+        step: 0,
+        messages: [
+          {
+            id: "msg_work",
+            projectId,
+            threadId,
+            runId,
+            role: "assistant",
+            parts: [{ type: "text", text: "The first report is in order." }],
+          },
+        ],
       },
     ])
 

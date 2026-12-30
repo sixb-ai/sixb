@@ -5,7 +5,9 @@ import type { ModelMessage } from "../models/messages"
 import {
   AGENT_RUN_FAILURE_CODES,
   type AgentRunRecord,
+  type AgentRunStepWork,
   type AgentThreadPlace,
+  type AppendAgentMessageInput,
 } from "../storage/agents"
 import { agentRunClaimExecutionToken, createAgentRunExecutionToken } from "./ids"
 import { AGENT_INLINE_IMAGE_LIMITS } from "./inline-images"
@@ -78,16 +80,19 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   context: (session) => session.context(),
   checkpoint: (session, [input]) =>
     session.checkpoint(input as Parameters<AgentRunSession["checkpoint"]>[0]),
-  saveWork: (session, [messages]) =>
+  saveWork: (session, [steps]) =>
     session.saveWork(
-      ownMessages(session.run, messages as Parameters<AgentRunSession["saveWork"]>[0])
+      (steps as readonly AgentRunStepWork[]).map(({ step, messages }) => ({
+        step,
+        messages: ownMessages(session.run, messages),
+      }))
     ),
   // Its runner token reaches nothing once the run ended: the server announces the end.
   finish: (session, [outcome, messages]) =>
     finishAndAnnounce(
       session,
       outcome as Parameters<AgentRunSession["finish"]>[0],
-      ownMessages(session.run, (messages ?? []) as Parameters<AgentRunSession["saveWork"]>[0])
+      ownMessages(session.run, (messages ?? []) as readonly AppendAgentMessageInput[])
     ),
   assertOwned: (session) => session.assertOwned(),
   renewLease: (session, [leaseExpiresAt]) => renew(session, capLease(leaseExpiresAt as string)),
@@ -463,8 +468,8 @@ async function renew(
  */
 function ownMessages(
   run: AgentRunRecord,
-  messages: Parameters<AgentRunSession["saveWork"]>[0]
-): Parameters<AgentRunSession["saveWork"]>[0] {
+  messages: readonly AppendAgentMessageInput[]
+): readonly AppendAgentMessageInput[] {
   return messages.map(({ authorPrincipal: _author, ...message }) => ({
     ...message,
     parts: message.parts.map(withSavedOutputChecked),

@@ -11,7 +11,6 @@ import type { SandboxNetworkPolicy } from "@sixb/core/sandboxes"
 import type {
   AgentRunRecord,
   AgentThreadRecord,
-  AppendAgentMessageInput,
   ExecutionRecord,
   SubagentRunRecord,
 } from "@sixb/core/storage"
@@ -28,9 +27,10 @@ import {
   createSubagentEnvironment,
   type OpenRunSandbox,
 } from "./run-environment"
-import { agentRunFailureDetails, recordFate, workKeeper } from "./run-fate"
+import { agentRunFailureDetails, recordFate } from "./run-fate"
 import { type RunSandbox, threadContextDirectory, withContextDirectory } from "./run-sandbox"
 import { runSubagent } from "./run-subagent"
+import { RunWork } from "./run-work"
 import { SubagentInbox } from "./subagent-inbox"
 import { type AgentTurnRuntime, createAgentTurnRuntime } from "./turn-runtime"
 import type { AgentExecutionContext, AgentRunSettings } from "./types"
@@ -228,8 +228,7 @@ export class ChildRunner {
     let environment: AgentExecutionEnvironment | null = null
     let runtime: AgentTurnRuntime | null = null
     let releaseLease: (() => void) | undefined
-    let work: readonly AppendAgentMessageInput[] | undefined
-    const keepWork = workKeeper(session)
+    const work = new RunWork(session)
 
     try {
       releaseLease = await parent.holdLease(session)
@@ -281,10 +280,7 @@ export class ChildRunner {
         session,
         thread,
         runtime,
-        onWork: (messages) => {
-          work = messages
-          keepWork(messages)
-        },
+        work,
         runFiles: environment.runFiles,
       })
     } catch (error) {
@@ -312,7 +308,7 @@ export class ChildRunner {
         session,
         aborted ? "cancelled" : "failed",
         interrupted ? interruptedError(run) : error,
-        work
+        work.messages
       )
       if (finalized) {
         if (finalized.run.status === "failed") {

@@ -210,7 +210,7 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
         throw error
       }
     },
-    saveWork: (messages) => call("saveWork", [messages]),
+    saveWork: (steps) => call("saveWork", [steps]),
     async finish(outcome, messages) {
       // What it streamed goes first; the server announces the end it records.
       const finished = await live.before((events) =>

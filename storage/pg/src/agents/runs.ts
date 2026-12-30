@@ -20,9 +20,9 @@ import { serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
   AGENT_RUN_FAILURE_CODES,
   type AgentRunRecord,
+  type AgentRunStepWork,
   type AgentRunStore,
   AgentStorageError,
-  type AppendAgentMessageInput,
   type ConfirmAgentRunExecutionOwnershipInput,
   type ConversationAgentRunRecord,
   type CreateAgentRunInput,
@@ -374,23 +374,23 @@ export class PgAgentRunStore implements AgentRunStore {
         )
       }
 
-      await tx`
-        INSERT INTO agent_run_work (project_id, run_id, messages)
-        VALUES (${input.projectId}, ${input.id}, ${serializeAgentRunWork(input.messages)})
-        ON CONFLICT (project_id, run_id) DO UPDATE SET messages = EXCLUDED.messages
-      `
+      for (const { step, messages } of input.steps) {
+        await tx`
+          INSERT INTO agent_run_work (project_id, run_id, step, messages)
+          VALUES (${input.projectId}, ${input.id}, ${step}, ${serializeAgentRunWork(messages)})
+          ON CONFLICT (project_id, run_id, step) DO UPDATE SET messages = EXCLUDED.messages
+        `
+      }
     })
   }
 
-  async getWork(params: {
-    projectId: string
-    id: string
-  }): Promise<readonly AppendAgentMessageInput[]> {
-    const [row] = await this.sql<{ messages: string }[]>`
-      SELECT messages FROM agent_run_work
+  async getWork(params: { projectId: string; id: string }): Promise<readonly AgentRunStepWork[]> {
+    const rows = await this.sql<{ step: number; messages: string }[]>`
+      SELECT step, messages FROM agent_run_work
       WHERE project_id = ${params.projectId} AND run_id = ${params.id}
+      ORDER BY step
     `
-    return row ? parseAgentRunWork(row.messages) : []
+    return rows.map(({ step, messages }) => ({ step, messages: parseAgentRunWork(messages) }))
   }
 
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {
