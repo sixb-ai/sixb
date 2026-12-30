@@ -30,6 +30,7 @@ import type { PartLink } from "../../part-link"
 import type { ArtifactVersion } from "../../queries"
 import type { ArtifactThemeAttributes } from "../../theme"
 import { useArtifactView } from "../../view-context"
+import { addressedItem, type CanvasAddress, useCanvasAddress } from "./address"
 import { CANVAS_EDGE_TYPES } from "./arrows"
 import { LiveBoardsProvider, useLiveSet } from "./board"
 import type { CommentPick } from "./board-editor"
@@ -43,8 +44,7 @@ import { CanvasEditingProvider, type CanvasItemEditing } from "./editing"
 import { BoardFocus, followedArrow } from "./focus"
 import { holdPagesWhileHandled, useBoardGestures } from "./gestures"
 import { CANVAS_NODE_TYPES, NAME_SCALE, zoomMarks } from "./items"
-import { Arrival } from "./link"
-import { PresenceLayer } from "./presence"
+import { PresenceLayer, SelectedFrames } from "./presence"
 import { boardPreviewUrl, useBoardPreviews } from "./previews"
 
 /**
@@ -58,8 +58,9 @@ const FRAMED_PADDING = { x: CANVAS_FIT_PADDING, top: "84px", bottom: CANVAS_FIT_
  * controls in a corner. Boards and embeds run live once the view shows them large enough, and a
  * running board's page is the reader's to use in place while they read; double-click a board,
  * press Enter on it, or press its Open to open it over the canvas. It opens zoomed to the item an
- * address named, outlined for a moment, else fitted to everything. Given an editor, its items are
- * selected, moved, resized, connected, and typed into, with a toolbar to add more.
+ * address names, selected, else fitted to everything, and the address follows what the reader
+ * selects and opens. Given an editor, its items are moved, resized, connected, and typed into, with
+ * a toolbar to add more.
  */
 export default memo(function CanvasBoard({
   canvas,
@@ -69,6 +70,7 @@ export default memo(function CanvasBoard({
   boardMode = mode,
   focus,
   openFocus = false,
+  onShown,
   linkTo,
   edit,
   live,
@@ -86,10 +88,12 @@ export default memo(function CanvasBoard({
   readonly mode: "light" | "dark"
   /** The mode the boards draw in, and are pictured in: the one theme.json pins, else the app's. */
   readonly boardMode?: "light" | "dark"
-  /** An item to open on, as `artifact:…#id` names one. */
+  /** The item the address names, as `artifact:…#id` does: shown and selected. */
   readonly focus?: string
   /** Opens that item over the canvas, when it is a board. */
   readonly openFocus?: boolean
+  /** Hears what the reader selects or opens, for the address to name it. */
+  readonly onShown?: (shown: CanvasAddress) => void
   /** The link to one of its items, or to a board opened over it; absent for a reader with none. */
   readonly linkTo?: PartLink
   /** Edits the canvas; without it, it is read. */
@@ -112,6 +116,7 @@ export default memo(function CanvasBoard({
         {...(version ? { version } : {})}
         {...(focus ? { focus } : {})}
         openFocus={openFocus}
+        {...(onShown ? { onShown } : {})}
         {...(linkTo ? { linkTo } : {})}
         {...(edit ? { edit } : {})}
         {...(live ? { liveArtifact: live } : {})}
@@ -129,6 +134,7 @@ function Board({
   boardMode,
   focus,
   openFocus,
+  onShown,
   linkTo,
   edit,
   liveArtifact,
@@ -141,6 +147,7 @@ function Board({
   readonly boardMode: "light" | "dark"
   readonly focus?: string
   readonly openFocus: boolean
+  readonly onShown?: (shown: CanvasAddress) => void
   readonly linkTo?: PartLink
   readonly edit?: CanvasEditor
   readonly liveArtifact?: LiveArtifact
@@ -173,18 +180,13 @@ function Board({
   )
   const running = useLiveSet(places)
 
-  // A board an address opens shows over the canvas, which sits behind it zoomed to it.
+  // The item the address names as the canvas opens. A board it opens shows over the canvas, which
+  // sits behind it zoomed to it.
+  const [initial] = useState(() => addressedItem(canvas, focus))
   const [opened, setOpened] = useState<string | null>(() =>
-    openFocus && focus && boards.some((board) => board.id === focus) ? focus : null
+    openFocus && initial?.type === "board" ? initial.id : null
   )
   const { fitView } = useReactFlow()
-  const close = useCallback(() => {
-    const id = opened
-    setOpened(null)
-    if (!id) return
-
-    void fitView({ nodes: [{ id }], padding: CANVAS_FIT_PADDING, maxZoom: 1, duration: 220 })
-  }, [opened, fitView])
   // An opened board's picture, at its own size, under its page until the page is ready.
   const pictureOf = useCallback(
     (id: string) =>
@@ -192,7 +194,39 @@ function Board({
     [version, previews, boardMode]
   )
 
-  const board = useBoardEditing(canvas, edit, version ? setOpened : undefined)
+  const board = useBoardEditing(canvas, edit, version ? setOpened : undefined, initial?.id)
+  const { selection, select } = board
+  // Back on the canvas, the board just read is the one selected.
+  const close = useCallback(() => {
+    const id = opened
+    setOpened(null)
+    if (!id) return
+
+    select([id])
+    void fitView({ nodes: [{ id }], padding: CANVAS_FIT_PADDING, maxZoom: 1, duration: 220 })
+  }, [opened, select, fitView])
+
+  // The address names the board opened, or the one item selected.
+  const only = selection.size === 1 ? addressedItem(canvas, [...selection][0])?.id : undefined
+  const part = opened ?? only
+  useCanvasAddress({
+    address: { ...(focus ? { part: focus } : {}), open: openFocus },
+    shown: { ...(part ? { part } : {}), open: opened !== null },
+    ...(onShown ? { onShown } : {}),
+    onAddress: ({ part, open }) => {
+      const item = addressedItem(canvas, part)
+      select(item ? [item.id] : [])
+      setOpened(open && item?.type === "board" ? item.id : null)
+      if (item) {
+        void fitView({
+          nodes: [{ id: item.id }],
+          padding: FRAMED_PADDING,
+          maxZoom: 1,
+          duration: 260,
+        })
+      }
+    },
+  })
   const resizeBoard = useResizeBoard(board.editing ? board.items : null)
   // What edits a board's elements in place: the live canvas, while the reader edits it.
   const editBoard = edit?.live?.editBoard
@@ -317,6 +351,7 @@ function Board({
                 "canvas"
               )
             },
+            onClick: undefined,
             onPaneClick: () => cancelDraft(),
           }
         : {},
@@ -389,16 +424,49 @@ function Board({
       onNodeDoubleClick: (_: unknown, node: Node) => {
         if (node.type === "board") open?.(node.id)
       },
+      // Not React Flow's own click on a node: given one, every item would take the pointer, and a
+      // note is read where it lies.
+      onClick: (event: MouseEvent) => {
+        const target = event.target as Element
+        const id = target.closest(SELECTED_AS_READ)?.getAttribute("data-id")
+        if (id && !target.closest("button")) select([id])
+      },
     }),
-    [open]
+    [open, select]
   )
+  // A press beside the items, or into the page of a board other than the one selected, lets go of
+  // what is selected. A page takes its presses itself: the window losing the focus to it says so.
+  // Nothing says the focus went on from one page to another, so it is looked at while in a page.
+  const deselect = useCallback(() => {
+    if (selection.size > 0) select([])
+  }, [selection, select])
+  useEffect(() => {
+    if (selection.size === 0) return
+    let looking: ReturnType<typeof setInterval> | undefined
+    const look = () => {
+      const frame = board.root.current?.ownerDocument.activeElement
+      if (!(frame instanceof HTMLIFrameElement) || !board.root.current?.contains(frame)) return
+      const id = frame.closest(".react-flow__node")?.getAttribute("data-id")
+      if (id && !selection.has(id)) select([])
+    }
+    const onBlur = () => {
+      look()
+      clearInterval(looking)
+      looking = setInterval(look, PAGE_FOCUS_MS)
+    }
+    const onFocus = () => clearInterval(looking)
+    window.addEventListener("blur", onBlur)
+    window.addEventListener("focus", onFocus)
+    return () => {
+      clearInterval(looking)
+      window.removeEventListener("blur", onBlur)
+      window.removeEventListener("focus", onFocus)
+    }
+  }, [selection, select, board.root])
 
   // An item with a box opens filling the view; an arrow or a text opens the whole canvas. The
   // options stay the same object as the canvas changes: React Flow takes in each new one.
-  const framed = useMemo(() => {
-    const item = focus ? canvas.items.find((candidate) => candidate.id === focus) : undefined
-    return item && item.type !== "arrow" && item.type !== "text" ? item.id : undefined
-  }, [canvas, focus])
+  const framed = initial?.id
   const fitOptions = useMemo<FitViewOptions>(
     () => ({
       maxZoom: 1,
@@ -408,8 +476,6 @@ function Board({
     }),
     [framed]
   )
-  // The item an address names is outlined as the canvas opens on it, among its neighbours.
-  const [arrived, setArrived] = useState(opened ? null : (framed ?? null))
 
   return (
     <div
@@ -442,6 +508,7 @@ function Board({
           board.onKeyDown(event)
           return
         }
+        if (event.key === "Escape" && !opened) deselect()
         // Enter on a board, as the keyboard reaches it, opens it.
         if (event.key !== "Enter" || !live.open) return
         const id = target.closest(".react-flow__node")?.getAttribute("data-id")
@@ -473,15 +540,16 @@ function Board({
               // A double-click opens a board, or types into an item while editing: it never zooms.
               zoomOnDoubleClick={false}
               panOnDrag
+              onPaneClick={deselect}
               {...(board.editing ? board.flow : reading)}
               {...(pans ? HAND : {})}
               {...placing}
               proOptions={{ hideAttribution: true }}
             >
               <CanvasControls padding={CANVAS_FIT_PADDING} />
-              {arrived ? <Arrival id={arrived} onEnd={() => setArrived(null)} /> : null}
+              {arranged ? null : <SelectedFrames ids={selection} />}
               {liveArtifact ? <PresenceLayer live={liveArtifact} /> : null}
-              {board.editing ? board.toolbar : null}
+              {board.editing && !hand ? board.toolbar : null}
               <CanvasDock
                 tool={commenting.commenting ? null : tool}
                 onTool={pickTool}
@@ -622,7 +690,18 @@ function useResizeBoard(items: CanvasItemEditing | null): ((id: string, box: Box
 const PANEL_BESIDE_WIDTH = 768
 
 /** The hand pans wherever it is pressed: nothing is selected or moved. */
-const HAND = { nodesDraggable: false, nodesConnectable: false, elementsSelectable: false }
+const HAND = {
+  nodesDraggable: false,
+  nodesConnectable: false,
+  elementsSelectable: false,
+  onClick: undefined,
+}
+
+/** How often the canvas looks at which board's page has the focus, while one has. */
+const PAGE_FOCUS_MS = 200
+
+/** What a press selects on a canvas that is read: a board, or a section by its heading. */
+const SELECTED_AS_READ = ".react-flow__node-board, .react-flow__node-section"
 
 /** Whether the reader points with a finger: a touch screen's drag, which is how it pans. */
 function underAFinger(): boolean {

@@ -860,9 +860,11 @@ order, and Esc goes back to the canvas. In an opened board, a button or a `#` li
 the label of an arrow leaving it opens the board the arrow points to.
 
 To link to one board or section, press the link button by its name. The link opens the canvas zoomed
-to it, and outlines it for a moment. Copied from an opened board, it opens that board full screen.
-The link follows the item when it is moved or renamed; once the item is deleted, the whole canvas
-opens.
+to it, with it selected. Copied from an opened board, it opens that board full screen. The link
+follows the item when it is moved or renamed; once the item is deleted, the whole canvas opens.
+
+The page's address follows too: it names the board or section you select, or the board you open. A
+click beside it, or Esc, lets go of it, and the address is the whole canvas's again.
 
 A running board is a page the reader uses in place, without opening it:
 

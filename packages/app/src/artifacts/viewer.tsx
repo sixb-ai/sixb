@@ -30,6 +30,7 @@ import {
   versionFileSource,
 } from "./queries"
 import { ArtifactReferencesProvider } from "./references/references"
+import type { CanvasAddress } from "./renderers/canvas/address"
 import { CanvasRenderer } from "./renderers/canvas/renderer"
 import { DesignedDocumentRenderer, isDesignedDocument } from "./renderers/designed-document"
 import { FileRenderer } from "./renderers/file"
@@ -268,6 +269,15 @@ function ArtifactView({
                 latestVersion={detail.artifact.latestVersion}
                 part={target.part}
                 open={target.open === true}
+                onShown={({ part, open }) =>
+                  onTargetChange({
+                    type: "artifact",
+                    artifactId: target.artifactId,
+                    ...(target.version === undefined ? {} : { version: target.version }),
+                    ...(part ? { part } : {}),
+                    ...(open ? { open } : {}),
+                  })
+                }
               />
             </div>
           </ArtifactViewProvider>
@@ -332,16 +342,15 @@ function isGone(error: unknown): boolean {
 /**
  * A renderer holds the reader's place in what it shows, so another artifact or version starts
  * afresh, and so does another part of a sheet or deck, which opens at its part. A document
- * scrolls to its part in place.
+ * scrolls to its part in place, and a canvas moves to it, naming in the address what is selected.
  */
 function bodyKey(
   version: ArtifactVersion,
   kind: ArtifactKindName,
-  { part = "", open }: Pick<ArtifactTarget, "part" | "open">
+  { part = "" }: Pick<ArtifactTarget, "part">
 ): string {
   const at = `${version.artifactId}@${versionAddress(version).ref}`
-  if (kind === "document") return at
-  return open ? `${at}#${part}, open` : `${at}#${part}`
+  return kind === "document" || kind === "canvas" ? at : `${at}#${part}`
 }
 
 /** The kind's renderer for one version. */
@@ -351,6 +360,7 @@ function ArtifactBody({
   latestVersion,
   part,
   open,
+  onShown,
 }: {
   readonly version: ArtifactVersion
   readonly kind: ArtifactKindName
@@ -358,6 +368,8 @@ function ArtifactBody({
   readonly part?: string
   /** Shows the board `part` names full screen. */
   readonly open: boolean
+  /** Hears what the reader selects or opens on a canvas, for the address to name it. */
+  readonly onShown: (shown: CanvasAddress) => void
 }) {
   const messages = useArtifactMessages()
   switch (kind) {
@@ -374,7 +386,14 @@ function ArtifactBody({
     case "page":
       return <PageRenderer version={version} />
     case "canvas":
-      return <CanvasRenderer version={version} {...(part ? { part } : {})} open={open} />
+      return (
+        <CanvasRenderer
+          version={version}
+          {...(part ? { part } : {})}
+          open={open}
+          onShown={onShown}
+        />
+      )
     case "video":
       return <VideoRenderer version={version} {...(part ? { part } : {})} />
     case "file": {

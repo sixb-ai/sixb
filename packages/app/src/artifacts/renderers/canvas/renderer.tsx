@@ -1,6 +1,15 @@
 import { type Canvas, CANVAS_FILE, parseCanvas } from "@sixb/core/artifacts"
 import { useOptionalTheme } from "@sixb/ui/hooks"
-import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { useArtifactEditing, useReportDraft } from "../../edit-session"
 import { type History, recordChange, redoChange, startHistory, undoChange } from "../../history"
 import { type LiveCanvas, liveCanvasOf } from "../../live/canvas"
@@ -13,6 +22,7 @@ import { type ArtifactVersion, useFileText, versionFileSource } from "../../quer
 import { useArtifactThemeAttributes } from "../../theme"
 import { ViewerLoading } from "../loading"
 import { ViewerNotice } from "../notice"
+import type { CanvasAddress } from "./address"
 import { canvasFiles } from "./draft"
 import type { CanvasEditor } from "./edit-mode"
 import { boardPreviewSize, boardPreviewUrl, useBoardPreviews } from "./previews"
@@ -96,7 +106,8 @@ export function useCanvasPreview(
 
 /**
  * A canvas artifact: its surface in the app's theme, its boards in the app's or their own, zoomed
- * to the item an address names, or with `open`, that board full screen.
+ * to the item an address names, or with `open`, that board full screen. The address follows what
+ * the reader selects and opens through `onShown`.
  * Held live by the viewer, it is drawn from its live document once that holds it, everyone's
  * changes as they make them, and edited there; else from the version's `canvas.json`, edited as
  * a draft the header saves.
@@ -105,16 +116,22 @@ export function CanvasRenderer({
   version,
   part,
   open = false,
+  onShown,
 }: {
   readonly version: ArtifactVersion
   readonly part?: string
   readonly open?: boolean
+  readonly onShown?: (shown: CanvasAddress) => void
 }) {
   const messages = useArtifactMessages()
   const theme = useArtifactThemeAttributes(version)
   const mode = useAppMode()
   const boardMode = useBoardMode(version)
   const linkTo = usePartLink(version)
+  // The same function throughout, so the canvas isn't drawn again with the page around it.
+  const showRef = useRef(onShown)
+  showRef.current = onShown
+  const show = useCallback((shown: CanvasAddress) => showRef.current?.(shown), [])
   const live = useViewerLiveArtifact()
   const liveState = useLiveArtifactState(live)
   const liveCanvas = live && liveState.synced && !liveState.left ? liveCanvasOf(live) : null
@@ -144,6 +161,7 @@ export function CanvasRenderer({
           theme={theme}
           {...(part ? { focus: part } : {})}
           openFocus={open}
+          onShown={show}
           {...(linkTo ? { linkTo } : {})}
         />
       </Suspense>
