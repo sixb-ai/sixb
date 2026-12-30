@@ -1,5 +1,5 @@
 import { getInvalidJsonValueReason, type JsonValue } from "../json"
-import type { LogFilter, LogPage, LogStorage, Storage } from "../storage"
+import type { LogCount, LogFilter, LogPage, LogStorage, Storage } from "../storage"
 import { startStorageSubscription } from "../storage/subscription"
 import { noopLoggerProvider } from "./console-logger"
 import { LogFollower } from "./follower"
@@ -13,14 +13,7 @@ import {
   DEFAULT_MAX_LOG_RECORD_BYTES,
 } from "./limits"
 import { type RunFailureLine, RunLogSession } from "./run-logger"
-import type {
-  LoggedRun,
-  LoggerProvider,
-  LogLevel,
-  LogRunRef,
-  SixbRunKind,
-  StoredLogLine,
-} from "./types"
+import type { LoggedRun, LoggerProvider, LogLevel, StoredLogLine } from "./types"
 import { LogWriter } from "./writer"
 
 export interface LogsPage {
@@ -29,28 +22,26 @@ export interface LogsPage {
   readonly hasMore: boolean
 }
 
-export interface LogsReadInput {
+export interface LogsReadInput extends LogFilter {
   readonly afterCursor?: string
   readonly limit?: number
-  readonly kinds?: readonly SixbRunKind[]
-  readonly levels?: readonly LogLevel[]
-  readonly run?: LogRunRef
 }
 
-export interface LogsTailInput {
+export interface LogsTailInput extends LogFilter {
   readonly beforeCursor?: string
   readonly limit?: number
-  readonly kinds?: readonly SixbRunKind[]
-  readonly levels?: readonly LogLevel[]
-  readonly run?: LogRunRef
 }
 
-export interface LogsSubscribeInput {
-  readonly from?: "latest" | "earliest"
+export interface LogsCountInput extends LogFilter {
+  readonly from: Date
+  readonly to: Date
+  readonly everyMs: number
+}
+
+export interface LogsSubscribeInput extends Omit<LogFilter, "from" | "to"> {
+  /** Where to start without a cursor. Defaults to the end. */
+  readonly start?: "latest" | "earliest"
   readonly afterCursor?: string
-  readonly kinds?: readonly SixbRunKind[]
-  readonly levels?: readonly LogLevel[]
-  readonly run?: LogRunRef
   /** Lines were trimmed before they were delivered. Delivery continues with the oldest left. */
   readonly onTrimmed?: () => void
 }
@@ -214,6 +205,20 @@ export class LoggingService {
     })
   }
 
+  /** How many lines match in each span of time, by level, oldest first. */
+  async count(input: LogsCountInput): Promise<readonly LogCount[]> {
+    const { from, to, everyMs } = input
+    if (!this.logs) return []
+
+    return this.logs.count({
+      projectId: this.projectId,
+      ...logFilter(input),
+      from,
+      to,
+      everyMs,
+    })
+  }
+
   /** Where the logs end: what a reader that starts now goes on from. */
   async latestCursor(): Promise<string | undefined> {
     return this.logs?.end({ projectId: this.projectId })
@@ -236,7 +241,7 @@ export class LoggingService {
         limit: SUBSCRIPTION_PAGE_LINES,
       })
 
-    const fromEnd = input.afterCursor === undefined && input.from !== "earliest"
+    const fromEnd = input.afterCursor === undefined && input.start !== "earliest"
     const first: LogPage = fromEnd
       ? { lines: [], cursor: await logs.end({ projectId }), hasMore: false }
       : await read(input.afterCursor)
@@ -329,11 +334,14 @@ function nonNegativeInteger(value: number, path: string): number {
   return value
 }
 
-/** An empty list of kinds or levels asks for all of them. */
-function logFilter({ kinds, levels, run }: LogFilter): LogFilter {
+/** An empty list of kinds or levels asks for all of them, and an empty search for anything. */
+function logFilter({ kinds, levels, run, search, from, to }: LogFilter): LogFilter {
   return {
     ...(kinds && kinds.length > 0 ? { kinds } : {}),
     ...(levels && levels.length > 0 ? { levels } : {}),
     ...(run ? { run } : {}),
+    ...(search ? { search } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
   }
 }

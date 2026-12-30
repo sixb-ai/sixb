@@ -1007,6 +1007,8 @@ export type { RecordRunJoinInput, RequestedRun, RunJoinRecord, RunJoinStorage } 
 export type { RunSpan, RunSpanStatus } from "./run-listing"
 export type {
   AppendLogsInput,
+  CountLogsInput,
+  LogCount,
   LogCursor,
   LogFilter,
   LogPage,

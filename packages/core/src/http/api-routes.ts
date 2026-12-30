@@ -921,6 +921,13 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: false,
   },
+  {
+    operationId: "getLogDay",
+    method: "GET",
+    path: "/api/logs/day",
+    accessToken: true,
+    agentApi: false,
+  },
   // A browser records its own activity, signed in or through a shared link. Access tokens never
   // do: a script is not a visit.
   {

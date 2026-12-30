@@ -288,6 +288,9 @@ import type {
   GetLatestTelemetryData,
   GetLatestTelemetryErrors,
   GetLatestTelemetryResponses,
+  GetLogDayData,
+  GetLogDayErrors,
+  GetLogDayResponses,
   GetObjectByUniquePropertyData,
   GetObjectByUniquePropertyErrors,
   GetObjectByUniquePropertyResponses,
@@ -5364,6 +5367,23 @@ export const listEvents = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/events",
+    ...options,
+  })
+
+/**
+ * Count the last 24 hours of run logs
+ *
+ * By quarter of an hour and by level.
+ */
+export const getLogDay = <ThrowOnError extends boolean = false>(
+  options?: Options<GetLogDayData, ThrowOnError>
+) =>
+  (options?.client ?? client).get<GetLogDayResponses, GetLogDayErrors, ThrowOnError>({
+    security: [
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/logs/day",
     ...options,
   })
 

@@ -31727,13 +31727,79 @@ export type ListEventsResponses = {
 
 export type ListEventsResponse = ListEventsResponses[keyof ListEventsResponses]
 
+export type GetLogDayData = {
+  body?: never
+  path?: never
+  query?: {
+    kind?: "action" | "agent" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
+    /**
+     * Text a line holds, in any case: in its message, its fields, or the ids of its run, step and definition.
+     */
+    search?: string
+  }
+  url: "/api/logs/day"
+}
+
+export type GetLogDayErrors = {
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+}
+
+export type GetLogDayError = GetLogDayErrors[keyof GetLogDayErrors]
+
+export type GetLogDayResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    from: string
+    to: string
+    /**
+     * Oldest first. A quarter of an hour without a line of a level is left out.
+     */
+    counts: Array<{
+      /**
+       * When its quarter of an hour starts.
+       */
+      from: string
+      level: "debug" | "info" | "warn" | "error"
+      lines: number
+    }>
+  }
+}
+
+export type GetLogDayResponse = GetLogDayResponses[keyof GetLogDayResponses]
+
 export type ListLogsData = {
   body?: never
   path?: never
   query?: {
     kind?: "action" | "agent" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
     runId?: string
+    /**
+     * This level and those above it.
+     */
     level?: "debug" | "info" | "warn" | "error"
+    /**
+     * These levels only, comma-separated.
+     */
+    levels?: Array<"debug" | "info" | "warn" | "error">
+    /**
+     * Text a line holds, in any case: in its message, its fields, or the ids of its run, step and definition.
+     */
+    search?: string
+    /**
+     * Lines stored at this time or later.
+     */
+    from?: string
+    /**
+     * Lines stored before this time.
+     */
+    to?: string
     direction?: "forward" | "backward"
     afterCursor?: string
     beforeCursor?: string

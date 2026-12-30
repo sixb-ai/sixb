@@ -97,8 +97,62 @@ describe("GET /api/logs", () => {
     const denied = logRoutesWithAuthz(sixb, authzWithoutLogs())
     expect((await denied.handle(new Request("http://localhost/api/logs"))).status).toBe(403)
 
+    expect((await denied.handle(new Request("http://localhost/api/logs/day"))).status).toBe(403)
+
     const allowed = logRoutesWithAuthz(sixb, authzWithLogs())
     expect((await allowed.handle(new Request("http://localhost/api/logs"))).status).toBe(200)
+  })
+
+  test("reads the levels named, what a search finds, and a span of time", async () => {
+    await withServer(async ({ baseUrl, sixb }) => {
+      const run = { kind: "sync", id: "s1", definitionId: "stripe/invoices" } as const
+      await seed(sixb, run, "page 1", "info")
+      await seed(sixb, run, "page 2", "warn")
+      await seed(sixb, run, "page 3", "error")
+      const found = async (query: Record<string, string>) =>
+        (await readLogs(baseUrl, query)).lines.map(({ message }) => message)
+      const past = new Date(Date.now() - 60_000).toISOString()
+
+      expect(await found({ level: "warn" })).toEqual(["page 2", "page 3"])
+      expect(await found({ levels: "warn" })).toEqual(["page 2"])
+      expect(await found({ levels: "info,error" })).toEqual(["page 1", "page 3"])
+      expect(await found({ search: "PAGE 3" })).toEqual(["page 3"])
+      expect(await found({ search: "stripe", from: past })).toHaveLength(3)
+      expect(await found({ to: past })).toEqual([])
+      expect((await readLogs(baseUrl)).lines[0]?.context.run).toEqual(run)
+
+      for (const query of ["level=warn&levels=warn", "from=yesterday", "levels=fatal"]) {
+        expect((await fetch(`${baseUrl}/api/logs?${query}`)).status).toBe(422)
+      }
+    })
+  })
+
+  test("counts the last 24 hours by quarter of an hour and level", async () => {
+    await withServer(async ({ baseUrl, sixb }) => {
+      await seed(sixb, { kind: "sync", id: "s1" }, "page 1", "info")
+      await seed(sixb, { kind: "sync", id: "s1" }, "page 2", "error")
+      await seed(sixb, { kind: "workflow", id: "w1" }, "page 3", "info")
+      const day = async (query = "") => {
+        const response = await fetch(`${baseUrl}/api/logs/day${query}`)
+        return (await response.json()) as {
+          from: string
+          to: string
+          counts: { from: string; level: string; lines: number }[]
+        }
+      }
+
+      const { from, to, counts } = await day()
+      expect(Date.parse(to) - Date.parse(from)).toBe(24 * 60 * 60_000)
+      const last = new Date(Date.parse(to) - 15 * 60_000).toISOString()
+      expect(counts).toEqual([
+        { from: last, level: "error", lines: 1 },
+        { from: last, level: "info", lines: 2 },
+      ])
+
+      const lines = async (query: string) => (await day(query)).counts.map(({ lines }) => lines)
+      expect(await lines("?kind=workflow")).toEqual([1])
+      expect(await lines("?search=page%202")).toEqual([1])
+    })
   })
 
   test("uses a bounded default page and rejects invalid limits", async () => {
@@ -155,6 +209,7 @@ describe("/ws/logs", () => {
             type: "subscribe",
             run: { kind: "pipeline", id: "p1" },
             levels: ["info", "warn", "error"],
+            search: "KEPT",
           })
         )
         expect(await nextWsMessage(ws)).toMatchObject({ type: "subscribed" })
@@ -170,8 +225,9 @@ describe("/ws/logs", () => {
           lines: [
             line("p2", "other run", "error"),
             line("p1", "below floor", "debug"),
+            line("p1", "said otherwise", "info"),
             line("p1", "kept one", "info"),
-            line("p1", "kept two", "error"),
+            line("p1", "Kept two", "error"),
           ],
         })
 
@@ -180,7 +236,7 @@ describe("/ws/logs", () => {
         expect(frame.type).toBe("logs")
         expect((frame.logs as Array<{ message: string }>).map((line) => line.message)).toEqual([
           "kept one",
-          "kept two",
+          "Kept two",
         ])
       } finally {
         ws.close()

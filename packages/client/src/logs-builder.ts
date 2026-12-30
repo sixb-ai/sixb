@@ -14,7 +14,11 @@ import { createLogSocket, type LogSocketState } from "./logs-transport"
 export interface LogsFilterIR {
   readonly kinds?: readonly SixbRunKind[]
   readonly run?: LogRunRef
+  /** This level and those above it. */
   readonly level?: LogLevel
+  /** These levels only. Takes the place of `level`. */
+  readonly levels?: readonly LogLevel[]
+  readonly search?: string
 }
 
 export interface LogSubscribeOptions {
@@ -26,12 +30,18 @@ export interface LogSubscribeOptions {
   readonly onStateChange?: (state: LogSocketState) => void
 }
 
-export interface LogsReadOptions {
+/** Lines stored in a span of time: `from` is in it, `to` is not. */
+export interface LogsTimeOptions {
+  readonly from?: Date
+  readonly to?: Date
+}
+
+export interface LogsReadOptions extends LogsTimeOptions {
   readonly afterCursor?: string
   readonly limit?: number
 }
 
-export interface LogsTailOptions {
+export interface LogsTailOptions extends LogsTimeOptions {
   readonly beforeCursor?: string
   readonly limit?: number
 }
@@ -51,6 +61,13 @@ export interface SixbLogsClientOptions {
 export interface LogsBuilder {
   readonly ir: LogsFilterIR
   level(level: LogLevel): LogsBuilder
+  /** These levels only, where `level` takes those above it too. */
+  levels(...levels: readonly LogLevel[]): LogsBuilder
+  /**
+   * Lines that hold this text, in any case: in their message, their fields, or the ids of the run,
+   * the step and the definition that wrote them.
+   */
+  search(text: string): LogsBuilder
   subscribe(handler: (line: StoredLogLine) => void, options?: LogSubscribeOptions): () => void
   read(options?: LogsReadOptions): Promise<SixbLogsPage>
   tail(options?: LogsTailOptions): Promise<SixbLogsPage>
@@ -78,7 +95,15 @@ class LogsBuilderImpl implements RunScopedLogsBuilder {
   }
 
   level(level: LogLevel): LogsBuilder {
-    return this.withFilter({ level })
+    return this.withFilter({ level, levels: undefined })
+  }
+
+  levels(...levels: readonly LogLevel[]): LogsBuilder {
+    return this.withFilter({ level: undefined, levels })
+  }
+
+  search(text: string): LogsBuilder {
+    return this.withFilter({ search: text })
   }
 
   subscribe(handler: (line: StoredLogLine) => void, options?: LogSubscribeOptions): () => void {
@@ -96,7 +121,8 @@ class LogsBuilderImpl implements RunScopedLogsBuilder {
     const socket = createLogSocket({
       kinds: this.ir.kinds,
       run: this.ir.run,
-      levels: this.ir.level ? logLevelsAtOrAbove(this.ir.level) : undefined,
+      levels: this.ir.level ? logLevelsAtOrAbove(this.ir.level) : this.ir.levels,
+      search: this.ir.search,
       afterCursor: options?.afterCursor,
       reconnect: options?.reconnect,
       reconnectDelayMs: options?.reconnectDelayMs,
@@ -110,32 +136,25 @@ class LogsBuilderImpl implements RunScopedLogsBuilder {
   }
 
   async read(options?: LogsReadOptions): Promise<SixbLogsPage> {
-    return this.fetchPage({
-      direction: "forward",
-      afterCursor: options?.afterCursor,
-      limit: options?.limit,
-    })
+    return this.fetchPage({ ...options, direction: "forward" })
   }
 
   async tail(options?: LogsTailOptions): Promise<SixbLogsPage> {
-    return this.fetchPage({
-      direction: "backward",
-      beforeCursor: options?.beforeCursor,
-      limit: options?.limit,
-    })
+    return this.fetchPage({ ...options, direction: "backward" })
   }
 
-  private async fetchPage(input: {
-    readonly direction: "forward" | "backward"
-    readonly afterCursor?: string
-    readonly beforeCursor?: string
-    readonly limit?: number
-  }): Promise<SixbLogsPage> {
+  private async fetchPage(
+    input: LogsReadOptions & LogsTailOptions & { readonly direction: "forward" | "backward" }
+  ): Promise<SixbLogsPage> {
     const { data } = await listLogs({
       query: {
         kind: this.ir.run?.kind ?? this.ir.kinds?.[0],
         runId: this.ir.run?.id,
         level: this.ir.level,
+        levels: this.ir.levels && [...this.ir.levels],
+        search: this.ir.search || undefined,
+        from: input.from?.toISOString(),
+        to: input.to?.toISOString(),
         direction: input.direction,
         afterCursor: input.afterCursor,
         beforeCursor: input.beforeCursor,
@@ -169,6 +188,7 @@ export interface SixbLogsApi {
   all(options?: SixbLogsClientOptions): LogsBuilder
   syncs(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   pipelines(options?: SixbLogsClientOptions): RunScopedLogsBuilder
+  projections(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   workflows(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   actions(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   webhooks(options?: SixbLogsClientOptions): RunScopedLogsBuilder
@@ -178,6 +198,7 @@ export const logs: SixbLogsApi = {
   all: (options) => createBuilder({}, options),
   syncs: (options) => createBuilder({ kinds: ["sync"] }, options),
   pipelines: (options) => createBuilder({ kinds: ["pipeline"] }, options),
+  projections: (options) => createBuilder({ kinds: ["projection"] }, options),
   workflows: (options) => createBuilder({ kinds: ["workflow"] }, options),
   actions: (options) => createBuilder({ kinds: ["action"] }, options),
   webhooks: (options) => createBuilder({ kinds: ["webhook"] }, options),

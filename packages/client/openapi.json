@@ -91440,6 +91440,104 @@
         }
       }
     },
+    "/api/logs/day": {
+      "get": {
+        "summary": "Count the last 24 hours of run logs",
+        "description": "By quarter of an hour and by level.",
+        "tags": ["Logs"],
+        "operationId": "getLogDay",
+        "security": [
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["action", "agent", "pipeline", "projection", "sync", "webhook", "workflow"]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Text a line holds, in any case: in its message, its fields, or the ids of its run, step and definition."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "counts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string",
+                            "description": "When its quarter of an hour starts."
+                          },
+                          "level": {
+                            "type": "string",
+                            "enum": ["debug", "info", "warn", "error"]
+                          },
+                          "lines": {
+                            "type": "number"
+                          }
+                        },
+                        "required": ["from", "level", "lines"],
+                        "additionalProperties": false
+                      },
+                      "description": "Oldest first. A quarter of an hour without a line of a level is left out."
+                    }
+                  },
+                  "required": ["from", "to", "counts"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/logs": {
       "get": {
         "summary": "Read run logs",
@@ -91478,7 +91576,51 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["debug", "info", "warn", "error"]
+              "enum": ["debug", "info", "warn", "error"],
+              "description": "This level and those above it."
+            }
+          },
+          {
+            "name": "levels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["debug", "info", "warn", "error"]
+              },
+              "description": "These levels only, comma-separated."
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Text a line holds, in any case: in its message, its fields, or the ids of its run, step and definition."
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Lines stored at this time or later."
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Lines stored before this time."
             }
           },
           {

@@ -2,18 +2,24 @@ import type { Database, SQLQueryBindings } from "bun:sqlite"
 import {
   LOG_CURSORS,
   type LogBounds,
+  LogCounter,
   logLineRow,
   logPage,
   logPageStart,
+  LogSearch,
   parseLogLine,
 } from "@sixb/core/internal/storage"
 import type {
   AppendLogsInput,
+  CountLogsInput,
+  LogCount,
   LogCursor,
   LogFilter,
+  LogLevel,
   LogPage,
   LogStorage,
   ReadLogsInput,
+  StoredLogLine,
   TailLogsInput,
   TrimLogsInput,
 } from "@sixb/core/storage"
@@ -22,6 +28,13 @@ import type { SqliteStoreConnection } from "./transactions"
 interface StoredLineRow {
   readonly position: number
   readonly line: string
+}
+
+interface CountedLineRow {
+  readonly level: LogLevel
+  readonly logged_at: string
+  /** Read only for a search. */
+  readonly line: string | null
 }
 
 export class SqliteLogStorage implements LogStorage {
@@ -73,6 +86,22 @@ export class SqliteLogStorage implements LogStorage {
     return LOG_CURSORS.format(this.bounds(input.projectId).end)
   }
 
+  async count(input: CountLogsInput): Promise<readonly LogCount[]> {
+    const { conditions, values, finds } = matching(input)
+    const rows = this.db
+      .query(
+        `SELECT level, logged_at, ${input.search ? "line" : "NULL AS line"} FROM log_lines
+         WHERE ${conditions.join(" AND ")}`
+      )
+      .iterate(...values) as IterableIterator<CountedLineRow>
+
+    const counter = new LogCounter(input)
+    for (const { level, logged_at, line } of rows) {
+      if (line === null || finds(parseLogLine(line, 0))) counter.add(Date.parse(logged_at), level)
+    }
+    return counter.result()
+  }
+
   async trim(input: TrimLogsInput): Promise<number> {
     const before = new Date(Date.now() - input.maxAgeMs).toISOString()
 
@@ -114,32 +143,27 @@ export class SqliteLogStorage implements LogStorage {
       readonly position: number
       readonly order: "ASC" | "DESC"
     }
-  ) {
-    const { kinds, levels, run } = input
-    const conditions = ["project_id = ?", `position ${page.than} ?`]
-    const values: SQLQueryBindings[] = [input.projectId, page.position]
-    if (run) {
-      conditions.push("run_id = ?", "run_kind = ?")
-      values.push(run.id, run.kind)
-    }
-    if (kinds) {
-      conditions.push(`run_kind IN (${kinds.map(() => "?").join(", ")})`)
-      values.push(...kinds)
-    }
-    if (levels) {
-      conditions.push(`level IN (${levels.map(() => "?").join(", ")})`)
-      values.push(...levels)
-    }
+  ): readonly StoredLogLine[] {
+    const { conditions, values, finds } = matching(input)
+    const statement = this.db.prepare(
+      `SELECT position, line FROM log_lines
+       WHERE ${conditions.join(" AND ")} AND position ${page.than} ?
+       ORDER BY position ${page.order}`
+    )
 
-    const rows = this.db
-      .query(
-        `SELECT position, line FROM log_lines
-         WHERE ${conditions.join(" AND ")}
-         ORDER BY position ${page.order}
-         LIMIT ?`
-      )
-      .all(...values, input.limit + 1) as StoredLineRow[]
-    return rows.map(({ position, line }) => parseLogLine(line, position))
+    const lines: StoredLogLine[] = []
+    try {
+      const rows = statement.iterate(...values, page.position) as IterableIterator<StoredLineRow>
+      for (const { position, line: stored } of rows) {
+        const line = parseLogLine(stored, position)
+        if (finds(line)) lines.push(line)
+        if (lines.length > input.limit) break
+      }
+    } finally {
+      // A statement left halfway keeps its snapshot, and the write-ahead log with it.
+      statement.finalize()
+    }
+    return lines
   }
 
   private bounds(projectId: string): LogBounds {
@@ -153,4 +177,30 @@ export class SqliteLogStorage implements LogStorage {
     const trimmed = row.trimmed ?? 0
     return { trimmed, end: row.last ?? trimmed }
   }
+}
+
+/** The rows that may match a filter, and whether the line one holds does. */
+function matching(input: LogFilter & { readonly projectId: string }): {
+  readonly conditions: readonly string[]
+  readonly values: readonly SQLQueryBindings[]
+  readonly finds: (line: StoredLogLine) => boolean
+} {
+  const conditions = ["project_id = ?"]
+  const values: SQLQueryBindings[] = [input.projectId]
+  const add = (condition: string, ...bound: SQLQueryBindings[]) => {
+    conditions.push(condition)
+    values.push(...bound)
+  }
+
+  const { kinds, levels, run, from, to } = input
+  if (run) add("run_id = ? AND run_kind = ?", run.id, run.kind)
+  if (kinds) add(`run_kind IN (${kinds.map(() => "?").join(", ")})`, ...kinds)
+  if (levels) add(`level IN (${levels.map(() => "?").join(", ")})`, ...levels)
+  if (from) add("logged_at >= ?", from.toISOString())
+  if (to) add("logged_at < ?", to.toISOString())
+
+  const search = input.search ? new LogSearch(input.search) : undefined
+  if (search?.stored) add("instr(lower(line), ?) > 0", search.stored)
+
+  return { conditions, values, finds: (line) => !search || search.finds(line) }
 }

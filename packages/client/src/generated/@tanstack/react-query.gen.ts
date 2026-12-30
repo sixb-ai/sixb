@@ -104,6 +104,7 @@ import {
   getDatasetVersionLineage,
   getLakeHealth,
   getLatestTelemetry,
+  getLogDay,
   getObject,
   getObjectByUniqueProperty,
   getObjectFileContent,
@@ -539,6 +540,9 @@ import type {
   GetLatestTelemetryData,
   GetLatestTelemetryError,
   GetLatestTelemetryResponse,
+  GetLogDayData,
+  GetLogDayError,
+  GetLogDayResponse,
   GetObjectByUniquePropertyData,
   GetObjectByUniquePropertyError,
   GetObjectByUniquePropertyResponse,
@@ -7993,6 +7997,33 @@ export const listEventsOptions = (options?: Options<ListEventsData>) =>
       return data
     },
     queryKey: listEventsQueryKey(options),
+  })
+
+export const getLogDayQueryKey = (options?: Options<GetLogDayData>) =>
+  createQueryKey("getLogDay", options)
+
+/**
+ * Count the last 24 hours of run logs
+ *
+ * By quarter of an hour and by level.
+ */
+export const getLogDayOptions = (options?: Options<GetLogDayData>) =>
+  queryOptions<
+    GetLogDayResponse,
+    GetLogDayError,
+    GetLogDayResponse,
+    ReturnType<typeof getLogDayQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await getLogDay({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: getLogDayQueryKey(options),
   })
 
 export const listLogsQueryKey = (options?: Options<ListLogsData>) =>
