@@ -36,16 +36,28 @@ const connectorIconFiles: Readonly<Record<string, string>> = {
 
 /**
  * A connector's brand mark on a white tile, in both themes since several marks are black. Unknown
- * types get a plug.
+ * types get a plug. `sm` is the mark alone, for a line of text; it takes its tile in the dark.
  */
 export function ConnectorIcon({
   type,
   size = "md",
 }: {
   readonly type: string
-  readonly size?: "md" | "lg"
+  readonly size?: "sm" | "md" | "lg"
 }) {
   const file = Object.hasOwn(connectorIconFiles, type) ? connectorIconFiles[type] : undefined
+  if (size === "sm") {
+    return file ? (
+      <img
+        src={connectorIconSrc(file)}
+        alt=""
+        draggable={false}
+        className="size-4 shrink-0 object-contain dark:rounded-[4px] dark:bg-white dark:p-px"
+      />
+    ) : (
+      <Cable aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    )
+  }
   return (
     <span
       aria-hidden
@@ -57,7 +69,7 @@ export function ConnectorIcon({
     >
       {file ? (
         <img
-          src={`/__sixb/assets/connector-icons/${file}`}
+          src={connectorIconSrc(file)}
           alt=""
           draggable={false}
           className="size-[55%] object-contain"
@@ -67,6 +79,10 @@ export function ConnectorIcon({
       )}
     </span>
   )
+}
+
+function connectorIconSrc(file: string): string {
+  return `/__sixb/assets/connector-icons/${file}`
 }
 
 /** The schedule that starts something, on a row's second line. */

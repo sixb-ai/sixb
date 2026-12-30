@@ -94,6 +94,7 @@ export const en = {
     emptyTitle: "No syncs",
     emptyDescription: "Define one in syncs/ to copy a connector's data into a dataset.",
     rowsRead: "Rows read",
+    rows: "Rows",
     connector: "Connector",
     dataset: "Dataset",
     runWhat: "Sync runs",
@@ -389,6 +390,7 @@ export const fr: Translation<DataMessages> = {
     emptyDescription:
       "Définissez-en une dans syncs/ pour copier les données d’un connecteur dans un jeu de données.",
     rowsRead: "Lignes lues",
+    rows: "Lignes",
     connector: "Connecteur",
     dataset: "Jeu de données",
     runWhat: "Les synchronisations",

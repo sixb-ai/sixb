@@ -3,6 +3,7 @@ import { untranslatedMessages } from "@sixb/ui/lib/i18n"
 import { browserAppMessages } from "../src/locale"
 import { en, fr } from "../src/locale-messages"
 import { en as dataEn, fr as dataFr } from "../src/pages/console/data/messages"
+import { en as definitionsEn, fr as definitionsFr } from "../src/pages/console/definitions/messages"
 import { en as consoleEn, fr as consoleFr } from "../src/pages/console/messages"
 import {
   en as actionButtonEn,
@@ -28,6 +29,7 @@ test("translates every generated screen into French", () => {
   expect(untranslatedMessages(actionButtonEn, actionButtonFr)).toEqual([])
   expect(untranslatedMessages(lineageEn, lineageFr)).toEqual([])
   expect(untranslatedMessages(foldersEn, foldersFr)).toEqual([])
+  expect(untranslatedMessages(definitionsEn, definitionsFr)).toEqual([])
 })
 
 test("screens drawn before React follow the browser's languages", () => {

@@ -1,0 +1,92 @@
+import { describe, expect, test } from "bun:test"
+import {
+  DAY_MS,
+  dayPosition,
+  dayTicks,
+  type DefinitionDay,
+  definitionState,
+  mergeMarks,
+  type RunMark,
+} from "../src/pages/console/definitions/run-day"
+
+const at = (time: string) => `2026-10-07T${time}:00.000Z`
+const now = new Date(at("12:00")).getTime()
+
+const mark = (status: RunMark["status"], from: string, to?: string, runs = 1): RunMark => ({
+  status,
+  from: at(from),
+  ...(to === undefined ? {} : { to: at(to) }),
+  runs,
+})
+
+const day = (marks: readonly RunMark[], more: Partial<DefinitionDay> = {}): DefinitionDay => ({
+  definitionId: "orders",
+  total: marks.length,
+  failed: 0,
+  marks: [...marks],
+  ...more,
+})
+
+describe("a definition's state", () => {
+  const state = (itsDay: DefinitionDay | undefined, failing = false) =>
+    definitionState(itsDay, { failing }, now)
+
+  test("is late past three times its usual time, and five minutes over it", () => {
+    const running = (from: string, usualMs?: number) =>
+      state(day([mark("running", from)], { usualMs })).active?.late
+
+    expect(running("11:56", 2_000)).toBe(false)
+    expect(running("11:54", 2_000)).toBe(true)
+    expect(running("11:20", 20 * 60_000)).toBe(false)
+    expect(running("10:59", 20 * 60_000)).toBe(true)
+    // Nothing says how long it usually takes.
+    expect(running("06:00")).toBe(false)
+  })
+
+  test("reports the run that runs over those that wait for it", () => {
+    const active = state(day([mark("queued", "11:00"), mark("running", "11:58")])).active
+    expect(active).toMatchObject({ status: "running", since: new Date(at("11:58")) })
+  })
+
+  test("keeps failing while the next run is under way, and from before the day", () => {
+    const failing = { since: at("09:00"), inARow: 3 }
+    expect(state(day([mark("running", "11:58")], { failing }), true)).toMatchObject({
+      failing: { since: new Date(at("09:00")) },
+      active: { status: "running" },
+    })
+    expect(state(undefined, true)).toEqual({ failing: {} })
+    expect(state(undefined)).toEqual({})
+  })
+})
+
+test("runs that touch on one line are one mark, each status on its own", () => {
+  expect(
+    mergeMarks([
+      mark("succeeded", "09:02", "09:03"),
+      mark("failed", "09:01", "09:02"),
+      mark("succeeded", "09:00", "09:01"),
+      mark("succeeded", "09:10", "09:11"),
+      mark("running", "10:30"),
+      mark("running", "10:00"),
+    ])
+  ).toEqual([
+    mark("succeeded", "09:00", "09:03", 2),
+    mark("failed", "09:01", "09:02"),
+    mark("succeeded", "09:10", "09:11"),
+    mark("running", "10:00", undefined, 2),
+  ])
+})
+
+test("a day is marked every six hours of the reader's clock", () => {
+  // Off the hour, and off India's half hour, so no mark falls on the day's edge.
+  const then = now + 10 * 60_000
+  const ticks = dayTicks(then)
+
+  expect(ticks).toHaveLength(4)
+  for (const tick of ticks) {
+    expect(tick.at.getHours() % 6).toBe(0)
+    expect(tick.at.getMinutes()).toBe(0)
+    expect(tick.left).toBe(dayPosition(tick.at.getTime(), then))
+  }
+  expect(dayPosition(then - DAY_MS - 1, then)).toBe(0)
+})
