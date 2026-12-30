@@ -104,6 +104,23 @@ describe("sixb.schedules.run", () => {
     })
   }
 
+  test("lists what the caller may run, and all of it to who manages the source", () => {
+    const host = project()
+    const runsTheSync: Partial<GrantIndex> = { "run:sync": new Set([importInvoices.id]) }
+    const starts = [{ kind: "sync" as const, id: importInvoices.id }]
+    const listed = (grants: Partial<GrantIndex>) => personWith(host, grants).schedules.listStarts()
+
+    expect(listed({})).toEqual([])
+    expect(listed(runsTheSync)).toEqual([{ schedule: nightly, starts, canRun: false }])
+    // It starts something they may not run, so they see none of it and cannot fire it.
+    expect(listed({ "manage:source": true })).toEqual([
+      { schedule: nightly, starts: [], canRun: false },
+    ])
+    expect(listed({ ...runsTheSync, "manage:source": true })).toEqual([
+      { schedule: nightly, starts, canRun: true },
+    ])
+  })
+
   async function triggered(host: SixbHost) {
     const events = await host.events.read({ limit: 10 })
     return events.filter((event) => event.type === "schedule.triggered")

@@ -16,6 +16,9 @@ import {
   addConnectorConnection,
   cancelAgentRun,
   cancelAgentRunById,
+  cancelPipelineRun,
+  cancelProjectionRun,
+  cancelSyncRun,
   cancelWorkflowRun,
   captureActivity,
   checkArtifactVersion,
@@ -185,6 +188,7 @@ import {
   listPipelines,
   listProjectionRuns,
   listProjections,
+  listSchedules,
   listSharedAccessGrants,
   listSyncRuns,
   listSyncs,
@@ -278,6 +282,15 @@ import type {
   CancelAgentRunData,
   CancelAgentRunError,
   CancelAgentRunResponse,
+  CancelPipelineRunData,
+  CancelPipelineRunError,
+  CancelPipelineRunResponse,
+  CancelProjectionRunData,
+  CancelProjectionRunError,
+  CancelProjectionRunResponse,
+  CancelSyncRunData,
+  CancelSyncRunError,
+  CancelSyncRunResponse,
   CancelWorkflowRunData,
   CancelWorkflowRunError,
   CancelWorkflowRunResponse,
@@ -771,6 +784,8 @@ import type {
   ListProjectionRunsResponse,
   ListProjectionsData,
   ListProjectionsResponse,
+  ListSchedulesData,
+  ListSchedulesResponse,
   ListSharedAccessGrantsData,
   ListSharedAccessGrantsError,
   ListSharedAccessGrantsResponse,
@@ -3204,6 +3219,31 @@ export const requestSyncRunMutation = (
   return mutationOptions
 }
 
+/**
+ * Cancel a sync run
+ *
+ * The run writes nothing to its dataset. One that is already saving its rows answers 409.
+ */
+export const cancelSyncRunMutation = (
+  options?: Partial<Options<CancelSyncRunData>>
+): UseMutationOptions<CancelSyncRunResponse, CancelSyncRunError, Options<CancelSyncRunData>> => {
+  const mutationOptions: UseMutationOptions<
+    CancelSyncRunResponse,
+    CancelSyncRunError,
+    Options<CancelSyncRunData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await cancelSyncRun({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
 export const listPipelinesQueryKey = (options?: Options<ListPipelinesData>) =>
   createQueryKey("listPipelines", options)
 
@@ -3373,6 +3413,62 @@ export const requestPipelineRunMutation = (
   }
   return mutationOptions
 }
+
+/**
+ * Cancel a pipeline run
+ *
+ * The steps it finished keep their datasets' new versions, and the one it is at writes nothing. While a step saves its rows it answers 409.
+ */
+export const cancelPipelineRunMutation = (
+  options?: Partial<Options<CancelPipelineRunData>>
+): UseMutationOptions<
+  CancelPipelineRunResponse,
+  CancelPipelineRunError,
+  Options<CancelPipelineRunData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CancelPipelineRunResponse,
+    CancelPipelineRunError,
+    Options<CancelPipelineRunData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await cancelPipelineRun({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+export const listSchedulesQueryKey = (options?: Options<ListSchedulesData>) =>
+  createQueryKey("listSchedules", options)
+
+/**
+ * List schedules, what they start and when they next run
+ *
+ * The schedules that start something you may run, or all of them for whoever manages the project's source.
+ */
+export const listSchedulesOptions = (options?: Options<ListSchedulesData>) =>
+  queryOptions<
+    ListSchedulesResponse,
+    DefaultError,
+    ListSchedulesResponse,
+    ReturnType<typeof listSchedulesQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await listSchedules({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: listSchedulesQueryKey(options),
+  })
 
 /**
  * Run a cron schedule now
@@ -8565,6 +8661,35 @@ export const getProjectionRunOptions = (options: Options<GetProjectionRunData>) 
     },
     queryKey: getProjectionRunQueryKey(options),
   })
+
+/**
+ * Cancel a projection run
+ *
+ * Takes managing the project's source, since a projection runs by itself. What the run saved so far stays, and the projection's next run brings the rest. One that has saved it all answers 409.
+ */
+export const cancelProjectionRunMutation = (
+  options?: Partial<Options<CancelProjectionRunData>>
+): UseMutationOptions<
+  CancelProjectionRunResponse,
+  CancelProjectionRunError,
+  Options<CancelProjectionRunData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CancelProjectionRunResponse,
+    CancelProjectionRunError,
+    Options<CancelProjectionRunData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await cancelProjectionRun({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
 
 export const listWebhookRunsQueryKey = (options?: Options<ListWebhookRunsData>) =>
   createQueryKey("listWebhookRuns", options)

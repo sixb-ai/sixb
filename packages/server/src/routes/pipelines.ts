@@ -11,10 +11,12 @@ import {
   PipelineRunDetailResponseSchema,
   PipelineRunListResponseSchema,
   PipelineRunParamsSchema,
+  PipelineRunSchema,
   PipelineRunsQuerySchema,
   PipelineSchema,
   RequestPipelineRunResponseSchema,
 } from "../schemas/pipelines"
+import { cancelRunResponse } from "../utils/cancel-run"
 import {
   handleRouteError,
   parseDate,
@@ -307,6 +309,42 @@ export function registerPipelineRoutes(app: Elysia, host: SixbHostView) {
           summary: "Request a pipeline run",
           tags: [OPENAPI_TAGS.pipelineRuns.name],
           operationId: "requestPipelineRun",
+          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
+        },
+      }
+    )
+    .post(
+      "/api/pipeline-runs/:runId/cancel",
+      async (context) => {
+        const { params, set } = context
+        const sixb = requireRequestSixb(context)
+        try {
+          if (!host.storage.pipelineRuns) {
+            return unconfiguredStorageResponse(set, "Pipeline run storage")
+          }
+
+          const result = await sixb.pipelines.runs.cancel(params.runId)
+          return cancelRunResponse(set, "Pipeline", result, serializePipelineRun)
+        } catch (error) {
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        params: PipelineRunParamsSchema,
+        response: {
+          200: PipelineRunSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          501: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Cancel a pipeline run",
+          description:
+            "The steps it finished keep their datasets' new versions, and the one it is at writes nothing. While a step saves its rows it answers 409.",
+          tags: [OPENAPI_TAGS.pipelineRuns.name],
+          operationId: "cancelPipelineRun",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
       }

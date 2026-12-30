@@ -26,6 +26,15 @@ import type {
   CancelAgentRunData,
   CancelAgentRunErrors,
   CancelAgentRunResponses,
+  CancelPipelineRunData,
+  CancelPipelineRunErrors,
+  CancelPipelineRunResponses,
+  CancelProjectionRunData,
+  CancelProjectionRunErrors,
+  CancelProjectionRunResponses,
+  CancelSyncRunData,
+  CancelSyncRunErrors,
+  CancelSyncRunResponses,
   CancelWorkflowRunData,
   CancelWorkflowRunErrors,
   CancelWorkflowRunResponses,
@@ -546,6 +555,8 @@ import type {
   ListProjectionRunsResponses,
   ListProjectionsData,
   ListProjectionsResponses,
+  ListSchedulesData,
+  ListSchedulesResponses,
   ListSharedAccessGrantsData,
   ListSharedAccessGrantsErrors,
   ListSharedAccessGrantsResponses,
@@ -2132,6 +2143,23 @@ export const requestSyncRun = <ThrowOnError extends boolean = false>(
   })
 
 /**
+ * Cancel a sync run
+ *
+ * The run writes nothing to its dataset. One that is already saving its rows answers 409.
+ */
+export const cancelSyncRun = <ThrowOnError extends boolean = false>(
+  options: Options<CancelSyncRunData, ThrowOnError>
+) =>
+  (options.client ?? client).post<CancelSyncRunResponses, CancelSyncRunErrors, ThrowOnError>({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/sync-runs/{runId}/cancel",
+    ...options,
+  })
+
+/**
  * List registered pipelines
  */
 export const listPipelines = <ThrowOnError extends boolean = false>(
@@ -2207,6 +2235,41 @@ export const requestPipelineRun = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/pipelines/{pipelineId}/runs",
+    ...options,
+  })
+
+/**
+ * Cancel a pipeline run
+ *
+ * The steps it finished keep their datasets' new versions, and the one it is at writes nothing. While a step saves its rows it answers 409.
+ */
+export const cancelPipelineRun = <ThrowOnError extends boolean = false>(
+  options: Options<CancelPipelineRunData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    CancelPipelineRunResponses,
+    CancelPipelineRunErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/pipeline-runs/{runId}/cancel",
+    ...options,
+  })
+
+/**
+ * List schedules, what they start and when they next run
+ *
+ * The schedules that start something you may run, or all of them for whoever manages the project's source.
+ */
+export const listSchedules = <ThrowOnError extends boolean = false>(
+  options?: Options<ListSchedulesData, ThrowOnError>
+) =>
+  (options?.client ?? client).get<ListSchedulesResponses, unknown, ThrowOnError>({
+    security: [{ scheme: "bearer", type: "http" }],
+    url: "/api/schedules",
     ...options,
   })
 
@@ -5655,6 +5718,27 @@ export const getProjectionRun = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<GetProjectionRunResponses, GetProjectionRunErrors, ThrowOnError>({
     security: [{ scheme: "bearer", type: "http" }],
     url: "/api/projection-runs/{runId}",
+    ...options,
+  })
+
+/**
+ * Cancel a projection run
+ *
+ * Takes managing the project's source, since a projection runs by itself. What the run saved so far stays, and the projection's next run brings the rest. One that has saved it all answers 409.
+ */
+export const cancelProjectionRun = <ThrowOnError extends boolean = false>(
+  options: Options<CancelProjectionRunData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    CancelProjectionRunResponses,
+    CancelProjectionRunErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/projection-runs/{runId}/cancel",
     ...options,
   })
 

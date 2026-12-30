@@ -266,6 +266,7 @@ describe("sixb.runs", () => {
           status: "running",
           startedAt: at("09:00"),
           step: { number: 2, total: 2 },
+          canCancel: true,
         },
         {
           kind: "sync",
@@ -273,6 +274,7 @@ describe("sixb.runs", () => {
           definitionId: "orders",
           status: "running",
           startedAt: at("08:00"),
+          canCancel: true,
         },
         {
           kind: "pipeline",
@@ -280,6 +282,7 @@ describe("sixb.runs", () => {
           definitionId: "orders",
           status: "queued",
           startedAt: at("09:01"),
+          canCancel: true,
         },
       ],
     })

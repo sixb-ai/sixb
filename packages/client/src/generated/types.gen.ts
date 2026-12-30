@@ -7916,6 +7916,105 @@ export type RequestSyncRunResponses = {
 
 export type RequestSyncRunResponse = RequestSyncRunResponses[keyof RequestSyncRunResponses]
 
+export type CancelSyncRunData = {
+  body?: never
+  path: {
+    runId: string
+  }
+  query?: never
+  url: "/api/sync-runs/{runId}/cancel"
+}
+
+export type CancelSyncRunErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+  }
+}
+
+export type CancelSyncRunError = CancelSyncRunErrors[keyof CancelSyncRunErrors]
+
+export type CancelSyncRunResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    id: string
+    projectId: string
+    syncId: string
+    connectionId?: string
+    datasetId: string
+    mode: "snapshot" | "append" | "merge"
+    status: "queued" | "running" | "succeeded" | "failed" | "cancelled"
+    attempt: number
+    queuedAt: string
+    startedAt?: string
+    finishedAt?: string
+    rowsRead?: number
+    output?: {
+      datasetId: string
+      versionId: string
+    }
+    expectedLatestVersionId?: string
+    commitMessage?: string
+    error?: {
+      code:
+        | "internal.unexpected"
+        | "runtime.cancelled"
+        | "queue.enqueue_failed"
+        | "sync.execution_failed"
+        | "connector.authorization_required"
+        | "branch.refused"
+      message: string
+      retryable: boolean
+      at: string
+      /**
+       * Any JSON-compatible value.
+       */
+      details?:
+        | string
+        | number
+        | boolean
+        | Array<unknown>
+        | {
+            [key: string]: unknown
+          }
+        | null
+      httpStatus?: number
+      redacted?: true
+      truncated?: true
+    }
+  }
+}
+
+export type CancelSyncRunResponse = CancelSyncRunResponses[keyof CancelSyncRunResponses]
+
 export type ListPipelinesData = {
   body?: never
   path?: never
@@ -8454,6 +8553,164 @@ export type RequestPipelineRunResponses = {
 
 export type RequestPipelineRunResponse =
   RequestPipelineRunResponses[keyof RequestPipelineRunResponses]
+
+export type CancelPipelineRunData = {
+  body?: never
+  path: {
+    runId: string
+  }
+  query?: never
+  url: "/api/pipeline-runs/{runId}/cancel"
+}
+
+export type CancelPipelineRunErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+  }
+}
+
+export type CancelPipelineRunError = CancelPipelineRunErrors[keyof CancelPipelineRunErrors]
+
+export type CancelPipelineRunResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    id: string
+    projectId: string
+    pipelineId: string
+    status: "queued" | "running" | "succeeded" | "failed" | "cancelled"
+    attempt: number
+    queuedAt: string
+    startedAt?: string
+    finishedAt?: string
+    output?: {
+      datasetId: string
+      versionId: string
+    }
+    error?: {
+      code:
+        | "internal.unexpected"
+        | "runtime.cancelled"
+        | "queue.enqueue_failed"
+        | "pipeline.step_failed"
+        | "pipeline.inputs_not_ready"
+      message: string
+      retryable: boolean
+      at: string
+      /**
+       * Any JSON-compatible value.
+       */
+      details?:
+        | string
+        | number
+        | boolean
+        | Array<unknown>
+        | {
+            [key: string]: unknown
+          }
+        | null
+      httpStatus?: number
+      redacted?: true
+      truncated?: true
+    }
+  }
+}
+
+export type CancelPipelineRunResponse = CancelPipelineRunResponses[keyof CancelPipelineRunResponses]
+
+export type ListSchedulesData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/api/schedules"
+}
+
+export type ListSchedulesResponses = {
+  /**
+   * Response for status 200
+   */
+  200: Array<{
+    id: string
+    /**
+     * Folder below the definition's directory, such as `raw/erp`; absent at its top.
+     */
+    folder?: string
+    trigger:
+      | {
+          type: "cron"
+          expression: string
+          /**
+           * The schedule's own, or else the project's.
+           */
+          timeZone: string
+        }
+      | {
+          type: "event"
+          /**
+           * Such as `object.updated`. Empty when any event about what it names counts.
+           */
+          eventTypes: Array<string>
+          objectTypeId?: string
+          primaryId?: string
+          propertyId?: string
+          linkId?: string
+          datasetId?: string
+          syncId?: string
+          pipelineId?: string
+          connectorId?: string
+          runStatus?: "succeeded" | "failed" | "cancelled"
+          /**
+           * Whether what the event is about must also come to match a condition.
+           */
+          conditional: boolean
+        }
+    /**
+     * What it starts, of what you may run.
+     */
+    starts: Array<{
+      kind: "sync" | "pipeline" | "workflow"
+      id: string
+    }>
+    /**
+     * Its next occurrence. Absent on a branch, where no schedule runs on its own clock.
+     */
+    nextAt?: string
+    /**
+     * Whether you may run it now.
+     */
+    canRun: boolean
+  }>
+}
+
+export type ListSchedulesResponse = ListSchedulesResponses[keyof ListSchedulesResponses]
 
 export type RunScheduleData = {
   body?: never
@@ -33968,6 +34225,10 @@ export type ListProjectionRunsResponses = {
     >
     hasMore: boolean
     total: number
+    /**
+     * Whether you may cancel these runs: that takes managing the project's source.
+     */
+    canCancel: boolean
   }
 }
 
@@ -34187,6 +34448,232 @@ export type GetProjectionRunResponses = {
 
 export type GetProjectionRunResponse = GetProjectionRunResponses[keyof GetProjectionRunResponses]
 
+export type CancelProjectionRunData = {
+  body?: never
+  path: {
+    runId: string
+  }
+  query?: never
+  url: "/api/projection-runs/{runId}/cancel"
+}
+
+export type CancelProjectionRunErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+  }
+}
+
+export type CancelProjectionRunError = CancelProjectionRunErrors[keyof CancelProjectionRunErrors]
+
+export type CancelProjectionRunResponses = {
+  /**
+   * Response for status 200
+   */
+  200:
+    | {
+        id: string
+        projectId: string
+        executionId: string
+        status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
+        attempt: number
+        progress: {
+          sourceRowsRead: number
+          sourceRowsSkipped: number
+          sourceChangesRead?: number
+        }
+        queuedAt: string
+        startedAt?: string
+        finishedAt?: string
+        error?: {
+          code:
+            | "internal.unexpected"
+            | "runtime.cancelled"
+            | "queue.enqueue_failed"
+            | "projection.execution_failed"
+            | "storage.unavailable"
+          message: string
+          retryable: boolean
+          at: string
+          /**
+           * Any JSON-compatible value.
+           */
+          details?:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          httpStatus?: number
+          redacted?: true
+          truncated?: true
+        }
+        identity: {
+          projectionId: string
+          datasetVersion: {
+            datasetId: string
+            versionId: string
+            createdAt: string
+          }
+          ontologyRevision: string
+          projectionRevision: string
+          ownershipHash: string
+          projectionKind: "object"
+          protocol: "replacement"
+        }
+        target: {
+          objectTypeId: string
+        }
+      }
+    | {
+        id: string
+        projectId: string
+        executionId: string
+        status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
+        attempt: number
+        progress: {
+          sourceRowsRead: number
+          sourceRowsSkipped: number
+          sourceChangesRead?: number
+        }
+        queuedAt: string
+        startedAt?: string
+        finishedAt?: string
+        error?: {
+          code:
+            | "internal.unexpected"
+            | "runtime.cancelled"
+            | "queue.enqueue_failed"
+            | "projection.execution_failed"
+            | "storage.unavailable"
+          message: string
+          retryable: boolean
+          at: string
+          /**
+           * Any JSON-compatible value.
+           */
+          details?:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          httpStatus?: number
+          redacted?: true
+          truncated?: true
+        }
+        identity: {
+          projectionId: string
+          datasetVersion: {
+            datasetId: string
+            versionId: string
+            createdAt: string
+          }
+          ontologyRevision: string
+          projectionRevision: string
+          ownershipHash: string
+          projectionKind: "link"
+          protocol: "replacement"
+        }
+        target: {
+          sourceObjectTypeId: string
+          targetObjectTypeId: string
+        }
+      }
+    | {
+        id: string
+        projectId: string
+        executionId: string
+        status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
+        attempt: number
+        progress: {
+          sourceRowsRead: number
+          sourceRowsSkipped: number
+          sourceChangesRead?: number
+        }
+        queuedAt: string
+        startedAt?: string
+        finishedAt?: string
+        error?: {
+          code:
+            | "internal.unexpected"
+            | "runtime.cancelled"
+            | "queue.enqueue_failed"
+            | "projection.execution_failed"
+            | "storage.unavailable"
+          message: string
+          retryable: boolean
+          at: string
+          /**
+           * Any JSON-compatible value.
+           */
+          details?:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          httpStatus?: number
+          redacted?: true
+          truncated?: true
+        }
+        identity: {
+          projectionId: string
+          datasetVersion: {
+            datasetId: string
+            versionId: string
+            createdAt: string
+          }
+          ontologyRevision: string
+          projectionRevision: string
+          ownershipHash: string
+          projectionKind: "telemetry"
+          protocol: "telemetry"
+        }
+        target: {
+          objectTypeId: string
+        }
+      }
+}
+
+export type CancelProjectionRunResponse =
+  CancelProjectionRunResponses[keyof CancelProjectionRunResponses]
+
 export type ListWebhookRunsData = {
   body?: never
   path?: never
@@ -34311,6 +34798,10 @@ export type ListActiveRunsResponses = {
         number: number
         total?: number
       }
+      /**
+       * Whether you may cancel it.
+       */
+      canCancel: boolean
     }>
     /**
      * How many there are, those past the first hundred of a kind included.

@@ -1,4 +1,9 @@
-import { assertAuthorized, canViewProjection, canViewProjectionRun } from "../authorization"
+import {
+  assertAuthorized,
+  canViewProjection,
+  canViewProjectionRun,
+  isRuntimeAllowed,
+} from "../authorization"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
 import { cancelProjectionRun } from "../runs/cancel"
 import type { SixbRuntimeContext } from "../runtime/types"
@@ -36,6 +41,8 @@ export interface ProjectionRunsRuntime {
    * caller may not see.
    */
   cancel(runId: string): Promise<CancelRunResult<ProjectionRunRecord> | null>
+  /** Whether the caller may cancel the runs they see. */
+  canCancel(): boolean
 }
 
 export interface ProjectionsRuntime {
@@ -124,6 +131,7 @@ export function createProjectionsRuntime(
         assertAuthorized(runtime, { kind: "source.manage" })
         return cancelProjectionRun(runtime, run)
       },
+      canCancel: () => isRuntimeAllowed(runtime, { kind: "source.manage" }),
       list: (input = {}) => {
         switch (authority.type) {
           case "denied":

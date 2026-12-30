@@ -168,7 +168,7 @@ export const OPENAPI_TAGS = {
   schedules: {
     name: "Schedules",
     group: "Automation",
-    description: "Running a cron schedule now",
+    description: "What starts runs, on a clock or on an event, and running a cron schedule now",
   },
   webhooks: {
     name: "Webhooks",

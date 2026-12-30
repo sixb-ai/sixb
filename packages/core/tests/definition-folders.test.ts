@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSixb, defineConnector, defineObjectType, prop } from "../src"
+import { createSixb, defineConnector, defineObjectType, defineSchedule, prop } from "../src"
 import { type BundledProjectModule, withProjectModules } from "../src/bootstrap"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -46,6 +46,11 @@ test("each definition keeps the folder below its directory that defines it", asy
       path: "connectors/weather.ts",
       load: async () => ({ weather: connector("weather") }),
     },
+    {
+      kind: "schedule",
+      path: "schedules/crm/hourly.ts",
+      load: async () => ({ hourly: defineSchedule("hourly").cron("0 * * * *") }),
+    },
   ]
 
   const host = await withProjectModules(root, modules, () =>
@@ -57,6 +62,7 @@ test("each definition keeps the folder below its directory that defines it", asy
   expect(folders.objectTypes?.get("Site")).toBeUndefined()
   expect(folders.connectors?.get("hubspot")).toBe("crm")
   expect(folders.connectors?.get("weather")).toBeUndefined()
+  expect(folders.schedules?.get("hourly")).toBe("crm")
   // Passed to createSixb() directly, so it was never in a folder.
   expect(folders.connectors?.get("inline")).toBeUndefined()
   // Folders are per family: the same id in another family is a different definition.
