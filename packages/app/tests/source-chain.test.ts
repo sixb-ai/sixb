@@ -137,6 +137,22 @@ describe("where data comes from and goes", () => {
     )
   })
 
+  test("counts whatever else writes a dataset, a sync or a pipeline", () => {
+    const merged: DataFlow = {
+      syncs: [sync("crm.deals", "raw.deals", "failed")],
+      pipelines: [
+        pipeline("backfill", [[["files.deals"], "raw.deals"]]),
+        pipeline("clean", [[["raw.deals"], "clean.deals"]]),
+        pipeline("import", [[["files.old"], "clean.deals"]]),
+      ],
+      projections: [],
+    }
+
+    expect(line(chainThrough(merged, "dataset", "clean.deals"))).toBe(
+      "connector crm > sync crm.deals (failed) +1 > dataset raw.deals > pipeline clean +1 > dataset clean.deals"
+    )
+  })
+
   test("ends where pipelines feed each other", () => {
     const loop: DataFlow = {
       syncs: [],

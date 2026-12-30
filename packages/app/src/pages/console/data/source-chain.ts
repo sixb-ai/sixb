@@ -34,7 +34,7 @@ export interface ChainStep {
   readonly kind: ChainStepKind
   readonly id: string
   readonly state?: ChainStepState
-  /** How many more of its kind are at the same place, such as a pipeline's other inputs. */
+  /** How many more are at the same place, such as whatever else writes a dataset. */
   readonly others: number
 }
 
@@ -114,16 +114,17 @@ function above(flow: DataFlow, datasetId: string, seen: Set<string>, others = 0)
   const [sync, ...moreSyncs] = flow.syncs.filter(
     (candidate) => candidate.target.dataset.id === datasetId
   )
-  if (sync) return [...syncSteps(sync, moreSyncs.length), here]
-
-  const pipeline = flow.pipelines.find((candidate) =>
+  const [pipeline, ...morePipelines] = flow.pipelines.filter((candidate) =>
     stepsOf(candidate).some(({ output }) => output.id === datasetId)
   )
+  if (sync) {
+    return [...syncSteps(sync, moreSyncs.length + morePipelines.length + (pipeline ? 1 : 0)), here]
+  }
   if (!pipeline) return [here]
   const [input, ...moreInputs] = inputsOf(pipeline, datasetId)
   return [
     ...(input === undefined ? [] : above(flow, input, seen, moreInputs.length)),
-    step("pipeline", pipeline.id, { run: pipeline.latestRun }),
+    step("pipeline", pipeline.id, { run: pipeline.latestRun, others: morePipelines.length }),
     here,
   ]
 }
