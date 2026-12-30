@@ -48,6 +48,12 @@ import { PresenceLayer } from "./presence"
 import { boardPreviewUrl, useBoardPreviews } from "./previews"
 
 /**
+ * The margin around the one item an address names. Its name sits above it, so the top leaves room
+ * for that under the zoom menu, which on a phone reaches over the item.
+ */
+const FRAMED_PADDING = { x: CANVAS_FIT_PADDING, top: "84px", bottom: CANVAS_FIT_PADDING } as const
+
+/**
  * A canvas on an endless board: drag or scroll to pan, pinch or ⌘-scroll to zoom, the zoom
  * controls in a corner. Boards and embeds run live once the view shows them large enough, and a
  * running board's page is the reader's to use in place while they read; double-click a board,
@@ -292,7 +298,8 @@ function Board({
             nodesConnectable: false,
             elementsSelectable: false,
             onNodeClick: (event: MouseEvent, node: Node) => {
-              if (node.type !== "board") return
+              // The buttons by a board's name keep their presses.
+              if (node.type !== "board" || (event.target as Element).closest("button")) return
               const internal = getInternalNode(node.id)
               const item = boards.find((each) => each.id === node.id)
               if (!internal || !item) return
@@ -394,9 +401,10 @@ function Board({
   }, [canvas, focus])
   const fitOptions = useMemo<FitViewOptions>(
     () => ({
-      padding: CANVAS_FIT_PADDING,
       maxZoom: 1,
-      ...(framed ? { nodes: [{ id: framed }] } : {}),
+      ...(framed
+        ? { nodes: [{ id: framed }], padding: FRAMED_PADDING }
+        : { padding: CANVAS_FIT_PADDING }),
     }),
     [framed]
   )
@@ -426,16 +434,17 @@ function Board({
       onKeyDown={(event) => {
         // The comments' keys are their own: Delete in the panel deletes no item, Enter on a pin
         // opens no board.
-        if ((event.target as Element).closest(COMMENTS)) return
+        const target = event.target as Element
+        if (target.closest(COMMENTS)) return
+        // Enter on a button by an item's name presses it, whatever is selected.
+        if (event.key === "Enter" && target.closest(".react-flow__node button")) return
         if (board.editing) {
           board.onKeyDown(event)
           return
         }
         // Enter on a board, as the keyboard reaches it, opens it.
         if (event.key !== "Enter" || !live.open) return
-        const id = (event.target as HTMLElement)
-          .closest(".react-flow__node")
-          ?.getAttribute("data-id")
+        const id = target.closest(".react-flow__node")?.getAttribute("data-id")
         if (id && boards.some((board) => board.id === id)) live.open(id)
       }}
     >

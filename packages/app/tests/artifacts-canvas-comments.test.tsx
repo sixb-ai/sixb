@@ -1010,6 +1010,59 @@ describe("links to a part of a canvas", () => {
     }
   })
 
+  test("are copied by Enter on the button, which opens no board", async () => {
+    // A browser presses a button whose Enter nobody took. Reproduce by dropping the canvas's
+    // check for Enter on a button: read, Home opens as well; edited with Home selected, the key
+    // is taken, so nothing is copied, and Home opens.
+    for (const edits of [false, true]) {
+      serveComments([])
+      const { ui } = await open({ edits })
+      const home = ui.container.querySelector('.react-flow__node[data-id="home"]')
+      if (!home) throw new Error("Expected the board.")
+      if (edits) {
+        await act(async () => {
+          fireEvent.click(home)
+        })
+        expect(home.classList.contains("selected")).toBe(true)
+      }
+
+      const button = ui.getByRole("button", { name: link("Home") })
+      await act(async () => {
+        expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true)
+      })
+      expect(ui.queryByRole("dialog") === null).toBe(true)
+
+      // On the board itself, it still opens it.
+      await act(async () => {
+        fireEvent.keyDown(home, { key: "Enter" })
+      })
+      expect(ui.getByRole("dialog")).toBeTruthy()
+      ui.unmount()
+    }
+  })
+
+  test("start no comment while one is being placed", async () => {
+    // Reproduce by dropping the button check from the placing `onNodeClick`: the press on the
+    // link's button places a comment on Home.
+    serveComments([])
+    const { ui } = await open()
+    await openPanel(ui)
+    const writing = () => ui.queryByRole("textbox") !== null
+
+    await act(async () => {
+      fireEvent.click(ui.getByRole("button", { name: link("Home") }))
+    })
+    expect(writing()).toBe(false)
+
+    const home = ui.container.querySelector('.react-flow__node[data-id="home"]')
+    if (!home) throw new Error("Expected the board.")
+    await act(async () => {
+      fireEvent.click(home)
+    })
+    expect(writing()).toBe(true)
+    ui.unmount()
+  })
+
   test("are not offered to a reader without the artifact's page", async () => {
     // Reproduce by dropping `links` from usePartLink: both are offered it.
     for (const reader of [{ guest: true }, { observed: true }]) {
