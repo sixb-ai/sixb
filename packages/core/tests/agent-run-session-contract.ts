@@ -26,6 +26,7 @@ import {
   createModelCatalog,
   type EmbeddingModel,
   type LanguageModel,
+  type LanguageModelRequest,
   type ModelMessage,
   ModelProviderError,
   type WebSearchModel,
@@ -114,6 +115,17 @@ const droppingModel = new MockLanguageModel({
   },
 })
 
+/** A model that keeps each request as it reached it. */
+const receivedRequests: LanguageModelRequest[] = []
+const receivingModel = new MockLanguageModel({
+  providerId: "test",
+  modelId: "receiving-model",
+  stream: async (request) => {
+    receivedRequests.push(request)
+    return streamFromArray([{ type: "finish", finishReason: "stop", usage: {} }])
+  },
+})
+
 /** One call of `model` with one user message, read to its end as a runner reads it. */
 async function streamAll(
   model: LanguageModel,
@@ -184,7 +196,7 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
     id: PROJECT_ID,
     ontology: [],
     models: {
-      language: [answeringModel, countingModel, droppingModel],
+      language: [answeringModel, countingModel, droppingModel, receivingModel],
       webSearch: [searchingModel],
     },
     tools: [chartTool, readTool, otherTool],
@@ -579,6 +591,28 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       if (!nextSession) throw new Error("Expected the next run to be claimed.")
       expect((await nextSession.plan()).tokenRates).toEqual([{ bytes: 36_000, tokens: 15_000 }])
       nextSession.close()
+    })
+
+    // Guard proof: pass `call.messages` as they are in streamModelCall; over HTTP each file then
+    // reaches the model as a string, which its binding takes for a link.
+    test("hands the model a call's files as URLs, inline or linked", async () => {
+      const { host, run } = await seedAgentRun()
+      const session = await claim(host, { run, leaseExpiresAt: LEASE })
+      if (!session) throw new Error("Expected the run to be claimed.")
+      const model = await session.models.language({ provider: "test", modelId: "receiving-model" })
+      const content = [
+        { type: "text", text: "What do these show?" },
+        { type: "file", mediaType: "image/png", data: new URL("data:image/png;base64,AAAA") },
+        { type: "file", mediaType: "application/pdf", data: new URL("https://example.com/a.pdf") },
+      ] as const
+
+      receivedRequests.length = 0
+      await streamAll(model, content)
+
+      expect(receivedRequests.map((request) => request.messages)).toEqual([
+        [{ role: "user", content }],
+      ])
+      session.close()
     })
 
     // Guard proof: drop `conversationSearch` from the session's plan; the Agent is never told its
