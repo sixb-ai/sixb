@@ -42,7 +42,6 @@ export type {
   ActionRunRecord,
   ActionRunStatus,
   ActionRunStorage,
-  ListActionRunSpansInput,
   ListActionRunsInput,
   ListActionRunsResult,
   RecordActionEffectsInput,
@@ -201,7 +200,6 @@ export type {
 export type {
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
-  ListPipelineRunSpansInput,
   ListPipelineRunsInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
@@ -222,7 +220,6 @@ export type {
   FinishProjectionRunInput,
   LinkProjectionRunRecord,
   LinkProjectionTarget,
-  ListProjectionRunSpansInput,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   ListTelemetryWritersInput,
@@ -268,7 +265,6 @@ export type {
 export { ShareSessionStorageError } from "./share-sessions"
 export type {
   FinishSyncRunInput,
-  ListSyncRunSpansInput,
   ListSyncRunsInput,
   ListSyncRunsResult,
   PrepareSyncRunCommitInput,
@@ -291,7 +287,6 @@ export type {
   FinishWebhookRunInput,
   FinishWebhookRunStatus,
   GetWebhookRunByDeliveryInput,
-  ListWebhookRunSpansInput,
   ListWebhookRunsInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,
@@ -322,7 +317,6 @@ export type {
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
-  ListWorkflowRunSpansInput,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
   LostWorkflowRunRecord,

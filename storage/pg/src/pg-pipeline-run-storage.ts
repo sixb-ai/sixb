@@ -165,18 +165,13 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
     const { projectId, id } = input
     return runPgTransaction(this.sql, async (tx) => {
       const run = await lockPgRun(tx, PIPELINE_RUNS, projectId, id)
-      const [saving] = await tx<Pick<PipelineStepRunDatabaseRow, "commit_prepared_at">[]>`
-        SELECT commit_prepared_at FROM pipeline_step_runs
+      const [saving] = await tx`
+        SELECT 1 FROM pipeline_step_runs
         WHERE project_id = ${projectId} AND pipeline_run_id = ${id} AND status = 'running'
           AND commit_prepared_at IS NOT NULL
         LIMIT 1
       `
-      const outcome = planRunCancel({
-        status: run.status,
-        ...(saving?.commit_prepared_at
-          ? { commitPreparedAt: new Date(saving.commit_prepared_at) }
-          : {}),
-      })
+      const outcome = planRunCancel(run.status, saving !== undefined)
       if (outcome !== "cancelled") return { outcome, run }
 
       return { outcome, run: await this.cancelWithSteps(tx, input) }
@@ -321,9 +316,9 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
     })
   }
 
-  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord> {
+  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<void> {
     const { projectId, id, executionToken } = input
-    return runPgTransaction(this.sql, async (tx) => {
+    await runPgTransaction(this.sql, async (tx) => {
       const [step] = await tx<PipelineStepRunDatabaseRow[]>`
         SELECT * FROM pipeline_step_runs WHERE project_id = ${projectId} AND id = ${id}
       `
@@ -337,13 +332,11 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
       const run = { projectId, id: step.pipeline_run_id, executionToken }
       await lockHeldPgRun(tx, PIPELINE_RUNS, run)
 
-      const [prepared] = await tx<PipelineStepRunDatabaseRow[]>`
+      const { count } = await tx`
         UPDATE pipeline_step_runs SET commit_prepared_at = ${new Date()}
         WHERE project_id = ${projectId} AND id = ${id} AND status = 'running'
-        RETURNING *
       `
-      if (!prepared) throw staleExecution(step.pipeline_run_id)
-      return rowToPipelineStepRunRecord(prepared)
+      if (count === 0) throw staleExecution(step.pipeline_run_id)
     })
   }
 
@@ -430,7 +423,6 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
       sql: this.sql,
       tableName: "pipeline_runs",
       ...filters,
-      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -540,7 +532,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
       params.push(input.datasetId)
     }
 
-    index = appendRunListFilters(whereClauses, params, index, input)
+    appendRunListFilters(whereClauses, params, input)
 
     const { rows, total, hasMore } = await queryRunList<PipelineStepRunDatabaseRow>({
       sql: this.sql,
@@ -548,7 +540,6 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
       ...(input.pipelineRunId || input.pipelineRunIds ? { work: "short" as const } : {}),
       whereClauses,
       params,
-      nextIndex: index,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -584,7 +575,7 @@ function pipelineRunFilters(input: ListPipelineRunsInput): RunFilters | null {
     params.push(...input.pipelineIds)
   }
 
-  appendRunListFilters(whereClauses, params, index, input, "COALESCE(started_at, queued_at)")
+  appendRunListFilters(whereClauses, params, input, "COALESCE(started_at, queued_at)")
 
   return { whereClauses, params }
 }

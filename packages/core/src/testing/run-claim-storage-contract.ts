@@ -1125,8 +1125,11 @@ function describeCancelBesideACommit<TStorage extends RunClaimStorageContractSto
   test("Pipeline: a run whose step prepared its commit is not cancelled until the step ends", async () => {
     await withStorage(async (storage) => {
       const { runs, step, commit } = await startPipelineStep(storage)
-      const prepared = await runs.prepareStepCommit(commit)
-      expect(prepared.commitPreparedAt).toBeInstanceOf(Date)
+      await runs.prepareStepCommit(commit)
+      const {
+        steps: [prepared],
+      } = await runs.listSteps({ projectId, pipelineRunId: "run" })
+      expect(prepared?.commitPreparedAt).toBeInstanceOf(Date)
       await expect(runs.cancel(cancel)).resolves.toMatchObject({
         outcome: "saving",
         run: { id: "run", status: "running" },
@@ -1134,7 +1137,7 @@ function describeCancelBesideACommit<TStorage extends RunClaimStorageContractSto
 
       // What the first execution prepared may have landed, so starting over does not forget it.
       const restarted = await runs.startStep(step)
-      expect(restarted.commitPreparedAt).toEqual(prepared.commitPreparedAt)
+      expect(restarted.commitPreparedAt).toEqual(prepared?.commitPreparedAt)
       await expect(runs.cancel(cancel)).resolves.toMatchObject({ outcome: "saving" })
 
       await runs.finishStep({

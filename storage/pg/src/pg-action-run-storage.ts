@@ -24,8 +24,9 @@ import type {
 } from "@sixb/core/storage"
 import { ActionRunError } from "@sixb/core/storage"
 import type { SqlParameter } from "./pg-client"
+import { queryRunList } from "./run-list-query"
 import { queryRunSpans, type RunFilters } from "./run-span-query"
-import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgActionRunStorage implements ActionRunStorage {
   constructor(
@@ -171,43 +172,15 @@ export class PgActionRunStorage implements ActionRunStorage {
     const filters = actionRunFilters(input)
     if (!filters) return { runs: [], hasMore: false, total: 0 }
 
-    const { whereClauses, params } = filters
-    let index = params.length + 1
-    const where = `WHERE ${whereClauses.join(" AND ")}`
-    const order = input.order === "asc" ? "ASC" : "DESC"
-    const offset = input.offset ?? 0
-
-    const queryParams = [...params]
-    let query = `
-      SELECT * FROM action_runs
-      ${where}
-      ORDER BY started_at ${order}, id ${order}
-    `
-
-    if (input.limit !== undefined) {
-      query += ` LIMIT $${index++} OFFSET $${index++}`
-      queryParams.push(input.limit, offset)
-    } else if (offset > 0) {
-      query += ` OFFSET $${index++}`
-      queryParams.push(offset)
-    }
-
-    const { rows, total } = await runPgRead(this.sql, "scan", async (sql) => {
-      const [counted] = await sql.unsafe<{ count: string | number }[]>(
-        `SELECT COUNT(*)::bigint AS count FROM action_runs ${where}`,
-        params
-      )
-      const rows = await sql.unsafe<DatabaseRow[]>(query, queryParams)
-
-      return { rows, total: Number(counted?.count ?? 0) }
+    const { rows, total, hasMore } = await queryRunList<DatabaseRow>({
+      sql: this.sql,
+      tableName: "action_runs",
+      ...filters,
+      order: input.order,
+      limit: input.limit,
+      offset: input.offset,
     })
-    const runs = rows.map((row) => rowToActionRunRecord(row))
-
-    return {
-      runs,
-      hasMore: offset + runs.length < total,
-      total,
-    }
+    return { runs: rows.map(rowToActionRunRecord), hasMore, total }
   }
 
   async listSpans(input: ListActionRunSpansInput): Promise<readonly RunSpan[]> {

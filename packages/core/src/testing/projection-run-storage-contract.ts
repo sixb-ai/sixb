@@ -617,7 +617,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const storage = context.projectionRuns
         const input = replacementInput("interrupted-run")
         await admitProjectionRun(context, input)
-        await expect(storage.interrupt({ projectId, id: input.id })).resolves.toBe(false)
+        await storage.interrupt({ projectId, id: input.id })
         const taken = await storage.claimNext({ projectId })
         const held = {
           projectId,
@@ -627,7 +627,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         }
         await expect(storage.lockForMaterialization(held)).resolves.toMatchObject({ id: input.id })
 
-        await expect(storage.interrupt({ projectId, id: input.id })).resolves.toBe(true)
+        await storage.interrupt({ projectId, id: input.id })
 
         const refused = await storage.lockForMaterialization(held).catch((error: unknown) => error)
         expect(refused).toBeInstanceOf(Error)

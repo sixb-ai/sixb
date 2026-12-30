@@ -230,7 +230,7 @@ export interface PipelineRunStorage {
    */
   startStep(input: StartPipelineStepRunInput): Promise<PipelineStepRunRecord>
   /** Refused once the run was cancelled, so what a cancelled step wrote never reaches the lake. */
-  prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord>
+  prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<void>
   finishStep(input: FinishPipelineStepRunInput): Promise<PipelineStepRunRecord>
   getById(params: { projectId: string; id: string }): Promise<PipelineRunRecord | null>
   list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult>

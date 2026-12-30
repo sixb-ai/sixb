@@ -133,6 +133,7 @@ export { LogCounter } from "./run-logs/count"
 export { type LogBounds, logPage, logPageStart } from "./run-logs/page"
 export { LOG_CURSORS, type LogLineRow, logLineRow, parseLogLine } from "./run-logs/rows"
 export { LogSearch } from "./run-logs/search"
+export { type RunSpanRow, type RunSpanTable, rowToRunSpan, selectRunSpans } from "./run-spans-sql"
 export { type StorageFollower, startStorageSubscription } from "./subscription"
 export { canFinishSyncRun } from "./sync-runs/transitions"
 export {

@@ -3,9 +3,11 @@ import type { SqlParameter } from "./pg-client"
 import { type PgStoreClient, runPgRead } from "./transactions"
 
 type PgRunListTable =
+  | "action_runs"
   | "agent_runs"
   | "pipeline_runs"
   | "pipeline_step_runs"
+  | "projection_runs"
   | "sync_runs"
   | "webhook_runs"
   | "workflow_runs"
@@ -24,15 +26,14 @@ export function hasEmptyStatuses(input: { readonly statuses?: readonly unknown[]
 export function appendRunListFilters(
   whereClauses: string[],
   params: unknown[],
-  index: number,
   input: {
     readonly statuses?: readonly string[]
     readonly startedAfter?: Date
     readonly startedBefore?: Date
   },
   startedAtExpression: StartedAtExpression = "started_at"
-): number {
-  let nextIndex = index
+): void {
+  let nextIndex = params.length + 1
 
   if (input.statuses) {
     if (input.statuses.length === 0) {
@@ -53,8 +54,6 @@ export function appendRunListFilters(
     whereClauses.push(`${startedAtExpression} <= $${nextIndex++}`)
     params.push(input.startedBefore)
   }
-
-  return nextIndex
 }
 
 export async function queryRunList<TRow>(input: {
@@ -64,7 +63,6 @@ export async function queryRunList<TRow>(input: {
   readonly tableName: PgRunListTable
   readonly whereClauses: readonly string[]
   readonly params: readonly unknown[]
-  readonly nextIndex: number
   readonly order?: "asc" | "desc"
   /** Orders by this instead of when each row started: a run's nodes come in node order. */
   /** `item_index`: a node's children, in item order. */
@@ -82,7 +80,9 @@ export async function queryRunList<TRow>(input: {
     input.orderColumn ??
     (input.tableName === "agent_runs"
       ? "COALESCE(started_at, created_at)"
-      : input.tableName === "sync_runs" || input.tableName === "pipeline_runs"
+      : input.tableName === "sync_runs" ||
+          input.tableName === "pipeline_runs" ||
+          input.tableName === "projection_runs"
         ? "COALESCE(started_at, queued_at)"
         : input.tableName === "workflow_agent_node_runs"
           ? "created_at"
@@ -93,7 +93,7 @@ export async function queryRunList<TRow>(input: {
     ${where}
     ORDER BY ${orderColumn} ${order}, ${idColumn} ${order}
   `
-  let nextIndex = input.nextIndex
+  let nextIndex = queryParams.length + 1
 
   if (input.limit !== undefined) {
     query += ` LIMIT $${nextIndex++} OFFSET $${nextIndex++}`

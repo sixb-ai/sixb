@@ -192,16 +192,13 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
         const run = requireSqliteRun(this.db, PIPELINE_RUNS, projectId, id)
         const saving = this.db
           .query(
-            `SELECT commit_prepared_at FROM pipeline_step_runs
+            `SELECT 1 FROM pipeline_step_runs
              WHERE project_id = ? AND pipeline_run_id = ? AND status = 'running'
                AND commit_prepared_at IS NOT NULL
              LIMIT 1`
           )
-          .get(projectId, id) as { readonly commit_prepared_at: string } | null
-        const outcome = planRunCancel({
-          status: run.status,
-          ...(saving ? { commitPreparedAt: new Date(saving.commit_prepared_at) } : {}),
-        })
+          .get(projectId, id)
+        const outcome = planRunCancel(run.status, saving !== null)
         if (outcome !== "cancelled") return { outcome, run }
 
         return { outcome, run: this.cancelWithSteps(input) }
@@ -371,15 +368,13 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
       )
   }
 
-  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord> {
+  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<void> {
     const { projectId, id, executionToken } = input
-    return this.db
+    this.db
       .transaction(() => {
-        const read = () =>
-          this.db
-            .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
-            .get(projectId, id) as PipelineStepRunDatabaseRow | null
-        const step = read()
+        const step = this.db
+          .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
+          .get(projectId, id) as PipelineStepRunDatabaseRow | null
         if (!step) {
           throw new PipelineRunError(
             `[SixbSqlite] Pipeline step run '${id}' not found for project '${projectId}'.`
@@ -395,7 +390,6 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
             "UPDATE pipeline_step_runs SET commit_prepared_at = ? WHERE project_id = ? AND id = ?"
           )
           .run(new Date().toISOString(), projectId, id)
-        return rowToPipelineStepRunRecord(read() as PipelineStepRunDatabaseRow)
       })
       .immediate()
   }
