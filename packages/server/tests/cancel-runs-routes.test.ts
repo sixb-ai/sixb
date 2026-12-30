@@ -166,6 +166,24 @@ describe("cancelling a run", () => {
     })
   })
 
+  test("a projection that applies only what changed says how many changes it read", async () => {
+    const { storage, get } = await createScene()
+    const { run, execution } = await claimTestRun(storage.projectionRuns, {
+      projectId,
+      id: "projection-run",
+    })
+    await storage.projectionRuns.update({
+      projectId,
+      id: run.id,
+      executionToken: execution.token,
+      identity: run.identity,
+      progress: { sourceChangesRead: 500 },
+    })
+
+    const { runs } = (await get("runs/active")).body as { runs: readonly { id: string }[] }
+    expect(runs.find(({ id }) => id === run.id)).toMatchObject({ rowsRead: 500 })
+  })
+
   // Whoever sees a projection's runs may not be who can stop them, so what lists them says which.
   test("the lists say which runs the caller may cancel", async () => {
     const grants: Partial<GrantIndex> = {

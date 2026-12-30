@@ -212,6 +212,25 @@ describe("cancelling a projection run", () => {
     expect(lines).toEqual([])
   })
 
+  // Its commits overlap: a cancel that did not first refuse new ones could wait for one after
+  // another. Red check: drop `interrupt` from `cancelProjectionRun`.
+  test("a cancel stops the run's commits before it waits for those that are open", async () => {
+    const lakeStorage = new InMemoryLakeStorage()
+    const host = createHost(lakeStorage)
+    const id = await dispatchRooms(host, lakeStorage)
+    const runs = host.storage.projectionRuns!
+    const statuses: unknown[] = []
+    const interrupt = runs.interrupt.bind(runs)
+    runs.interrupt = async (input) => {
+      statuses.push((await runs.getById({ projectId: host.id, id }))?.status)
+      return interrupt(input)
+    }
+
+    const result = await createTestSixb(host).projections.runs.cancel(id)
+    expect(result?.outcome).toBe("cancelled")
+    expect(statuses).toEqual(["queued"])
+  })
+
   // Drop the check for the run's last commit from `cancelProjectionRun`: the run then ends
   // cancelled with everything it was for applied.
   test("a run cancelled after its last commit is left to say it succeeded", async () => {
