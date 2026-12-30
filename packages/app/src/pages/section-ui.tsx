@@ -568,17 +568,27 @@ export function PageTabs<TTab extends string>({
   value,
   onChange,
   variant = "underline",
+  label,
+  className,
 }: {
   readonly tabs: readonly { readonly id: TTab; readonly label: string; readonly count?: number }[]
   readonly value: TTab
   readonly onChange: (tab: TTab) => void
   readonly variant?: "underline" | "segmented"
+  /** What the tabs choose between, where no title above them says it. */
+  readonly label?: string
+  /** Places segmented tabs somewhere other than under the title, such as beside it. */
+  readonly className?: string
 }) {
   if (variant === "segmented") {
     return (
       <div
         role="tablist"
-        className="-mt-2 inline-flex gap-0.5 self-start rounded-[10px] bg-muted p-0.5"
+        aria-label={label}
+        className={cn(
+          "-mt-2 inline-flex shrink-0 gap-0.5 self-start rounded-[10px] bg-muted p-0.5",
+          className
+        )}
       >
         {tabs.map((tab) => (
           <button
