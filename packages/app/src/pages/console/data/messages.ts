@@ -119,7 +119,6 @@ export const en = {
   datasets: {
     title: "Datasets",
     views: { label: "View", tables: "Tables", storage: "Storage" },
-    description: "Versioned tables, written by syncs and pipelines and read by projections.",
     emptyTitle: "No datasets",
     emptyDescription: "A sync or pipeline declares the dataset it writes.",
     declared: "Not written yet",
@@ -411,8 +410,6 @@ export const fr: Translation<DataMessages> = {
   datasets: {
     title: "Jeux de données",
     views: { label: "Affichage", tables: "Tables", storage: "Stockage" },
-    description:
-      "Des tables versionnées, écrites par les synchronisations et les pipelines, lues par les projections.",
     emptyTitle: "Aucun jeu de données",
     emptyDescription: "Une synchronisation ou un pipeline déclare le jeu de données qu’il écrit.",
     declared: "Pas encore écrit",

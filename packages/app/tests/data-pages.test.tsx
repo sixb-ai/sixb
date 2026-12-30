@@ -18,6 +18,7 @@ import {
   getSyncQueryKey,
   listConnectorAccountsQueryKey,
   listDatasetRowsQueryKey,
+  listDatasetsQueryKey,
   listDatasetVersionsQueryKey,
   listProjectionsQueryKey,
   listSyncRunsQueryKey,
@@ -783,6 +784,62 @@ describe("a dataset version's details", () => {
 
     expect(within(sheet).getByText("A sync")).toBeDefined()
     expect(within(sheet).queryByText("Computed from")).toBeNull()
+  })
+})
+
+describe("Datasets", () => {
+  // Removal proof: drop the page's `views` from its list, and the failing row loses its figures.
+  test("keep their figures while what writes them fails, and say that it does", () => {
+    const at = new Date().toISOString()
+    const { view } = renderPage(<ConsoleDatasetsPage />, {
+      path: "/console/datasets",
+      data: [
+        [
+          listDatasetsQueryKey(),
+          [
+            {
+              id: "raw.orders",
+              kind: "dataset",
+              schema: { columns: [{ name: "id", type: "string" }] },
+              materialized: true,
+              latestVersion: {
+                datasetId: "raw.orders",
+                versionId: "v1",
+                mode: "snapshot",
+                createdAt: at,
+                rowCount: 1200,
+              },
+              syncIds: ["sync-orders"],
+              sourcePipelineIds: [],
+              targetPipelineIds: [],
+              projectionIds: [],
+            },
+          ],
+        ],
+        [
+          getRunDayQueryKey({ query: { kind: "sync" } }),
+          {
+            from: at,
+            to: at,
+            definitions: [
+              {
+                definitionId: "sync-orders",
+                total: 2,
+                failed: 2,
+                failing: { since: at, inARow: 2 },
+                latest: { status: "failed", startedAt: at, finishedAt: at },
+                marks: [],
+              },
+            ],
+          },
+        ],
+        [getRunDayQueryKey({ query: { kind: "pipeline" } }), { from: at, to: at, definitions: [] }],
+      ],
+    })
+
+    expect(view.getByTitle("raw.orders").textContent).toBe("Failingraw.orders11,200")
+    expect(view.getByRole("tab", { name: "Storage" })).toBeDefined()
+    expect(view.queryByRole("tab", { name: /Failing/ })).toBeNull()
   })
 })
 

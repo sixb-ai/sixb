@@ -7,6 +7,7 @@ import {
   definitionState,
   mergeMarks,
   type RunMark,
+  writersDay,
 } from "../src/pages/console/definitions/run-day"
 
 const at = (time: string) => `2026-10-07T${time}:00.000Z`
@@ -23,7 +24,7 @@ const day = (marks: readonly RunMark[], more: Partial<DefinitionDay> = {}): Defi
   definitionId: "orders",
   total: marks.length,
   failed: 0,
-  latest: { status: "succeeded", startedAt: "2026-05-16T09:00:00.000Z" },
+  latest: { status: "succeeded", startedAt: at("08:00") },
   marks: [...marks],
   ...more,
 })
@@ -90,4 +91,29 @@ test("a day is marked every six hours of the reader's clock", () => {
     expect(tick.left).toBe(dayPosition(tick.at.getTime(), then))
   }
   expect(dayPosition(then - DAY_MS - 1, then)).toBe(0)
+})
+
+test("a dataset's day is that of all that writes it", () => {
+  const nightly = day([mark("succeeded", "01:00", "01:10")], {
+    definitionId: "nightly",
+    total: 1,
+    failed: 1,
+  })
+  const hourly = day([mark("succeeded", "01:05", "01:20"), mark("succeeded", "09:00", "09:10")], {
+    definitionId: "hourly",
+    failing: { since: at("08:00"), inARow: 1 },
+    latest: { status: "failed", startedAt: at("10:00") },
+  })
+
+  expect(writersDay("orders", [undefined, nightly])).toEqual({ ...nightly, definitionId: "orders" })
+  expect(writersDay("orders", [undefined])).toBeUndefined()
+
+  const both = writersDay("orders", [nightly, hourly])
+  expect(both).toMatchObject({
+    total: 3,
+    failed: 1,
+    failing: hourly.failing,
+    latest: hourly.latest,
+  })
+  expect(both?.marks).toHaveLength(2)
 })

@@ -39,8 +39,9 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { ChevronLeft, ChevronRight, Columns3, Database, Info, Search } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
-import { DetailFallback, SectionPage, SectionWorkspace, WorkspaceHeader } from "../../section-page"
+import { folderBack } from "../../folders"
+import { datasetHref } from "../../routes"
+import { DetailFallback, SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import {
   apiErrorMessage,
   CopyButton,
@@ -51,14 +52,13 @@ import {
   PageTabs,
   Panel,
   PanelEmpty,
-  PanelRow,
-  PanelSkeleton,
-  Pill,
   useFormat,
   useNumbers,
 } from "../../section-ui"
-import { MetaSkeleton, SkeletonBlock, TrailingSkeleton } from "../skeletons"
-import { useDatasetLiveUpdates } from "./live-updates"
+import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { type RunDay, useRunDay, writersDay } from "../definitions/run-day"
+import { MetaSkeleton, SkeletonBlock } from "../skeletons"
+import { useDatasetLiveUpdates, usePipelineLiveUpdates, useSyncLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
 import { DatasetProducerLabel, DatasetVersionInputs } from "./producer"
 import { SchemaPanel } from "./schema"
@@ -93,99 +93,61 @@ export function ConsoleDatasetsPage() {
 
 function DatasetTables({ views }: { readonly views: ReactNode }) {
   const messages = useDataMessages()
-  const format = useFormat()
   const numbers = useNumbers()
+  // A dataset's day is that of the syncs and pipelines that write it.
   useDatasetLiveUpdates()
-  const datasetsQuery = useQuery({ ...listDatasetsOptions(), retry: false })
-  const browser = useFolderBrowser({
-    items: datasetsQuery.data ?? noItems,
-    title: messages.datasets.title,
-    description: messages.datasets.description,
+  useSyncLiveUpdates()
+  usePipelineLiveUpdates()
+  const syncs = useRunDay("sync")
+  const pipelines = useRunDay("pipeline")
+  const { data, error } = useQuery({ ...listDatasetsOptions(), retry: false })
+  const day = useMemo<RunDay>(
+    () => ({
+      behindMs: syncs.behindMs,
+      failed: syncs.failed || pipelines.failed,
+      byId: new Map(
+        data?.flatMap(({ id, syncIds, targetPipelineIds }) => {
+          const itsDay = writersDay(id, [
+            ...syncIds.map((syncId) => syncs.byId.get(syncId)),
+            ...targetPipelineIds.map((pipelineId) => pipelines.byId.get(pipelineId)),
+          ])
+          return itsDay ? [[id, itsDay] as const] : []
+        })
+      ),
+    }),
+    [data, syncs, pipelines]
+  )
+  const items = data?.map(({ id, folder, schema, latestVersion }): DefinitionItem => {
+    const rows = latestVersion?.rowCount
+    return {
+      id,
+      folder,
+      href: datasetHref(id),
+      failing: false,
+      figures: [numbers.count(schema.columns.length), numbers.count(rows)],
+      brief: latestVersion
+        ? messages.common.rows(rows ?? 0, numbers.count(rows))
+        : messages.datasets.declared,
+      never: "",
+    }
   })
 
   return (
-    <SectionPage
-      section="console"
+    <DefinitionList
       page="datasets"
-      // As wide as the other view, so the tabs stay under the pointer.
-      width="wide"
-      actions={views}
-      {...browser.frame}
-    >
-      {datasetsQuery.isSuccess && datasetsQuery.data.length > 0 ? (
-        <FolderContents browser={browser} rootLabel={messages.datasets.title}>
-          {(datasets) => (
-            <Panel>
-              {datasets.map((dataset) => (
-                <PanelRow
-                  key={dataset.id}
-                  href={`/console/datasets/${encodeURIComponent(dataset.id)}`}
-                  leading={<IconTile icon={Database} />}
-                  title={<span className="truncate">{dataset.id}</span>}
-                  meta={
-                    <>
-                      {dataset.latestVersion?.rowCount !== undefined ? (
-                        <>
-                          <span className="tabular-nums">
-                            {messages.common.rows(
-                              dataset.latestVersion.rowCount,
-                              numbers.count(dataset.latestVersion.rowCount)
-                            )}
-                          </span>
-                          <MetaDot />
-                        </>
-                      ) : null}
-                      <span>{messages.common.columns(dataset.schema.columns.length)}</span>
-                      {dataset.latestVersion ? (
-                        <>
-                          <MetaDot />
-                          <span>
-                            {messages.datasets.updated(
-                              format.relative(dataset.latestVersion.createdAt)
-                            )}
-                          </span>
-                        </>
-                      ) : null}
-                    </>
-                  }
-                  trailing={
-                    <>
-                      {dataset.latestVersion ? null : (
-                        <Pill tone="muted">{messages.datasets.declared}</Pill>
-                      )}
-                      <ChevronRight className="size-4 text-muted-foreground/60" />
-                    </>
-                  }
-                />
-              ))}
-            </Panel>
-          )}
-        </FolderContents>
-      ) : (
-        <Panel>
-          {datasetsQuery.isPending ? (
-            <PanelSkeleton
-              rows={4}
-              interactive
-              trailing={<TrailingSkeleton pill={false} chevron />}
-            />
-          ) : datasetsQuery.isError ? (
-            <PanelEmpty
-              tone="error"
-              icon={Database}
-              title={messages.datasets.title}
-              description={apiErrorMessage(datasetsQuery.error, messages.common.loadFailed)}
-            />
-          ) : (
-            <PanelEmpty
-              icon={Database}
-              title={messages.datasets.emptyTitle}
-              description={messages.datasets.emptyDescription}
-            />
-          )}
-        </Panel>
-      )}
-    </SectionPage>
+      kind="dataset"
+      title={messages.datasets.title}
+      columns={[messages.datasets.columnsMenu, messages.storage.columns.rows]}
+      items={items}
+      error={error}
+      day={day}
+      views={views}
+      empty={{
+        icon: Database,
+        title: messages.datasets.emptyTitle,
+        description: messages.datasets.emptyDescription,
+      }}
+    />
   )
 }
 
