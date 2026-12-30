@@ -94,9 +94,7 @@ export async function cancelProjectionRun(
     )
   } catch (error) {
     if (!(error instanceof ProjectionAppliedError)) throw error
-
-    const stored = await requireRuns(storage.projectionRuns).getById({ projectId, id: run.id })
-    return { outcome: "saving", run: stored ?? run }
+    return { outcome: "saving", run }
   }
 }
 

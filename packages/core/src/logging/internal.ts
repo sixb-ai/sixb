@@ -27,7 +27,6 @@ export {
   type LogContext,
   type LogEntry,
   type LogFields,
-  type LoggedRun,
   type Logger,
   type LoggerProvider,
   type LogLevel,

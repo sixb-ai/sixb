@@ -177,8 +177,8 @@ the run failed, and if the lake cannot say, the run stays open for the next clai
   goes round again.
 - A **pipeline step** does the same: a fenced write just before the commit (`prepareStepCommit`), then
   the guard. A step that loses the guard to the commit it was redoing records that commit instead of
-  failing. Steps are found on record by step id, so a
-  deploy that moves a step does not run it again; a step the deploy removed ends `cancelled`.
+  failing. Steps are found on record by step id, so a deploy that moves a step does not run it again;
+  a step the deploy removed ends `cancelled`.
 
 ### Cancelling a run
 
