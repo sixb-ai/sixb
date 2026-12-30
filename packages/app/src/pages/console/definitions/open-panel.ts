@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react"
+import { useCallback, useEffect, useRef } from "react"
 import { type LinkProps, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { isKeyTaken } from "../../../shell/console-panel"
 
@@ -57,20 +57,45 @@ export function useOpenPanel(): OpenPanel {
   return { openId, close, rowProps }
 }
 
-/** With a panel open, up and down open the row before and after it. */
+/**
+ * With a panel open, up and down open the row before and after it. Closing it gives the focus back
+ * to the row.
+ */
 export function useRowKeys(open: boolean) {
+  // Where the reader is: a page can list what is open twice.
+  const lastRow = useRef<HTMLElement>(undefined)
+
+  useEffect(() => {
+    const onClick = ({ target }: MouseEvent) => {
+      const row = target instanceof Element ? target.closest<HTMLElement>(ROW_SELECTOR) : null
+      if (row) lastRow.current = row
+    }
+    document.addEventListener("click", onClick, true)
+    return () => document.removeEventListener("click", onClick, true)
+  }, [])
+
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    // Not from something else the reader has gone to since.
+    if (wasOpen.current && !open && document.activeElement === document.body) {
+      lastRow.current?.focus({ preventScroll: true })
+    }
+    wasOpen.current = open
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
       const target = event.target instanceof Element ? event.target : null
-      if (step === 0 || isKeyTaken(event) || target?.closest("aside, [role=tab]")) return
+      // In a panel the arrows are for what is focused there, until something is.
+      const elsewhere = target?.closest("aside *, [role=tab]") != null
+      if (step === 0 || isKeyTaken(event) || elsewhere) return
 
       const rows = Array.from(document.querySelectorAll<HTMLElement>(ROW_SELECTOR))
       const isOpen = (row: HTMLElement) => row.hasAttribute("aria-current")
-      // A page can list what is open twice: it is left from where the reader is, for another.
-      const focused = rows.findIndex((row) => row === document.activeElement && isOpen(row))
-      let at = focused === -1 ? rows.findIndex(isOpen) : focused
+      const last = rows.findIndex((row) => row === lastRow.current && isOpen(row))
+      let at = last === -1 ? rows.findIndex(isOpen) : last
       if (at === -1) return
       while (rows[at] && isOpen(rows[at])) at += step
       const next = rows[at]

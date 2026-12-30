@@ -231,6 +231,26 @@ test("a row opens its panel, the arrow keys go to its neighbours, and Escape clo
   expect(address()).toBe("/console/syncs?show=all")
 })
 
+// What a panel holds comes next after its row, not after every other row.
+test("a panel takes the focus, and gives it back to the row", () => {
+  const view = renderList("datasets")
+  const row = view.getByTitle("sync-github-commits")
+  row.focus()
+  fireEvent.click(row)
+  const panel = view.getByRole("complementary", { name: "Commits" })
+  expect(document.activeElement === panel).toBe(true)
+
+  // The arrows still go through the list from there, but not from what is in the panel.
+  fireEvent.keyDown(within(panel).getByRole("link", { name: "Open sync" }), { key: "ArrowDown" })
+  expect(view.queryByRole("complementary", { name: "Labels" }) === null).toBe(true)
+  fireEvent.keyDown(panel, { key: "ArrowDown" })
+  const labels = view.getByRole("complementary", { name: "Labels" })
+  expect(document.activeElement === labels).toBe(true)
+
+  fireEvent.keyDown(labels, { key: "Escape" })
+  expect(document.activeElement?.getAttribute("title")).toBe("sync-github-labels")
+})
+
 test("an address that opens a row opens the folder it is in", () => {
   const view = renderList("actions")
   fireEvent.click(view.getByRole("button", { name: /^github/ }))

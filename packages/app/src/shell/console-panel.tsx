@@ -44,17 +44,20 @@ export function ConsolePanel({
     }
   }, [isMobile])
 
-  // Another row's panel starts at its top.
+  // Another row's panel starts at its top, with the focus: what it holds is next after the row, not
+  // after all the others. The page gives the focus back to the row (`useRowKeys`).
   // biome-ignore lint/correctness/useExhaustiveDependencies: the label is the row.
   useEffect(() => {
     ref.current?.scrollTo?.({ top: 0 })
+    if (!isDialogOpen()) ref.current?.focus({ preventScroll: true })
   }, [label])
 
   const panel = (
     <aside
       ref={ref}
+      tabIndex={-1}
       aria-label={label}
-      className="absolute inset-y-0 right-0 z-[35] w-[23.5rem] overflow-y-auto overscroll-contain border-l border-border bg-card text-card-foreground shadow-[-16px_0_40px_-20px_rgb(0_0_0/0.18)] max-md:inset-x-0 max-md:w-auto max-md:border-l-0 max-md:bg-background max-md:shadow-none @[60rem]/console:static @[60rem]/console:z-auto @[60rem]/console:shrink-0 @[60rem]/console:shadow-none"
+      className="absolute inset-y-0 right-0 z-[35] w-[23.5rem] overflow-y-auto overscroll-contain border-l border-border bg-card text-card-foreground outline-none shadow-[-16px_0_40px_-20px_rgb(0_0_0/0.18)] max-md:inset-x-0 max-md:w-auto max-md:border-l-0 max-md:bg-background max-md:shadow-none @[60rem]/console:static @[60rem]/console:z-auto @[60rem]/console:shrink-0 @[60rem]/console:shadow-none"
     >
       {isMobile ? (
         <div className="sticky top-0 z-10 bg-background px-3 pt-[var(--safe-top)]">
@@ -113,6 +116,10 @@ export function isKeyTaken(event: KeyboardEvent): boolean {
     event.altKey ||
     event.isComposing ||
     target?.closest("input, textarea, select, [contenteditable=true], [role=menu]") != null ||
-    document.querySelector("[role=dialog], [role=alertdialog]") !== null
+    isDialogOpen()
   )
+}
+
+function isDialogOpen(): boolean {
+  return document.querySelector("[role=dialog], [role=alertdialog]") !== null
 }
