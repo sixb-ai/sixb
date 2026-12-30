@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import type { Branches, BranchLogin, ExecutionStorage } from "@sixb/core/storage"
 import { quoteIdent } from "../migrations"
-import { literal } from "../objects/sql-text"
+import { identifier, literal } from "../objects/sql-text"
 import type { ReservedSQL, SQL, SQLClient } from "../pg-client"
 import { pgErrorCode } from "../storage-errors"
 import { runPgTransactionOn, undoOnFailure, withReservedPgConnection } from "../transactions"
@@ -306,7 +306,7 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
 
     const login = user?.name ?? "the database user"
     throw new Error(
-      `[SixbPg] Branches need production's database user '${login}' to create roles, one per branch. As a superuser, run: ALTER ROLE ${quoteIdent(login)} CREATEROLE`
+      `[SixbPg] Branches need production's database user '${login}' to create roles, one per branch. As a superuser, run: ALTER ROLE ${identifier(login)} CREATEROLE`
     )
   }
 
@@ -323,7 +323,7 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
     if (!open) return
 
     throw new Error(
-      `[SixbPg] Every login of production's database may create functions in its schema '${open.name}', and production's queries could run a branch's. Run there: REVOKE CREATE ON SCHEMA ${quoteIdent(open.name)} FROM PUBLIC`
+      `[SixbPg] Every login of production's database may create functions in its schema '${open.name}', and production's queries could run a branch's. Run there: REVOKE CREATE ON SCHEMA ${identifier(open.name)} FROM PUBLIC`
     )
   }
 
@@ -369,10 +369,10 @@ export class PgStorageBranches<TStorage extends { close(): Promise<void> }>
 
     if (!connect.grants) {
       throw new Error(
-        `[SixbPg] Branches need their logins to connect to production's database '${database}', which production's user '${connect.user}' cannot let them. As the database's owner, run: GRANT CONNECT ON DATABASE ${quoteIdent(database)} TO ${quoteIdent(connect.user)} WITH GRANT OPTION`
+        `[SixbPg] Branches need their logins to connect to production's database '${database}', which production's user '${connect.user}' cannot let them. As the database's owner, run: GRANT CONNECT ON DATABASE ${identifier(database)} TO ${identifier(connect.user)} WITH GRANT OPTION`
       )
     }
-    await login.unsafe(`GRANT CONNECT ON DATABASE ${quoteIdent(database)} TO ${quoteIdent(role)}`)
+    await login.unsafe(`GRANT CONNECT ON DATABASE ${identifier(database)} TO ${quoteIdent(role)}`)
   }
 
   async #copy(input: {

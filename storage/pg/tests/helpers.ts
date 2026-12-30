@@ -1,6 +1,7 @@
 import { defineStorageMigrations } from "@sixb/core/storage"
 import { PostgresStorage } from "../src"
 import { createPostgresMigrator, postgresStorageMigrations, quoteIdent } from "../src/migrations"
+import { identifier } from "../src/objects/sql-text"
 import { createPgClient, type SQL, type SQLClient } from "../src/pg-client"
 
 export interface TestStorageOptions {
@@ -10,6 +11,8 @@ export interface TestStorageOptions {
   readonly migrateThrough?: number
   /** The connections its pool opens at most, `TEST_POOL_SIZE` by default. */
   readonly max?: number
+  /** Its database's name, unique to the test: letters, digits and `_` by default. */
+  readonly database?: string
 }
 
 export interface TestStorage {
@@ -42,7 +45,7 @@ export async function createTestStorage(options: TestStorageOptions = {}): Promi
     throw new Error(`[SixbPg] migrateThrough must be between 0 and ${steps.length}.`)
   }
 
-  const database = `sixb_test_${crypto.randomUUID().replaceAll("-", "")}`
+  const database = options.database ?? `sixb_test_${crypto.randomUUID().replaceAll("-", "")}`
   const checkpoint =
     migrated === steps.length ? migrated : migrated - (migrated % CHECKPOINT_INTERVAL)
   const template = checkpoint > 0 ? await migratedTemplate(checkpoint) : undefined
@@ -68,7 +71,7 @@ export async function disposeTestStorage(storage: PostgresStorage): Promise<void
   const database = databases.get(storage)
   if (!database) return
   databases.delete(storage)
-  await adminClient().unsafe(`DROP DATABASE IF EXISTS ${quoteIdent(database)} WITH (FORCE)`)
+  await adminClient().unsafe(`DROP DATABASE IF EXISTS ${identifier(database)} WITH (FORCE)`)
 }
 
 /**
@@ -158,7 +161,7 @@ async function migrateDatabase(database: string, migrated: number): Promise<void
 
 async function createDatabase(name: string, template?: string): Promise<void> {
   const from = template ? ` TEMPLATE ${quoteIdent(template)}` : ""
-  await adminClient().unsafe(`CREATE DATABASE ${quoteIdent(name)}${from}`)
+  await adminClient().unsafe(`CREATE DATABASE ${identifier(name)}${from}`)
 }
 
 function adminClient(): SQL {
