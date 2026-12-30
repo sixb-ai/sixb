@@ -10,6 +10,7 @@ import {
 } from "../src/branches/tables"
 import { quoteIdent } from "../src/migrations"
 import { ensureObjectPartition, objectPartitionName } from "../src/objects/partitions"
+import { identifier } from "../src/objects/sql-text"
 import { createPgClient, type ReservedSQL, type SQL } from "../src/pg-client"
 import { getPostgresStorageTestingAdapter } from "../src/testing"
 import { lockAdvisoryKeys, withReservedPgConnection } from "../src/transactions"
@@ -525,16 +526,17 @@ describe("PostgresStorage branches", () => {
   )
 
   // A server that keeps its databases apart takes CONNECT from every login. Red check: drop
-  // `#letConnect`: the copy fails, its login refused.
+  // `#letConnect`: the copy fails, its login refused. The database's name is its owner's choice: with
+  // `quoteIdent` there instead of `identifier`, a hyphen fails the copy too.
   test(
     "a branch's login connects to a database only some may connect to",
     async () => {
-      const { storage } = await createTestStorage()
+      const { storage } = await createTestStorage({ database: `sixb-test-${crypto.randomUUID()}` })
       const sql = sqlOf(storage)
       const [{ database }] = await sql<{ database: string }[]>`
         SELECT current_database() AS database`
       try {
-        await sql.unsafe(`REVOKE CONNECT ON DATABASE ${quoteIdent(database)} FROM PUBLIC`)
+        await sql.unsafe(`REVOKE CONNECT ON DATABASE ${identifier(database)} FROM PUBLIC`)
         const login = await storage.branches!.create("feature/churn")
         const branch = await storage.branches!.open("feature/churn", login!)
         await branch.close()
@@ -582,14 +584,16 @@ describe("PostgresStorage branches", () => {
     async () => {
       const { storage } = await createTestStorage()
       const sql = sqlOf(storage)
-      const open = `open_${crypto.randomUUID().replaceAll("-", "")}`
+      const open = `open-${crypto.randomUUID()}`
       try {
-        await sql.unsafe(`CREATE SCHEMA ${open}; GRANT CREATE ON SCHEMA ${open} TO PUBLIC`)
+        await sql.unsafe(
+          `CREATE SCHEMA ${identifier(open)}; GRANT CREATE ON SCHEMA ${identifier(open)} TO PUBLIC`
+        )
 
         const refused = await errorOf(() => storage.branches!.create("feature/churn"))
         expect(String(refused)).toContain(`REVOKE CREATE ON SCHEMA "${open}" FROM PUBLIC`)
       } finally {
-        await sql.unsafe(`DROP SCHEMA IF EXISTS ${open}`)
+        await sql.unsafe(`DROP SCHEMA IF EXISTS ${identifier(open)}`)
         await dispose(storage)
       }
     },
@@ -601,12 +605,13 @@ describe("PostgresStorage branches", () => {
     async () => {
       const { storage, connectionString } = await createTestStorage()
       const sql = sqlOf(storage)
-      const login = `sixb_login_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
+      const login = `sixb-login-${crypto.randomUUID()}`
+      const role = identifier(login)
       const [{ database }] = await sql<
         { database: string }[]
       >`SELECT current_database() AS database`
-      await sql.unsafe(`CREATE ROLE ${login} LOGIN PASSWORD 'login'`)
-      await sql.unsafe(`GRANT CREATE ON DATABASE ${quoteIdent(database)} TO ${login}`)
+      await sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD 'login'`)
+      await sql.unsafe(`GRANT CREATE ON DATABASE ${quoteIdent(database)} TO ${role}`)
 
       const url = new URL(connectionString)
       url.username = login
@@ -621,7 +626,7 @@ describe("PostgresStorage branches", () => {
 
         const refused = await errorOf(() => production.branches!.create("feature/churn"))
         expect(String(refused)).toContain(`ALTER ROLE "${login}" CREATEROLE`)
-        await sql.unsafe(`ALTER ROLE ${login} CREATEROLE`)
+        await sql.unsafe(`ALTER ROLE ${role} CREATEROLE`)
 
         await production.auth.users.create({ projectId: "p", id: "u1", email: "u1@example.com" })
         const branch = await createAndOpen(production, "feature/churn")
@@ -637,8 +642,8 @@ describe("PostgresStorage branches", () => {
       } finally {
         await production.close()
         await sql.unsafe("DROP SCHEMA IF EXISTS app CASCADE")
-        await sql.unsafe(`DROP OWNED BY ${login}`)
-        await sql.unsafe(`DROP ROLE ${login}`)
+        await sql.unsafe(`DROP OWNED BY ${role}`)
+        await sql.unsafe(`DROP ROLE ${role}`)
         await dispose(storage)
       }
     },
