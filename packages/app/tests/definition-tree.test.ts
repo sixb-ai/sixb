@@ -74,4 +74,5 @@ test("a name leaves out its kind and its folders, and is never left empty", () =
   expect(short("githubber", "github")).toBe("githubber")
   expect(short("sync-", "github")).toBe("sync-")
   expect(short("sync-all")).toBe("all")
+  expect(short("read-mail-thread", "mail/read-mail-thread")).toBe("read-mail-thread")
 })

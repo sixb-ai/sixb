@@ -84,7 +84,6 @@ export function ConsoleSyncsPage() {
         icon: RefreshCw,
         title: messages.syncs.emptyTitle,
         description: messages.syncs.emptyDescription,
-        loadFailed: messages.common.loadFailed,
       }}
     />
   )

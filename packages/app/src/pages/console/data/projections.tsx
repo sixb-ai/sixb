@@ -7,10 +7,11 @@ import {
   useEvents,
 } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
-import { Activity, ArrowRight, Box, ChevronRight, Layers, Link2 } from "lucide-react"
-import { type ComponentType, type ReactNode, useMemo, useState } from "react"
+import { Activity, ArrowRight, Box, Layers, Link2 } from "lucide-react"
+import { type ComponentType, type ReactNode, useState } from "react"
 import { Link, useParams } from "react-router-dom"
-import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
+import { folderBack } from "../../folders"
+import { projectionHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -29,13 +30,14 @@ import {
   Pill,
   RunStatusPill,
   Stats,
-  ToolbarTabs,
   UnrecordedHistory,
   useFormat,
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
-import { LateEvents } from "../late-events"
+import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DAY_REFRESH_MS, useRunDay } from "../definitions/run-day"
+import { useRunFigures } from "../definitions/run-figures"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import { useDataMessages } from "./messages"
 import { WhereItSits } from "./source-strip"
@@ -46,7 +48,6 @@ type Projection =
   | ListProjectionsResponse["telemetryProjections"][number]
 type ProjectionRun = ListProjectionRunsResponse["runs"][number]
 type ProjectionKind = "object" | "link" | "telemetry"
-type Tab = "all" | ProjectionKind
 
 const kindIcons: Record<ProjectionKind, ComponentType<{ readonly className?: string }>> = {
   object: Box,
@@ -82,131 +83,48 @@ export function projectionRunsPollInterval(
   return pending || now - committedAt < COMMIT_WATCH_MS ? RUN_POLL_MS : false
 }
 
-/** Console › Projections: how datasets become objects, links and telemetry. */
+/** Console › Projections: how datasets become objects, links and telemetry, and how the day went. */
 export function ConsoleProjectionsPage() {
   const messages = useDataMessages()
-  const [tab, setTab] = useState<Tab>("all")
-  const projectionsQuery = useQuery({ ...listProjectionsOptions(), retry: false })
-  const data = projectionsQuery.data
-  const all = useMemo<readonly Projection[]>(
-    () =>
-      data
-        ? [...data.objectProjections, ...data.linkProjections, ...data.telemetryProjections]
-        : noItems,
-    [data]
-  )
-  const browser = useFolderBrowser({
-    items: all,
-    title: messages.projections.title,
-    description: messages.projections.description,
+  const day = useRunDay("projection")
+  const figures = useRunFigures(day)
+  const { data, error } = useQuery({
+    ...listProjectionsOptions(),
+    retry: false,
+    // Its runs publish no events: read again as often as their day is.
+    refetchInterval: DAY_REFRESH_MS,
+  })
+  const projections: readonly Projection[] | undefined = data && [
+    ...data.objectProjections,
+    ...data.linkProjections,
+    ...data.telemetryProjections,
+  ]
+  const items = projections?.map((projection): DefinitionItem => {
+    const { id, folder, datasetId, latestRun } = projection
+    return {
+      id,
+      folder,
+      keywords: [messages.projections.kinds[kindOf(projection)], datasetId, targetOf(projection)],
+      href: projectionHref(id),
+      ...figures.of(id, latestRun),
+    }
   })
 
   return (
-    <SectionPage section="console" page="projections" {...browser.frame}>
-      <LateEvents />
-      {all.length > 0 ? (
-        <FolderContents browser={browser} rootLabel={messages.projections.title}>
-          {(projections) => (
-            <ProjectionsPanel projections={projections} tab={tab} onTabChange={setTab} />
-          )}
-        </FolderContents>
-      ) : (
-        <Panel
-          toolbar={projectionsQuery.isPending ? <SkeletonBlock className="h-7 w-56" /> : undefined}
-        >
-          {projectionsQuery.isPending ? (
-            <PanelSkeleton rows={3} interactive trailing={<TrailingSkeleton chevron />} />
-          ) : projectionsQuery.isError ? (
-            <PanelEmpty
-              tone="error"
-              icon={Layers}
-              title={messages.projections.title}
-              description={apiErrorMessage(projectionsQuery.error, messages.common.loadFailed)}
-            />
-          ) : (
-            <PanelEmpty
-              icon={Layers}
-              title={messages.projections.emptyTitle}
-              description={messages.projections.emptyDescription}
-            />
-          )}
-        </Panel>
-      )}
-    </SectionPage>
-  )
-}
-
-/** Projections with a tab for each kind among them, so no tab is ever empty. */
-function ProjectionsPanel({
-  projections,
-  tab: chosen,
-  onTabChange,
-}: {
-  readonly projections: readonly Projection[]
-  readonly tab: Tab
-  readonly onTabChange: (tab: Tab) => void
-}) {
-  const messages = useDataMessages()
-  const format = useFormat()
-  const count = (kind: ProjectionKind) => projections.filter((p) => kindOf(p) === kind).length
-  const tabs = (
-    [
-      { id: "all", label: messages.projections.tabs.all, count: projections.length },
-      { id: "object", label: messages.projections.tabs.object, count: count("object") },
-      { id: "link", label: messages.projections.tabs.link, count: count("link") },
-      { id: "telemetry", label: messages.projections.tabs.telemetry, count: count("telemetry") },
-    ] satisfies { id: Tab; label: string; count: number }[]
-  ).filter((entry) => entry.id === "all" || entry.count > 0)
-  // A folder without the chosen kind shows all of its own.
-  const tab = tabs.some((entry) => entry.id === chosen) ? chosen : "all"
-  const shown =
-    tab === "all" ? projections : projections.filter((projection) => kindOf(projection) === tab)
-
-  return (
-    <Panel toolbar={<ToolbarTabs value={tab} onChange={onTabChange} tabs={tabs} />}>
-      {shown.map((projection) => {
-        const kind = kindOf(projection)
-        return (
-          <PanelRow
-            key={projection.id}
-            href={`/console/projections/${encodeURIComponent(projection.id)}`}
-            leading={<IconTile icon={kindIcons[kind]} />}
-            title={<span className="truncate">{humanize(projection.id)}</span>}
-            meta={
-              <>
-                <span>{messages.projections.kinds[kind]}</span>
-                <MetaDot />
-                <span className="inline-flex min-w-0 items-center gap-1">
-                  <span className="truncate font-mono text-xs">{projection.datasetId}</span>
-                  <ArrowRight className="size-3 shrink-0" />
-                  <span className="truncate">{targetOf(projection)}</span>
-                </span>
-                {projection.latestRun ? (
-                  <>
-                    <MetaDot />
-                    <span>
-                      {format.relative(
-                        projection.latestRun.startedAt ?? projection.latestRun.queuedAt
-                      )}
-                    </span>
-                  </>
-                ) : null}
-              </>
-            }
-            trailing={
-              <>
-                {projection.latestRun ? (
-                  <RunStatusPill status={projection.latestRun.status} />
-                ) : (
-                  <Pill tone="muted">{messages.common.neverRun}</Pill>
-                )}
-                <ChevronRight className="size-4 text-muted-foreground/60" />
-              </>
-            }
-          />
-        )
-      })}
-    </Panel>
+    <DefinitionList
+      page="projections"
+      kind="projection"
+      title={messages.projections.title}
+      columns={figures.columns}
+      items={items}
+      error={error}
+      day={day}
+      empty={{
+        icon: Layers,
+        title: messages.projections.emptyTitle,
+        description: messages.projections.emptyDescription,
+      }}
+    />
   )
 }
 

@@ -23,12 +23,12 @@ import {
 import { Link, useSearchParams } from "react-router-dom"
 import { SectionPage } from "../../section-page"
 import {
-  apiErrorMessage,
   formatDuration,
   PageTabs,
   Panel,
   PanelEmpty,
   SkeletonText,
+  useLoadFailure,
   useRunStatusLabels,
   Warning,
 } from "../../section-ui"
@@ -48,6 +48,8 @@ import { definitionTree, folderPath, type TreeFolder, type TreeRow } from "./tre
 export interface DefinitionItem {
   readonly id: string
   readonly folder?: string
+  /** What else a search finds it by, such as what it reads and fills. */
+  readonly keywords?: readonly string[]
   readonly href: string
   /** A mark for where it comes from, such as a connector's, and what to compare it by. */
   readonly icon?: { readonly key: string; readonly mark: ReactNode }
@@ -77,8 +79,9 @@ export interface DefinitionListProps {
     readonly icon: LucideIcon
     readonly title: string
     readonly description: string
-    readonly loadFailed: string
   }
+  /** What the page shows under the list, whether or not the list has anything. */
+  readonly children?: ReactNode
 }
 
 type Show = "all" | "running" | "failing"
@@ -99,8 +102,10 @@ export function DefinitionList({
   error,
   day,
   empty,
+  children,
 }: DefinitionListProps) {
   const messages = useDefinitionMessages()
+  const failure = useLoadFailure(error)
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState("")
   const now = useNow(NOW_EVERY_MS) + day.behindMs
@@ -119,7 +124,10 @@ export function DefinitionList({
   const running = entries.filter((entry) => entry.state.active)
   const failing = entries.filter((entry) => entry.state.failing)
   const shown = { all: entries, running, failing }[show].filter((entry) =>
-    `${entry.folder ?? ""}/${entry.id}`.toLowerCase().includes(query)
+    [`${entry.folder ?? ""}/${entry.id}`, ...(entry.keywords ?? [])]
+      .join(" ")
+      .toLowerCase()
+      .includes(query)
   )
 
   return (
@@ -174,11 +182,7 @@ export function DefinitionList({
             <PanelEmpty
               icon={empty.icon}
               {...(items === undefined
-                ? {
-                    tone: "error",
-                    title,
-                    description: apiErrorMessage(error, empty.loadFailed),
-                  }
+                ? { tone: "error", ...failure }
                 : { title: empty.title, description: empty.description })}
             />
           </Panel>
@@ -201,6 +205,7 @@ export function DefinitionList({
             narrowed={query.length > 0 || show !== "all"}
           />
         )}
+        {children}
       </div>
     </SectionPage>
   )
@@ -470,15 +475,17 @@ function FolderBrief({ folder }: { readonly folder: TreeFolder<Entry> }) {
         <button
           type="button"
           onClick={openAll}
+          aria-label={eventful.length > 0 ? undefined : messages.items(quiet.length)}
           className={cn(
             rowClass,
             narrowClass,
             "w-full gap-y-1 pt-1.5 pb-2 text-left text-muted-foreground"
           )}
         >
-          <span className="text-[0.9375rem] leading-6">
-            {eventful.length > 0 ? messages.more(quiet.length) : messages.items(quiet.length)}
-          </span>
+          {/* On its own, the folder's name above has said how many. */}
+          {eventful.length > 0 ? (
+            <span className="text-[0.9375rem] leading-6">{messages.more(quiet.length)}</span>
+          ) : null}
           <DayTimeline
             marks={mergeMarks(quiet.flatMap((row) => row.item.day?.marks ?? []))}
             now={now}
