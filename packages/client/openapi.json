@@ -91568,6 +91568,10 @@
                                   },
                                   "id": {
                                     "type": "string"
+                                  },
+                                  "definitionId": {
+                                    "type": "string",
+                                    "description": "What runs. A webhook is named with its connector: `github/push`. Absent for an agent."
                                   }
                                 },
                                 "required": ["kind", "id"],

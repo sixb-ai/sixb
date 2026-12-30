@@ -74,6 +74,7 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
   const logSession = resolveLoggingService(runtime.id, runtime.logging).startExecution({
     kind: "pipeline",
     id: job.id,
+    definitionId: job.pipelineId,
   })
   const steps: PipelineStepRunResult[] = []
   let output: DatasetVersionRef | undefined

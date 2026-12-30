@@ -13,7 +13,14 @@ import {
   DEFAULT_MAX_LOG_RECORD_BYTES,
 } from "./limits"
 import { RunLogSession } from "./run-logger"
-import type { LoggerProvider, LogLevel, LogRunRef, SixbRunKind, StoredLogLine } from "./types"
+import type {
+  LoggedRun,
+  LoggerProvider,
+  LogLevel,
+  LogRunRef,
+  SixbRunKind,
+  StoredLogLine,
+} from "./types"
 import { LogWriter } from "./writer"
 
 export interface LogsPage {
@@ -137,7 +144,7 @@ export class LoggingService {
   }
 
   /** Start the single logger session owned by one worker execution. */
-  startExecution(run: LogRunRef): RunLogSession {
+  startExecution(run: LoggedRun): RunLogSession {
     const writer = this.writer
     return new RunLogSession({
       run,

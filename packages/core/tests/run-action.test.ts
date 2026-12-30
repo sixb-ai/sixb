@@ -1086,7 +1086,10 @@ describe("runAction", () => {
     expect(line).toMatchObject({
       level: "info",
       fields: { status: "active" },
-      context: { phase: "writeback", run: { kind: "action", id: "act_log" } },
+      context: {
+        phase: "writeback",
+        run: { kind: "action", id: "act_log", definitionId: "noteStatus" },
+      },
     })
   })
 

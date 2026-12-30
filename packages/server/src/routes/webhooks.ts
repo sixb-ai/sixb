@@ -21,6 +21,7 @@ import {
   createWebhookConnections,
   holdWebhookRun,
   isStaticConnectorDefinition,
+  webhookDefinitionId,
 } from "@sixb/core/internal/webhooks"
 import type {
   WebhookRunExecution,
@@ -121,6 +122,10 @@ async function dispatchWebhook(options: DispatchWebhookOptions): Promise<unknown
   const executionLogs = options.host.logging.startExecution({
     kind: "webhook",
     id: admission.run.id,
+    definitionId: webhookDefinitionId({
+      connectorId: options.registered.connector.id,
+      webhookId: options.registered.webhook.id,
+    }),
   })
   try {
     return await executeWebhookHandler(

@@ -200,6 +200,7 @@ export async function runSyncJob(input: RunSyncJobInput): Promise<SyncRunResult>
   const logSession = resolveLoggingService(runtime.id, runtime.logging).startExecution({
     kind: "sync",
     id: run.id,
+    definitionId: run.syncId,
   })
 
   const execution: SyncExecution = {

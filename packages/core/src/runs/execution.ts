@@ -5,6 +5,7 @@ import type { ProjectionsRuntime } from "../projections/execution"
 import type { SixbRuntimeContext } from "../runtime/types"
 import { type RunSpan, runSpanTimes } from "../storage/run-listing"
 import type { SyncsRuntime } from "../syncs/execution"
+import { webhookDefinitionId } from "../webhooks/registry"
 import type { WorkflowsRuntime } from "../workflows/execution"
 import { type DefinitionRunDay, summarizeRunDay, usualDuration } from "./day"
 
@@ -336,10 +337,6 @@ interface ActivePage {
 
 function idsOf(definitions: readonly { readonly id: string }[]): readonly string[] {
   return definitions.map((definition) => definition.id)
-}
-
-function webhookDefinitionId(webhook: WebhookReference): string {
-  return `${webhook.connectorId}/${webhook.webhookId}`
 }
 
 /** The definition may have lost steps since the run started: it is never at step 4 of 3. */

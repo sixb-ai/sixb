@@ -4,11 +4,11 @@ import type {
   LogContext,
   LogEntry,
   LogFields,
+  LoggedRun,
   Logger,
   LoggerProvider,
   LogLevel,
   LogRecord,
-  LogRunRef,
 } from "./types"
 import { isLevelEnabled, normalizeLogError } from "./types"
 
@@ -31,7 +31,7 @@ export interface RunLogCaptureOptions {
 
 /** @internal Dependencies used to create one execution-scoped log session. */
 export interface RunLogSessionOptions {
-  readonly run: LogRunRef
+  readonly run: LoggedRun
   readonly provider: LoggerProvider
   readonly capture?: RunLogCaptureOptions
 }

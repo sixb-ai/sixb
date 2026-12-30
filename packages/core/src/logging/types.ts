@@ -47,9 +47,18 @@ export interface LogRunRef {
   readonly id: string
 }
 
+/** The run that writes a line, with what it runs. */
+export interface LoggedRun extends LogRunRef {
+  /**
+   * What runs, as the Console names it: a webhook with its connector, `github/push`. Absent for an
+   * agent, which runs no definition, and on lines older than this field.
+   */
+  readonly definitionId?: string
+}
+
 /** Framework-owned metadata. It cannot be overwritten through `Logger.child()`. */
 export interface LogContext {
-  readonly run: LogRunRef
+  readonly run: LoggedRun
   readonly stepId?: string
   readonly phase?: string
   readonly attempt?: number
@@ -127,6 +136,7 @@ function isLogContext(value: unknown): value is LogContext {
     isRecord(value.run) &&
     isSixbRunKind(value.run.kind) &&
     typeof value.run.id === "string" &&
+    (value.run.definitionId === undefined || typeof value.run.definitionId === "string") &&
     (value.stepId === undefined || typeof value.stepId === "string") &&
     (value.phase === undefined || typeof value.phase === "string") &&
     (value.attempt === undefined ||
