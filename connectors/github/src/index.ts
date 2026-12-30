@@ -1,5 +1,7 @@
 export type { GitHubAppConnector, GitHubConnector, GitHubOAuthConnector } from "./github"
 export { github } from "./github"
 export { GitHubApiError } from "./http"
+export type { GitHubOAuthSandboxOptions } from "./sandbox"
+export { githubApp, githubOAuth } from "./sandbox"
 export type * from "./types/index"
 export { githubEventsWebhook } from "./webhook"

@@ -6,17 +6,9 @@ import type {
   SandboxSourceAuthInput,
   SandboxSourceCredentials,
 } from "@sixb/core/sandboxes"
-import { createAppJwtSigner } from "./app-auth"
+import { createAppJwtSigner, registerGitHubApp } from "./app-auth"
 import { type GitHubOAuthClient, githubOAuthClientOf } from "./oauth-client"
-
-export interface GitHubAppOptions {
-  readonly appId: string
-  /**
-   * PEM-encoded RSA private key. Newlines escaped as a literal `\n`, as environment variables often
-   * hold it, are accepted. Never supplied to a sandbox or resolver result.
-   */
-  readonly privateKey: string
-}
+import type { GitHubApp, GitHubAppAuthOptions } from "./types/options"
 
 export interface GitHubOAuthSandboxOptions {
   /**
@@ -80,8 +72,12 @@ class HttpStatusError extends Error {
   }
 }
 
-/** GitHub.com Git access through short-lived, repository-scoped installation tokens. */
-export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
+/**
+ * A GitHub App, set up once for everything that acts as it: a `github()` connector (`auth.app`),
+ * the project's repository (`source.auth`) and agents' sandboxes (`auth`). A repository on
+ * github.com is reached with a short-lived token for it alone.
+ */
+export function githubApp(options: GitHubAppAuthOptions): GitHubApp {
   const signer = createAppJwtSigner(options)
   const jwt = () => signer.signJwt()
 
@@ -101,7 +97,8 @@ export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
     return lookup
   }
 
-  return Object.freeze({
+  const app: GitHubApp = Object.freeze({
+    type: "github-app",
     async authorize({ source, signal }: SandboxSourceAuthInput): Promise<SandboxSourceCredentials> {
       const { owner, repo, path } = repository(source.url)
       const access = parseAccess(source)
@@ -192,6 +189,8 @@ export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
       }
     },
   })
+  registerGitHubApp(app, options)
+  return app
 }
 
 /**

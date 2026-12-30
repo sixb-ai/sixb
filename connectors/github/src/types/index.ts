@@ -157,6 +157,7 @@ export type {
 } from "./members"
 export type { ListMilestonesOptions, RepositoryMilestonesApi } from "./milestones"
 export type {
+  GitHubApp,
   GitHubAppAuthOptions,
   GitHubAppConnectorOptions,
   GitHubCommonOptions,

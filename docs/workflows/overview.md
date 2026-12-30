@@ -145,7 +145,7 @@ and open a pull request. Pass a [sandbox factory](../sandboxes/overview.md) with
 File: `lib/app-repo.ts`
 
 ```ts
-import { githubApp } from "@sixb/connector-github/sandbox"
+import { githubApp } from "@sixb/connector-github"
 import { VercelSandboxFactory } from "@sixb/sandboxes-vercel"
 
 export const appRepo = new VercelSandboxFactory({

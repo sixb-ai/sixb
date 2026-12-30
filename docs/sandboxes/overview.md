@@ -124,7 +124,7 @@ For private GitHub repositories, authenticate with a GitHub App:
 Then configure host-side authentication on the Vercel factory:
 
 ```ts
-import { githubApp } from "@sixb/connector-github/sandbox"
+import { githubApp } from "@sixb/connector-github"
 import { VercelSandboxFactory } from "@sixb/sandboxes-vercel"
 
 const factory = new VercelSandboxFactory({
@@ -172,7 +172,7 @@ and secret (see [Let people connect their own accounts](../connectors/authentica
 and pass `githubOAuth` as `auth`:
 
 ```ts
-import { githubApp, githubOAuth } from "@sixb/connector-github/sandbox"
+import { githubApp, githubOAuth } from "@sixb/connector-github"
 import { VercelSandboxFactory } from "@sixb/sandboxes-vercel"
 import { githubConnector } from "./connectors/github"
 

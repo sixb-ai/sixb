@@ -10,8 +10,7 @@ import { ctm } from "@sixb/connector-ctm"
 import { exa } from "@sixb/connector-exa"
 import { fleetio } from "@sixb/connector-fleetio"
 import { fullenrich } from "@sixb/connector-fullenrich"
-import { github } from "@sixb/connector-github"
-import { githubApp } from "@sixb/connector-github/sandbox"
+import { github, githubApp } from "@sixb/connector-github"
 import { google, GOOGLE_ADS_SCOPE, googleAds } from "@sixb/connector-google"
 import { imap } from "@sixb/connector-imap"
 import { linkedin } from "@sixb/connector-linkedin"
@@ -107,7 +106,9 @@ const CONNECTORS: Readonly<Record<string, readonly Subject[]>> = {
     },
     {
       settings: { appId: "123", privateKey },
-      load: ({ appId, privateKey }) => githubApp({ appId, privateKey }),
+      optional: { installationId: "456" },
+      load: ({ appId, privateKey, installationId }) =>
+        githubApp({ appId, privateKey, installationId }),
     },
   ],
   google: [

@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { generateKeyPairSync, verify } from "node:crypto"
 import { defineConnector } from "@sixb/core"
-import type { ConnectorAccessToken, SandboxOAuthConnector } from "@sixb/core/sandboxes"
+import type {
+  ConnectorAccessToken,
+  SandboxOAuthConnector,
+  SandboxSourceAuth,
+} from "@sixb/core/sandboxes"
 import { github } from "../src/github"
 import { githubApp, githubOAuth } from "../src/sandbox"
 
@@ -433,7 +437,7 @@ function oauthFixture(
     grant?: Record<string, unknown>
     scopedStatuses?: number[]
     revokeStatus?: number
-    fallback?: ReturnType<typeof githubApp>
+    fallback?: SandboxSourceAuth
   } = {}
 ) {
   const calls: { url: string; init?: RequestInit }[] = []
@@ -664,7 +668,7 @@ describe("GitHub OAuth workspace auth", () => {
     }
     const background = oauthFixture({
       requestedBy: undefined,
-      fallback: fallback as ReturnType<typeof githubApp>,
+      fallback,
     })
     await background.authorize()
     expect(fallbackCalls).toBe(1)
