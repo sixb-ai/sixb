@@ -27,6 +27,7 @@ export function useSyncLiveUpdates(options: { syncId?: string } = {}) {
         key("listSyncs"),
         key("listSyncRuns"),
         key("getRunDay"),
+        key("listActiveRuns"),
         key("getSync", { syncId: event.payload.syncId }),
         // Which connector a sync reads isn't in its events: refresh every connector's accounts.
         key("listConnectorAccounts"),
@@ -50,6 +51,7 @@ export function usePipelineLiveUpdates(options: { pipelineId?: string } = {}) {
         key("listPipelines"),
         key("listPipelineRuns"),
         key("getRunDay"),
+        key("listActiveRuns"),
         key("getPipeline", { pipelineId: event.payload.pipelineId }),
         key("getPipelineRun", { runId: event.payload.runId }),
       ]

@@ -92,6 +92,7 @@ const nobody = {
 }
 const dataPages = ["connectors", "syncs", "datasets", "pipelines", "projections"]
 const allConsolePages = [
+  "overview",
   ...dataPages,
   "object-types",
   "objects",
@@ -393,14 +394,14 @@ describe("section navigation", () => {
 
     const view = renderApp(shell, { path: "/quotes" })
     expect(sidebarLinks(view.container)).toEqual(["/quotes"])
-    expect(view.getByText("Console /console/connectors, Settings /settings/personal")).toBeDefined()
+    expect(view.getByText("Console /console/overview, Settings /settings/personal")).toBeDefined()
     expect(view.getByRole("button", { name: /Morgan Reyes/ })).toBeDefined()
     cleanup()
 
     // With auth off nobody signs in: the button says so, Settings is gone, the rest stay.
     const signedOut = renderApp(shell, { path: "/quotes", session: null })
     expect(sidebarLinks(signedOut.container)).toEqual(["/quotes"])
-    expect(signedOut.getByText("Console /console/connectors")).toBeDefined()
+    expect(signedOut.getByText("Console /console/overview")).toBeDefined()
     expect(signedOut.getByRole("button", { name: "Sign-in off" })).toBeDefined()
   })
 

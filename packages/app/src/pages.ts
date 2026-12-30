@@ -25,6 +25,7 @@ export {
 export { ConsoleObjectsPage } from "./pages/console/ontology/objects"
 export { ConsoleWorkflowPage } from "./pages/console/ontology/workflow"
 export { ConsoleWorkflowsPage } from "./pages/console/ontology/workflows"
+export { ConsoleOverviewPage } from "./pages/console/overview/overview"
 export { ConsoleWorkflowRunPage } from "./pages/console/workflow-run"
 export { HomePage } from "./pages/home"
 export { ConsoleIndexPage, SettingsIndexPage } from "./pages/section-page"

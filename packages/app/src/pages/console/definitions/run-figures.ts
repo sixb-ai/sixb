@@ -1,5 +1,6 @@
 import { formatDuration, useNumbers } from "../../section-ui"
 import type { DefinitionItem } from "./definition-list"
+import { isFailing } from "./failing"
 import { useDefinitionMessages } from "./messages"
 import type { RunDay } from "./run-day"
 
@@ -22,7 +23,7 @@ export function useRunFigures(day: RunDay) {
     ): Pick<DefinitionItem, "failing" | "lastRanAt" | "figures" | "never"> {
       const total = day.byId.get(id)?.total
       return {
-        failing: latestRun?.status === "failed",
+        failing: isFailing({ latestRun }),
         lastRanAt: latestRun?.startedAt ?? latestRun?.queuedAt,
         figures: [
           total === undefined ? null : numbers.count(total),

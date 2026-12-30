@@ -75,10 +75,11 @@ function rowsOf<TItem>(branch: Branch<TItem>): readonly TreeRow<TItem>[] {
   return [...branch.folders.flatMap((folder) => folder.all), ...branch.rows]
 }
 
-function rowAlone<TItem extends Definition>(
+/** A row outside any folder's, with the folders it is in below `parent` before its name. */
+export function rowAlone<TItem extends Definition>(
   item: TItem,
   kind: string,
-  parent: string | undefined
+  parent?: string
 ): TreeRow<TItem> {
   const name = shortName(item, kind)
   const folders = segmentsBelow(item.folder, parent)

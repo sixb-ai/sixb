@@ -44,7 +44,7 @@ import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "..
 import { useDataMessages } from "./messages"
 import { WhereItSits } from "./source-strip"
 
-type Projection =
+export type Projection =
   | ListProjectionsResponse["objectProjections"][number]
   | ListProjectionsResponse["linkProjections"][number]
   | ListProjectionsResponse["telemetryProjections"][number]
@@ -130,7 +130,8 @@ export function ConsoleProjectionsPage() {
   )
 }
 
-function ProjectionPanel({ projection }: { readonly projection: Projection | undefined }) {
+/** A projection beside a list. */
+export function ProjectionPanel({ projection }: { readonly projection: Projection | undefined }) {
   const messages = useDataMessages().projections
   const { open } = useDefinitionMessages()
   const projectionId = projection?.id ?? ""

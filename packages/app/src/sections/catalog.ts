@@ -54,6 +54,12 @@ export const sectionCatalog: readonly SectionDefinition[] = [
     requires: ["console"],
     // Pages appear in this order; consecutive pages of one group share its heading.
     pages: [
+      // First, so the Console opens on what is wrong and what runs.
+      {
+        id: "overview",
+        path: "/console/overview",
+        exportName: "ConsoleOverviewPage",
+      },
       {
         id: "connectors",
         path: "/console/connectors",

@@ -14,17 +14,14 @@ import { ChevronDown, Folder, type LucideIcon } from "lucide-react"
 import {
   createContext,
   type ReactNode,
-  useCallback,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react"
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { isKeyTaken } from "../../../shell/console-panel"
+import { Link, useSearchParams } from "react-router-dom"
 import { SectionPage } from "../../section-page"
 import {
   PageTabs,
@@ -40,6 +37,7 @@ import { age, Elapsed, formatSpan, useNow } from "./clock"
 import { DayAxis, DayLines, DayTimeline } from "./day-timeline"
 import { OpenDefinitionContext } from "./definition-panel"
 import { useDefinitionMessages } from "./messages"
+import { OPEN_ROW_SELECTOR, type OpenPanel, useOpenPanel, useRowKeys } from "./open-panel"
 import {
   DAY_MS,
   type DefinitionDay,
@@ -108,14 +106,6 @@ interface Entry extends DefinitionItem {
 
 const NOW_EVERY_MS = 30_000
 
-/** The row whose panel is open, in the address. */
-const OPEN_PARAM = "open"
-
-/** Marks an address its list went to, so closing the panel is a step back. */
-interface ListState {
-  readonly fromList?: boolean
-}
-
 export function DefinitionList({
   page,
   kind,
@@ -148,8 +138,8 @@ export function DefinitionList({
       }) ?? [],
     [items, day, now]
   )
-  const opened = entries.find((entry) => entry.id === params.get(OPEN_PARAM))
-  const close = useClosePanel()
+  const { openId, close, rowProps } = useOpenPanel()
+  const opened = entries.find((entry) => entry.id === openId)
   useRowKeys(opened !== undefined)
 
   const running = entries.filter((entry) => entry.state.active)
@@ -239,6 +229,7 @@ export function DefinitionList({
             columns={columns}
             entries={shown}
             opened={opened}
+            rowProps={rowProps}
             now={now}
             behindMs={day.behindMs}
             settled={views !== undefined}
@@ -258,44 +249,6 @@ export function DefinitionList({
   )
 }
 
-/** Back to the list alone: a step back when a row of it opened the panel. */
-function useClosePanel(): () => void {
-  const navigate = useNavigate()
-  const location = useLocation()
-  return useCallback(() => {
-    if ((location.state as ListState | null)?.fromList) {
-      navigate(-1)
-      return
-    }
-    const params = new URLSearchParams(location.search)
-    params.delete(OPEN_PARAM)
-    navigate({ search: params.toString() }, { replace: true })
-  }, [navigate, location])
-}
-
-const ROW_SELECTOR = "a[data-definition]"
-
-/** With a panel open, up and down open the row before and after it. */
-function useRowKeys(open: boolean) {
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
-      const target = event.target instanceof Element ? event.target : null
-      if (step === 0 || isKeyTaken(event) || target?.closest("aside, [role=tab]")) return
-
-      const rows = Array.from(document.querySelectorAll<HTMLElement>(ROW_SELECTOR))
-      const at = rows.findIndex((row) => row.hasAttribute("aria-current"))
-      const next = at === -1 ? undefined : rows[at + step]
-      event.preventDefault()
-      next?.focus()
-      next?.click()
-    }
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
-  }, [open])
-}
-
 /** How much a list has room for: a name over its day, one figure beside it, or both. */
 type Layout = "narrow" | "medium" | "wide"
 
@@ -304,7 +257,7 @@ interface TreeContext {
   readonly behindMs: number
   readonly narrow: boolean
   readonly layout: Layout
-  readonly openId: string | undefined
+  readonly rowProps: OpenPanel["rowProps"]
   /** Rows keep their figures whatever their day was. */
   readonly settled: boolean
   /** Whether a folder shows what it holds; undefined until the reader says. */
@@ -333,6 +286,7 @@ function Tree({
   columns,
   entries,
   opened,
+  rowProps,
   now,
   behindMs,
   settled,
@@ -343,6 +297,7 @@ function Tree({
   readonly columns: readonly [string, string]
   readonly entries: readonly Entry[]
   readonly opened: Entry | undefined
+  readonly rowProps: OpenPanel["rowProps"]
   readonly now: number
   readonly behindMs: number
   readonly settled: boolean
@@ -378,7 +333,7 @@ function Tree({
   useLayoutEffect(() => {
     if (openId === undefined) return
     const show = () => {
-      const row = ref.current?.querySelector(`${ROW_SELECTOR}[aria-current]`)
+      const row = ref.current?.querySelector(OPEN_ROW_SELECTOR)
       row?.scrollIntoView({ block: "nearest" })
       return row != null
     }
@@ -397,7 +352,7 @@ function Tree({
     behindMs,
     narrow,
     layout,
-    openId,
+    rowProps,
     settled,
     folded: (path) => (narrowed ? false : foldedFolders.get(`${page}:${path}`)),
     fold: (path, folded) => {
@@ -711,33 +666,20 @@ function DefinitionRow({
   readonly depth: number
   readonly within?: string
 }) {
-  const { now, narrow, layout, openId } = useTree()
-  const [params] = useSearchParams()
-  const location = useLocation()
+  const { now, narrow, layout, rowProps } = useTree()
   const iconed = depth === 0 && item.icon !== undefined
   const dot = <StateDot state={item.state} />
-  const open = item.id === openId
-  const target = new URLSearchParams(params)
-  target.set(OPEN_PARAM, item.id)
-  // The way back from a panel is the list, however many rows were looked at.
-  const state: ListState = openId === undefined ? { fromList: true } : location.state
   return (
     <li>
       <Link
-        to={{ search: target.toString() }}
-        replace={openId !== undefined}
-        state={state}
-        data-definition
-        aria-current={open || undefined}
+        {...rowProps(item.id)}
         title={item.id}
         className={cn(
           rowClass,
           layoutClass[layout],
           narrow && "gap-y-1 pt-1.5 pb-2",
           "scroll-mt-10 scroll-mb-4 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          open
-            ? "relative bg-card shadow-[0_0_0_1px_var(--border),0_1px_3px_0_rgb(0_0_0/0.06)]"
-            : "hover:bg-foreground/[0.04]"
+          "hover:bg-foreground/[0.04] [&[aria-current]]:relative [&[aria-current]]:bg-card [&[aria-current]]:shadow-[0_0_0_1px_var(--border),0_1px_3px_0_rgb(0_0_0/0.06)]"
         )}
       >
         <span
