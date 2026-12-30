@@ -10,6 +10,7 @@ import type {
   AiUsageStorage,
   RecordAiModelCallResult,
   Storage,
+  StorageTransaction,
 } from "../../storage"
 import { AiCostStorageError, AiLimitStorageError, AiUsageStorageError } from "../../storage"
 import {
@@ -34,7 +35,7 @@ interface AiAccountingCapabilities {
 export async function recordAiModelCallAccounting(
   input: RecordAiModelCallAccountingInput
 ): Promise<RecordAiModelCallResult> {
-  return input.storage.transaction(async (tx) => {
+  const record = async (tx: StorageTransaction) => {
     const { aiUsage, aiCosts, aiLimits } = requireAccountingCapabilities(tx)
     const usage = await aiUsage.recordModelCall(input.usage)
     // Usage deduplicates provider lifecycle replays by execution/call identity. Always attach the
@@ -85,7 +86,10 @@ export async function recordAiModelCallAccounting(
       })
     }
     return usage
-  })
+  }
+
+  // Short: a call is recorded before its answer goes on, so nothing slower may hold it up.
+  return input.storage.transaction(record, { short: true })
 }
 
 /** Invalid input and broken references, which recording the call again cannot fix. */

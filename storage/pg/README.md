@@ -122,7 +122,7 @@ Call `close()` on shutdown.
 A process stays within a number of connections to its database, its budget, which the storage and
 the lake divide between them: `readConnectionBudget` in `@sixb/core/internal/machine`. The budget is
 6 on a branch, else `SIXB_DB_CONNECTIONS`, else the role `sixb serve` sets in `SIXB_ROLE` before it
-loads the project (web 8, orchestrator 6, workers 12), else 20.
+loads the project (web 8, orchestrator 6, agents 6, worker 12), else 20.
 
 ```txt
 budget = 1 listener + 1 lease connection + 2 x lake operations + pool
@@ -155,7 +155,7 @@ last connection (`src/admission.ts`). Each operation says what it is:
 
 | Work | What it is | At once |
 | --- | --- | --- |
-| `short` | Reads of objects by id, claims, admissions of runs, one-statement writes, `ping` | the whole pool |
+| `short` | Reads of objects by id, claims, admissions of runs, what a turn reads and writes of its conversation, one-statement writes, `ping` | the whole pool |
 | `write` | Transactions that write: they wait for others' locks | `max - 2` |
 | `scan` | Searches, lists, the Console's run lists and logs, histories: they read what their filters pass over | `max - 2` |
 | `aggregate` | Counts, facets, and the usage and activity summaries | `maxConcurrentAggregates` of the scans |
@@ -174,6 +174,10 @@ gives a connection, past which it fails with `storage.unavailable` and says what
   (`lock_timeout`), and it fails with `storage.unavailable`, having written nothing. A claim skips
   locked rows, an admission meets another one's few statements, a read through a share only needs
   one snapshot. Core asks for one with `storage.transaction(run, { short: true })`.
+- **What a turn does by itself is `short`**: its claim, its inbox, its model calls' accounting and
+  its end (`runConversationTransaction`). `sixb serve agents` has a pool of 2 for every turn, so one
+  tool's search or edit may last without holding up the other turns. Those of several tools take
+  turns.
 - **A query that names its objects is `short`**: its filters only see those objects (`pgQueryWork`).
 - **Nothing waits for a place while it holds one**, or two operations could wait for each other for
   good. An operation gives a place back before it takes another, as a page then its total do, and

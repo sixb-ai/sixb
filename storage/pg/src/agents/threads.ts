@@ -49,6 +49,7 @@ import {
   rowToRunRecord,
   rowToThreadRecord,
 } from "./rows"
+import { runConversationTransaction } from "./transactions"
 
 export class PgAgentThreadStore implements AgentThreadStore {
   constructor(private readonly sql: PgStoreClient) {}
@@ -56,7 +57,7 @@ export class PgAgentThreadStore implements AgentThreadStore {
   async transitionSandbox(
     input: TransitionAgentThreadSandboxInput
   ): Promise<AgentThreadSandboxState> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       // Same lock order as run finalization: run, then thread.
       const runs =
         input.action === "recreate" || input.action === "restore"
@@ -437,7 +438,7 @@ export class PgAgentThreadStore implements AgentThreadStore {
   async addParticipants(
     input: AddAgentThreadParticipantsInput
   ): Promise<readonly AgentThreadParticipantRecord[]> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       // Concurrent adds to one thread queue on its row, so the limit counts every participant.
       const [thread] = await tx<Pick<AgentThreadRow, "id" | "kind">[]>`
         SELECT id, kind FROM agent_threads
@@ -513,7 +514,7 @@ export class PgAgentThreadStore implements AgentThreadStore {
   }
 
   async removeParticipant(input: RemoveAgentThreadParticipantInput): Promise<boolean> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const rows = await tx<{ principal_id: string }[]>`
         DELETE FROM agent_thread_participants
         WHERE project_id = ${input.projectId}
@@ -537,7 +538,7 @@ export class PgAgentThreadStore implements AgentThreadStore {
 
   async assignComputer(input: AssignAgentThreadComputerInput): Promise<AgentThreadRecord> {
     assertAgentThreadComputer(input.computer, "SixbPg")
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const { thread, active } = await lockThreadAndActiveRun(tx, input)
       assertAssignableComputer(thread, active, input.computer, input.id, "SixbPg")
       const queued = queuedTurnOnComputer(active, input.computer)
@@ -574,7 +575,7 @@ export class PgAgentThreadStore implements AgentThreadStore {
   }
 
   async moveToCloud(input: MoveAgentThreadToCloudInput): Promise<MoveAgentThreadToCloudResult> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const { thread, active } = await lockThreadAndActiveRun(tx, input)
       assertMovableToCloud(thread, active, input.id, "SixbPg")
 

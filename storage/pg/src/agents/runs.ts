@@ -40,9 +40,10 @@ import { renewPgLease } from "../lease-renewal"
 import type { SQLClient, SqlParameter } from "../pg-client"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "../run-list-query"
 import { isUniqueViolation } from "../storage-errors"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { PgStoreClient } from "../transactions"
 import { pgHoldsRun } from "./approvals"
 import { type AgentRunRow, type AgentThreadRow, rowToRunRecord, rowToThreadRecord } from "./rows"
+import { runConversationTransaction } from "./transactions"
 
 const PG_RUN_ID_BATCH_SIZE = 10_000
 
@@ -65,7 +66,7 @@ export class PgAgentRunStore implements AgentRunStore {
     })
 
     try {
-      return await runPgTransaction(this.sql, async (tx) => {
+      return await runConversationTransaction(this.sql, async (tx) => {
         const [thread] = await tx<
           Pick<AgentThreadRow, "id" | "kind" | "active_run_id" | "runs_on">[]
         >`
@@ -149,7 +150,7 @@ export class PgAgentRunStore implements AgentRunStore {
     })
 
     try {
-      return await runPgTransaction(this.sql, async (tx) => {
+      return await runConversationTransaction(this.sql, async (tx) => {
         const [parent] = await tx<AgentRunRow[]>`
           SELECT * FROM agent_runs
           WHERE project_id = ${input.projectId} AND id = ${input.parentRunId}
@@ -256,7 +257,7 @@ export class PgAgentRunStore implements AgentRunStore {
 
   async start(input: StartAgentRunInput): Promise<AgentRunRecord> {
     const startedAt = input.startedAt ?? new Date()
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const run = await this.lockStatus(tx, input.projectId, input.id, "queued")
       if (input.onComputer) {
         // A move locks this run first, so it landed already or waits for this start.
@@ -289,7 +290,7 @@ export class PgAgentRunStore implements AgentRunStore {
 
   async finishQueued(input: FinishQueuedAgentRunInput): Promise<AgentRunRecord> {
     const completedAt = input.completedAt ?? new Date()
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const run = await this.lockStatus(tx, input.projectId, input.id, "queued")
       const [row] = await tx<AgentRunRow[]>`
         UPDATE agent_runs
@@ -306,7 +307,7 @@ export class PgAgentRunStore implements AgentRunStore {
   }
 
   async reclaim(input: ReclaimAgentRunInput): Promise<AgentRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const run = await this.lockRunning(tx, input.projectId, input.id)
       if (
         input.ifLapsedBy &&
@@ -383,7 +384,7 @@ export class PgAgentRunStore implements AgentRunStore {
         ? null
         : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const run = await this.lockRunning(tx, input.projectId, input.id)
 
       assertAgentRunFinishPayload(run.kind, input, run.id, "SixbPg")
@@ -551,7 +552,7 @@ export class PgAgentRunStore implements AgentRunStore {
     const { rows, total, hasMore } = await queryRunList<AgentRunRow>({
       sql: this.sql,
       tableName: "agent_runs",
-      ...(input.threadId || input.parentRunId ? { work: "short" as const } : {}),
+      ...(readsFewRuns(input) ? { work: "short" as const } : {}),
       whereClauses,
       params,
       nextIndex: index,
@@ -603,6 +604,17 @@ export class PgAgentRunStore implements AgentRunStore {
       WHERE project_id = ${run.project_id} AND id = ${run.thread_id} AND active_run_id = ${run.id}
     `
   }
+}
+
+/**
+ * Whether a list reads few runs, whatever the project's history: one conversation's, or those that
+ * have not ended, which `idx_agent_runs_project_status_started` finds. Workers look for the next
+ * turn with the latter.
+ */
+function readsFewRuns(input: ListAgentRunsInput): boolean {
+  if (input.threadId || input.parentRunId) return true
+
+  return input.statuses?.every((status) => status === "queued" || status === "running") ?? false
 }
 
 /**

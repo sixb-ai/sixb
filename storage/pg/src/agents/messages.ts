@@ -16,9 +16,10 @@ import {
 } from "@sixb/core/storage"
 import type { SQLClient, SqlParameter } from "../pg-client"
 import { isUniqueViolation } from "../storage-errors"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { PgStoreClient } from "../transactions"
 import { readerConversations } from "./readers"
 import { type AgentMessageRow, queryAgentList, rowToMessageRecord } from "./rows"
+import { runConversationTransaction } from "./transactions"
 
 export class PgAgentMessageStore implements AgentMessageStore {
   constructor(private readonly sql: PgStoreClient) {}
@@ -27,7 +28,7 @@ export class PgAgentMessageStore implements AgentMessageStore {
     const createdAt = input.createdAt ?? new Date()
 
     try {
-      return await runPgTransaction(this.sql, async (tx) => {
+      return await runConversationTransaction(this.sql, async (tx) => {
         // Assistant finalization appends and finishes in one outer transaction. Lock its run first
         // so every operation that needs both rows follows the same run -> thread order.
         if (input.runId !== null) {
@@ -121,7 +122,7 @@ export class PgAgentMessageStore implements AgentMessageStore {
   }
 
   async deleteByRunId(input: DeleteAgentMessagesByRunInput): Promise<number> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       // The run before the thread, the order a spawn takes them in.
       if (input.fence) {
         const [owner] = await tx<{ id: string }[]>`
@@ -192,7 +193,7 @@ export class PgAgentMessageStore implements AgentMessageStore {
   async deleteFromSeq(input: DeleteAgentMessagesFromSeqInput): Promise<number> {
     assertDeleteAgentMessagesFromSeqInput(input, "SixbPg")
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const [thread] = await tx<{ id: string }[]>`
         SELECT id FROM agent_threads
         WHERE project_id = ${input.projectId} AND id = ${input.threadId}

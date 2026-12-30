@@ -43,7 +43,8 @@ const MIN_CONNECTIONS = 6
  * A role's connections, unless `SIXB_DB_CONNECTIONS` says otherwise. The web server gets a pool of 4,
  * for a few edits and searches at once beside the reads that must stay fast. The worker gets a pool
  * of 6, which runs a few projections and workflows at once beside 2 lake operations. Agents get the
- * fewest that divide: a turn mostly waits on its model. A deployed project runs one of each: 32
+ * fewest that divide: a turn mostly waits on its model, and what it writes itself is short work,
+ * which its tools' searches and edits leave a connection to. A deployed project runs one of each: 32
  * connections together, and 46 while a deploy starts the next web server and agents beside the ones
  * that drain, which a managed PostgreSQL of 2 GB (47 connections) holds.
  */

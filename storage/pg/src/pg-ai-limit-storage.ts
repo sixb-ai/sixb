@@ -339,11 +339,15 @@ export class PgAiLimitStorage implements AiLimitStorage {
     })
   }
 
+  /**
+   * Short work: a model call takes its reservation here before it starts and settles it as it ends,
+   * and whoever holds the project's lock holds it for as few statements.
+   */
   private async withProjectLock<T>(
     projectId: string,
     run: (tx: SQLClient) => Promise<T>
   ): Promise<T> {
-    return runPgTransaction(this.sql, async (tx) => {
+    const locked = async (tx: SQLClient) => {
       const operation = async () => {
         await lockAdvisoryKeys(tx, [`ai-limit:${projectId}`])
         return run(tx)
@@ -351,7 +355,9 @@ export class PgAiLimitStorage implements AiLimitStorage {
       // Advisory locks are reentrant within one transaction. Serialize calls sharing this
       // transaction's store locally; independent root transactions retain their concurrency.
       return tx === this.sql ? this.operations.run(operation) : operation()
-    })
+    }
+
+    return runPgTransaction(this.sql, locked, { work: "short" })
   }
 
   private policyRows(

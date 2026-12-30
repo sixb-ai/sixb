@@ -107,7 +107,8 @@ export interface AdmittedRun<TRun> {
  * committed, which a snapshot taken at the first statement, on a server defaulting to REPEATABLE
  * READ, would hide.
  *
- * Either way it is short: the locks it waits for are held for another admission's few statements.
+ * Either way it is short: the locks it waits for are held for a few statements, by another
+ * admission or, for a turn, by what else writes its conversation.
  * One held for longer fails it as unavailable storage, for its caller to ask again, rather than
  * holding up every other admission of the process.
  */

@@ -13,8 +13,15 @@ import {
   prop,
   SixbHost,
 } from "@sixb/core"
+import {
+  type AgentRunSessionHost,
+  afterAgentRunFinished,
+  claimNextAgentRun,
+  SILENT_STREAM_SINK,
+} from "@sixb/core/internal/agents"
 import { isSixbError } from "@sixb/core/internal/errors"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
+import type { LanguageModel, LanguageModelStreamEvent } from "@sixb/core/models"
 import { compileSelectedObjectReadScope, type ObjectReadStorage } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
@@ -40,6 +47,27 @@ const copyThreads = definePipelineStep("copy")
   .output(Threads)
   .run(async () => {})
 const pipelines = ["held", "open"].map((id) => definePipeline(id).then(copyThreads))
+
+/** A model that answers at once. */
+const model: LanguageModel = {
+  providerId: "test",
+  modelId: "test-model",
+  definition: {
+    kind: "language",
+    providerId: "test",
+    modelId: "test-model",
+    capabilities: {},
+    contextWindow: 32_000,
+  },
+  stream: async () => ({ events: answer() }),
+}
+
+async function* answer(): AsyncGenerator<LanguageModelStreamEvent> {
+  yield { type: "text-start", id: "answer" }
+  yield { type: "text-delta", id: "answer", delta: "Done." }
+  yield { type: "text-end", id: "answer" }
+  yield { type: "finish", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 2 } }
+}
 
 const lists: ObjectQuery = {
   kind: "traverse",
@@ -83,6 +111,7 @@ async function open(max: number): Promise<void> {
     ontology: [Order],
     datasets: [Threads],
     pipelines,
+    models: { language: [model] },
     storage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
@@ -207,6 +236,88 @@ test("a run's admission held by a lock leaves the others alone, and gives up", a
   expect(isSixbError(refused) && refused.code === "storage.unavailable").toBe(true)
   expect(refused).toMatchObject({ message: expect.stringContaining("after waiting 5s for a lock") })
 }, 20_000)
+
+// The pool of `sixb serve agents`, which runs every turn: what one turn's tool searches or edits may
+// last, and the others go on beside it. Reproduce: drop `short` from any of `runConversationTransaction`,
+// `readsFewRuns`, the artifacts' `list`, `withProjectLock`, `admitTurn`, `finishWithRetries` or
+// `recordAiModelCallAccounting`, and the turn stops there until the lists end.
+test("a turn starts, answers and starts the next beside a tool's search that takes long", async () => {
+  const { runs, inbox } = createTestSixb(host).agent
+  // With a limit, each model call also reserves what it may use, and settles it.
+  await storage.aiLimits.createPolicy({
+    id: "tokens",
+    projectId: PROJECT,
+    subject: { type: "project" },
+    limit: { meter: "tokens.total", amount: 1_000_000 },
+  })
+  const { run } = await runs.request({ text: "Which orders are late?" })
+  const { release } = await holdLists()
+
+  const answered = await within(5_000, answerNextTurn(run.threadId))
+  const waiting = await within(2_000, inbox.list(run.threadId))
+  const next = await within(2_000, claimTurn())
+  await release()
+  if (next !== "still waiting") await next.close()
+
+  expect(answered).toMatchObject({ id: run.id, status: "succeeded" })
+  expect(waiting).toEqual([])
+  expect(next).toMatchObject({ run: { threadId: run.threadId, status: "running" } })
+})
+
+/** Claims the next turn and answers it as a runner does, a message queued for later meanwhile. */
+async function answerNextTurn(threadId: string) {
+  const session = await claimTurn()
+  try {
+    const { runs } = createTestSixb(host).agent
+    await runs.send({ threadId, text: "And which are paid?", delivery: "queue" })
+
+    await session.artifacts.list({ limit: 10 })
+    await session.inbox.takeSteers({ stepIndex: 1 })
+
+    const recorded = await session.models.language({ provider: "test", modelId: "test-model" })
+    const { events } = await recorded.stream({
+      callId: "call",
+      tools: [],
+      signal: new AbortController().signal,
+      messages: [{ role: "user", content: [{ type: "text", text: "Which orders are late?" }] }],
+    })
+    for await (const _ of events) {
+      // Read to its end, which records the call.
+    }
+
+    return await session.finish({ status: "succeeded", finishReason: "stop" }, [
+      {
+        id: "answer",
+        projectId: PROJECT,
+        threadId,
+        runId: session.run.id,
+        role: "assistant",
+        parts: [{ type: "text", text: "Done." }],
+      },
+    ])
+  } finally {
+    await session.close()
+  }
+}
+
+async function claimTurn() {
+  const sessions: AgentRunSessionHost = {
+    projectId: PROJECT,
+    storage,
+    broker: host.broker,
+    events: SILENT_STREAM_SINK,
+    security: host.definitions.security,
+    sdk: host,
+    definitions: host.definitions,
+    afterFinish: (run) => afterAgentRunFinished(sessions, run),
+  }
+
+  const session = await claimNextAgentRun(sessions, {
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+  })
+  if (!session) throw new Error("Expected a turn to claim.")
+  return session
+}
 
 /** Lists and a count that follow links, which this holds: they last until released. */
 async function holdLists() {

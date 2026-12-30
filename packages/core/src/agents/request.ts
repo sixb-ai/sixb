@@ -49,6 +49,7 @@ import type { AiLimitPolicyStatus } from "../storage/ai-limits/types"
 import type { PublishedArtifactVersion } from "../storage/artifacts/types"
 import type { ExecutionRecord } from "../storage/executions"
 import type { StorageTransaction } from "../storage/types"
+import { runAdmissionTransaction } from "../workers/run-admission"
 import {
   type AgentTurnReadiness,
   announceAgentApprovals,
@@ -272,7 +273,7 @@ export async function requestAgentRun(
   let run: ConversationAgentRunRecord
   let superseded: readonly AgentApprovalRecord[] = []
   try {
-    run = await runtime.storage.transaction(async (tx) => {
+    run = await admitTurn(runtime, async (tx) => {
       const agents = tx.agents
       if (!agents) {
         throw new AgentRequestError(
@@ -455,7 +456,7 @@ export async function editAgentMessage(
   let cancelled: readonly AgentApprovalRecord[] = []
   let superseded: readonly AgentApprovalRecord[] = []
   try {
-    run = await runtime.storage.transaction(async (tx) => {
+    run = await admitTurn(runtime, async (tx) => {
       const txAgents = tx.agents
       if (!txAgents) {
         throw new AgentRequestError(
@@ -975,7 +976,7 @@ export async function retryAgentRun(
         )
       : {}
 
-  const run = await runtime.storage.transaction(async (tx) => {
+  const run = await admitTurn(runtime, async (tx) => {
     const agents = tx.agents
     if (!agents) {
       throw new AgentRequestError("storage_unavailable", "[Sixb] Agent storage is not configured.")
@@ -1457,7 +1458,7 @@ export async function startQueuedAgentTurnFromInbox(
   let dropped: { readonly item: AgentInboxItemRecord; readonly reason: unknown } | undefined
   let superseded: readonly AgentApprovalRecord[] = []
   try {
-    started = await runtime.storage.transaction(async (tx) => {
+    started = await admitTurn(runtime, async (tx) => {
       const agents = tx.agents
       if (!agents) {
         throw new AgentRequestError(
@@ -1663,7 +1664,7 @@ export async function resumeAgentTurn(
 
   let run: ConversationAgentRunRecord
   try {
-    run = await runtime.storage.transaction(async (tx) => {
+    run = await admitTurn(runtime, async (tx) => {
       const agents = tx.agents
       if (!agents) {
         throw new AgentRequestError(
@@ -1964,6 +1965,14 @@ function assertSandboxExecutionAvailable(thread: AgentThreadRecord): void {
       "[Sixb] Sandbox recovery is required before another run. Reload the thread, then resume its previous sandbox or recreate it to start fresh."
     )
   }
+}
+
+/** The transaction that starts a turn: its execution, the message that triggers it, and its run. */
+function admitTurn<T>(
+  runtime: SixbRuntimeContext,
+  admit: (tx: StorageTransaction) => Promise<T>
+): Promise<T> {
+  return runAdmissionTransaction(runtime.storage, { joinsQueuedRun: false }, admit)
 }
 
 async function assertAiLimitPreflight(
