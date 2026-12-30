@@ -60,6 +60,8 @@ export interface DefinitionItem {
   readonly lastRanAt?: string
   /** The latest run's figures, under the list's two columns. */
   readonly figures: readonly [ReactNode, ReactNode]
+  /** The figure a narrow page has room for, when the second needs its column's name. */
+  readonly brief?: ReactNode
   /** What stands in for the figures of one that has never run. */
   readonly never: string
 }
@@ -80,6 +82,11 @@ export interface DefinitionListProps {
     readonly title: string
     readonly description: string
   }
+  /**
+   * The page's own views, in place of All, Running and Failing. Such a list is of what runs write,
+   * not of what runs: a row keeps its figures whatever its day was.
+   */
+  readonly views?: ReactNode
   /** Where every run of this kind is listed. */
   readonly runsHref?: string
   /** What the page shows under the list, whether or not the list has anything. */
@@ -104,6 +111,7 @@ export function DefinitionList({
   error,
   day,
   empty,
+  views,
   runsHref,
   children,
 }: DefinitionListProps) {
@@ -113,7 +121,8 @@ export function DefinitionList({
   const [search, setSearch] = useState("")
   const now = useNow(NOW_EVERY_MS) + day.behindMs
   const requested = params.get("show")
-  const show: Show = requested === "running" || requested === "failing" ? requested : "all"
+  const show: Show =
+    !views && (requested === "running" || requested === "failing") ? requested : "all"
   const query = search.trim().toLowerCase()
 
   const entries = useMemo(
@@ -150,28 +159,30 @@ export function DefinitionList({
             autoComplete="off"
             className="h-[34px] bg-card shadow-none max-sm:h-10 max-sm:min-w-32 max-sm:flex-1 sm:w-44"
           />
-          <PageTabs
-            variant="segmented"
-            className="mt-0 self-center max-sm:order-last max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center"
-            label={messages.show}
-            tabs={[
-              { id: "all", label: messages.all, count: entries.length },
-              { id: "running", label: messages.running, count: running.length },
-              { id: "failing", label: messages.failing, count: failing.length, bad: true },
-            ]}
-            value={show}
-            onChange={(next) =>
-              setParams(
-                (current) => {
-                  const changed = new URLSearchParams(current)
-                  if (next === "all") changed.delete("show")
-                  else changed.set("show", next)
-                  return changed
-                },
-                { replace: true }
-              )
-            }
-          />
+          {views ?? (
+            <PageTabs
+              variant="segmented"
+              className="mt-0 self-center max-sm:order-last max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center"
+              label={messages.show}
+              tabs={[
+                { id: "all", label: messages.all, count: entries.length },
+                { id: "running", label: messages.running, count: running.length },
+                { id: "failing", label: messages.failing, count: failing.length, bad: true },
+              ]}
+              value={show}
+              onChange={(next) =>
+                setParams(
+                  (current) => {
+                    const changed = new URLSearchParams(current)
+                    if (next === "all") changed.delete("show")
+                    else changed.set("show", next)
+                    return changed
+                  },
+                  { replace: true }
+                )
+              }
+            />
+          )}
           {runsHref ? (
             <Button asChild variant="outline" className="h-[34px] shadow-none max-sm:h-10">
               <Link to={runsHref}>{messages.allRuns}</Link>
@@ -210,6 +221,7 @@ export function DefinitionList({
             entries={shown}
             now={now}
             behindMs={day.behindMs}
+            settled={views !== undefined}
             narrowed={query.length > 0 || show !== "all"}
           />
         )}
@@ -223,6 +235,8 @@ interface TreeContext {
   readonly now: number
   readonly behindMs: number
   readonly narrow: boolean
+  /** Rows keep their figures whatever their day was. */
+  readonly settled: boolean
   /** Whether a folder shows what it holds; undefined until the reader says. */
   readonly folded: (path: string) => boolean | undefined
   readonly fold: (path: string, folded: boolean) => void
@@ -249,6 +263,7 @@ function Tree({
   entries,
   now,
   behindMs,
+  settled,
   narrowed,
 }: {
   readonly page: string
@@ -257,6 +272,7 @@ function Tree({
   readonly entries: readonly Entry[]
   readonly now: number
   readonly behindMs: number
+  readonly settled: boolean
   /** A search or a filter picked these: every folder shows all of them. */
   readonly narrowed: boolean
 }) {
@@ -286,6 +302,7 @@ function Tree({
     now,
     behindMs,
     narrow,
+    settled,
     folded: (path) => (narrowed ? false : foldedFolders.get(`${page}:${path}`)),
     fold: (path, folded) => {
       foldedFolders.set(`${page}:${path}`, folded)
@@ -648,6 +665,8 @@ function DefinitionRow({
 }
 
 function StateDot({ state }: { readonly state: DefinitionState }) {
+  const messages = useDefinitionMessages()
+  const { settled } = useTree()
   const tone = state.failing
     ? "bg-red-600 dark:bg-red-400"
     : state.active?.late
@@ -658,9 +677,18 @@ function StateDot({ state }: { readonly state: DefinitionState }) {
           ? "bg-foreground/30"
           : undefined
   // Ringed by the page, so a folder's line does not run into it.
-  return tone ? (
+  if (!tone) return null
+  const dot = (
     <i aria-hidden className={cn("block size-[7px] rounded-full ring-3 ring-background", tone)} />
-  ) : null
+  )
+  return settled ? (
+    <>
+      {dot}
+      <span className="sr-only">{state.failing ? messages.failing : messages.running}</span>
+    </>
+  ) : (
+    dot
+  )
 }
 
 /** What the last two columns say: that it fails, how long it has run, or its latest run's figures. */
@@ -668,10 +696,20 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
   const messages = useDefinitionMessages()
   const statusLabels = useRunStatusLabels()
   const locale = useLocale()
-  const { now, behindMs } = useTree()
+  const { now, behindMs, settled } = useTree()
   const { failing, active } = item.state
   const both = cn(figureClass, narrow ? "text-sm" : "col-span-2")
+  const [first, second] = item.figures
+  const figures = (
+    <>
+      {narrow ? null : <span className={figureClass}>{first}</span>}
+      <span className={cn(figureClass, narrow && "text-sm")}>
+        {narrow ? (item.brief ?? second) : second}
+      </span>
+    </>
+  )
 
+  if (settled) return figures
   if (failing) {
     return (
       <span className={cn(both, "font-medium text-red-600 dark:text-red-400")}>
@@ -722,13 +760,7 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
       </span>
     )
   }
-  const [first, second] = item.figures
-  return (
-    <>
-      {narrow ? null : <span className={figureClass}>{first}</span>}
-      <span className={cn(figureClass, narrow && "text-sm")}>{second}</span>
-    </>
-  )
+  return figures
 }
 
 /** How long a run has been going, counting. */

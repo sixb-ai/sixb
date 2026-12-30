@@ -35,6 +35,25 @@ export function useRunDay(kind: RunKind): RunDay {
   )
 }
 
+/** The days of everything that writes one dataset, as the dataset's. */
+export function writersDay(
+  datasetId: string,
+  writers: readonly (DefinitionDay | undefined)[]
+): DefinitionDay | undefined {
+  const [first, ...others] = writers.filter((day) => day !== undefined)
+  if (!first || others.length === 0) return first && { ...first, definitionId: datasetId }
+
+  const days = [first, ...others]
+  return {
+    definitionId: datasetId,
+    total: days.reduce((sum, day) => sum + day.total, 0),
+    failed: days.reduce((sum, day) => sum + day.failed, 0),
+    failing: days.find((day) => day.failing)?.failing,
+    latest: days.map((day) => day.latest).reduce((a, b) => (b.startedAt > a.startedAt ? b : a)),
+    marks: [...mergeMarks(days.flatMap((day) => day.marks))],
+  }
+}
+
 /** What a list says about a definition, from its day and its latest run. */
 export interface DefinitionState {
   /** Its latest run failed. `since` is absent when no run of the day says when that began. */
