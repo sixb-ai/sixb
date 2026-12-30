@@ -1,5 +1,4 @@
 import { getAgentOptions } from "@sixb/client/hooks"
-import { Button } from "@sixb/ui/components"
 import { useQuery } from "@tanstack/react-query"
 import { MessageSquareText } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
@@ -33,32 +32,20 @@ export function AgentDock() {
   )
 }
 
-export interface AgentDockButtonProps {
-  /** A compact button in a sidebar, or an icon in a phone's top bar. */
-  readonly placement: "sidebar" | "toolbar"
-}
-
-/** Opens the `AgentDock` from a shell's own bar. Absent wherever the dock is. */
-export function AgentDockButton({ placement }: AgentDockButtonProps) {
+/** Opens the `AgentDock` from a phone's top bar. Absent wherever the dock is. */
+export function AgentDockButton() {
   const label = useAppMessages().agent.open
   if (!useAgentDocked()) return null
 
-  const open = () => setAgentSurfaceMode("dock", PERSISTENCE_KEY)
-  return placement === "toolbar" ? (
-    <button type="button" onClick={open} aria-label={label} className="phone-bar-action">
+  return (
+    <button
+      type="button"
+      onClick={() => setAgentSurfaceMode("dock", PERSISTENCE_KEY)}
+      aria-label={label}
+      className="phone-bar-action"
+    >
       <MessageSquareText className="size-5" strokeWidth={1.9} aria-hidden="true" />
     </button>
-  ) : (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      onClick={open}
-      aria-label={label}
-      title={label}
-    >
-      <MessageSquareText />
-    </Button>
   )
 }
 
