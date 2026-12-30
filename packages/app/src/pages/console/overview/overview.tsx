@@ -22,6 +22,7 @@ import { PipelinePanel, RunPipelineButton } from "../data/pipelines"
 import { ProjectionPanel } from "../data/projections"
 import { SyncButton } from "../data/sync-button"
 import { accountsProblem, SyncPanel } from "../data/syncs"
+import { type CancellableKind, CancelRunButton } from "../definitions/cancel-run"
 import { clockTime, Elapsed, formatSpan, useNow } from "../definitions/clock"
 import { DayAxis, DayLines } from "../definitions/day-timeline"
 import { OpenDefinitionContext } from "../definitions/definition-panel"
@@ -402,12 +403,21 @@ function RunningRow({
         </>
       }
       action={
-        usualMs === undefined ? null : (
-          <Progress since={since} usualMs={usualMs} behindMs={behindMs} />
-        )
+        <span className="flex w-full items-center justify-end gap-2">
+          {usualMs === undefined ? null : (
+            <Progress since={since} usualMs={usualMs} behindMs={behindMs} />
+          )}
+          {run.canCancel && isCancellableKind(run.kind) ? (
+            <CancelRunButton compact kind={run.kind} runId={run.id} name={run.definitionId} />
+          ) : null}
+        </span>
       }
     />
   )
+}
+
+function isCancellableKind(kind: RunKind): kind is CancellableKind {
+  return kind !== "webhook" && kind !== "action"
 }
 
 /** How far a run is into the time it usually takes. It holds just short of the end past that. */
@@ -424,7 +434,7 @@ function Progress({
   const done = Math.min(0.96, Math.max(0.02, elapsed / usualMs))
   const late = isLate(elapsed, usualMs)
   return (
-    <span aria-hidden className="block h-1 w-full overflow-hidden rounded-full bg-muted">
+    <span aria-hidden className="block h-1 min-w-12 flex-1 overflow-hidden rounded-full bg-muted">
       <i
         style={{ width: `${done * 100}%` }}
         className={cn(
@@ -562,7 +572,7 @@ function Rows({
   const rest = Math.max(total ?? 0, children.length) - shown.length
   return (
     <div className={cardClass}>
-      <ul className="divide-y divide-border @min-[52rem]/overview:grid @min-[52rem]/overview:grid-cols-[auto_4.5rem_minmax(0,1fr)_minmax(0,1.2fr)_12.5rem_8rem] @min-[52rem]/overview:gap-x-4">
+      <ul className="divide-y divide-border @min-[52rem]/overview:grid @min-[52rem]/overview:grid-cols-[auto_4.5rem_minmax(0,1fr)_minmax(0,1.2fr)_12.5rem_minmax(8rem,max-content)] @min-[52rem]/overview:gap-x-4">
         {shown}
       </ul>
       {rest > 0 ? (

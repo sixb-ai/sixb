@@ -47,6 +47,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
+import { CancelRunButton, isCancellable } from "../definitions/cancel-run"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
 import { useDefinitionMessages } from "../definitions/messages"
@@ -123,6 +124,7 @@ export function PipelinePanel({
       runs={runs}
       runHref={(runId) => pipelineHref(pipelineId, runId)}
       logs="pipeline"
+      cancels="pipeline"
     >
       <WhereItSits kind="pipeline" id={pipelineId} inPanel />
     </DefinitionPanel>
@@ -300,6 +302,9 @@ function PipelineDetail({ pipelineId }: { readonly pipelineId: string }) {
               <History />
               <span className="hidden sm:inline">{messages.common.runs}</span>
             </Button>
+            {latestRun && isCancellable(latestRun.status) ? (
+              <CancelRunButton kind="pipeline" runId={latestRun.id} name={pipeline.id} />
+            ) : null}
             <RunPipelineButton
               pipeline={pipeline}
               onStarted={(runId) => {

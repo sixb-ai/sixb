@@ -122,7 +122,7 @@ const project = {
   "/api/actions": [],
   "/api/runs/active": {
     runs: [
-      running("sync-github-files", { startedAt: ago(90), rowsRead: 1204 }),
+      running("sync-github-files", { startedAt: ago(90), rowsRead: 1204, canCancel: true }),
       running("invoices", { kind: "pipeline", step: { number: 2, total: 3 } }),
       running("removed-by-a-deploy", { kind: "projection", status: "queued" }),
     ],
@@ -194,6 +194,12 @@ test("lists every run under way, with how far it is", async () => {
   expect(late).toContain("github / files1,204 rows readSync1h 30m of about 1m")
   expect(step).toContain("invoicesStep 2 of 3Pipeline")
   expect(queued).toContain("removed-by-a-deployProjectionQueued")
+
+  // Only the run this person may cancel offers it.
+  const cancels = view.getAllByRole("button", { name: /^Cancel the run/ })
+  expect(cancels.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Cancel the run of sync-github-files",
+  ])
 })
 
 // A definition can need attention and run at once. Regression proof: look for the next row from the

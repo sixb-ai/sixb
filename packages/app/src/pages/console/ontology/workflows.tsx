@@ -80,6 +80,7 @@ export function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary
       runs={runs}
       runHref={workflowRunHref}
       logs="workflow"
+      cancels="workflow"
     />
   )
 }

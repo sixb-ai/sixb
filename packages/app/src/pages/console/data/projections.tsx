@@ -35,6 +35,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
+import { CancelRunButton, isCancellable } from "../definitions/cancel-run"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
 import { useDefinitionMessages } from "../definitions/messages"
@@ -154,6 +155,7 @@ export function ProjectionPanel({ projection }: { readonly projection: Projectio
       ]}
       runs={runs}
       logs="projection"
+      cancels={runs.data?.canCancel ? "projection" : undefined}
     >
       <WhereItSits kind="projection" id={projectionId} inPanel />
     </DefinitionPanel>
@@ -383,7 +385,19 @@ export function ConsoleProjectionPage() {
                     ) : null}
                   </>
                 }
-                trailing={<RunStatusPill status={run.status} />}
+                trailing={
+                  <>
+                    <RunStatusPill status={run.status} />
+                    {runsQuery.data?.canCancel && isCancellable(run.status) ? (
+                      <CancelRunButton
+                        compact
+                        kind="projection"
+                        runId={run.id}
+                        name={projection.id}
+                      />
+                    ) : null}
+                  </>
+                }
               >
                 {run.error && run.id !== failedLatest?.id ? (
                   <FailureSummary failure={run.error} compact />

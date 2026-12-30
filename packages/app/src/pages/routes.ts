@@ -76,6 +76,11 @@ export function pipelineHref(pipelineId: string, runId?: string): string {
   return `/console/pipelines/${encodeURIComponent(pipelineId)}${query}`
 }
 
+/** Console › Schedules, with one open beside the list. */
+export function scheduleHref(scheduleId: string): string {
+  return `/console/schedules?${new URLSearchParams({ open: scheduleId })}`
+}
+
 /** A projection's page in Console › Projections, with its mapping and runs. */
 export function projectionHref(projectionId: string): string {
   return `/console/projections/${encodeURIComponent(projectionId)}`
