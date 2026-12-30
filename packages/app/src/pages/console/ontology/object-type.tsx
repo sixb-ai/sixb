@@ -26,7 +26,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { folderBack } from "../../folders"
 import { objectsOfTypeHref, objectTypeHref, objectTypesMapHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
-import { SkeletonText } from "../../section-ui"
+import { Panel, SkeletonText } from "../../section-ui"
+import { ObjectTypeSource } from "../data/source-strip"
 import { SkeletonBlock } from "../skeletons"
 import { LetterAvatar } from "./components/common"
 import { humanizeIdentifier } from "./lib/labels"
@@ -415,6 +416,18 @@ export function ConsoleObjectTypePage() {
         {/* Projections */}
         {projectionCount > 0 ? (
           <TabsContent value="projections" className="space-y-6 pt-4">
+            {typeProjections.object.length > 0 ? (
+              <section className="space-y-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Where its data comes from
+                </h3>
+                <Panel>
+                  <div className="px-4 py-2.5">
+                    <ObjectTypeSource objectTypeId={typeId} />
+                  </div>
+                </Panel>
+              </section>
+            ) : null}
             {typeProjections.object.length > 0 ? (
               <section className="space-y-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

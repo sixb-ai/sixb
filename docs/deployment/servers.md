@@ -86,7 +86,7 @@ export default defineDeploy({
 })
 ```
 
-The orchestrator always runs, and cannot be turned off: it runs cron schedules, starts what events trigger, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Lake health shows them. `sixb deploy` warns when `workers` is off.
+The orchestrator always runs, and cannot be turned off: it runs cron schedules, starts what events trigger, ends runs no worker will take back, repairs agent turns and approvals a crash left behind, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. A projection run is never ended that way: a run for a newer dataset version replaces it. The worker also writes the changes [`ingest`](../datasets/ingestion.md) stores; without it they wait, and Console › Datasets › Storage shows them. `sixb deploy` warns when `workers` is off.
 
 | Service | Settings |
 | --- | --- |

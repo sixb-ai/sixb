@@ -39,6 +39,7 @@ import { useSyncLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
 import { SchemaPanel } from "./schema"
 import { ConnectorIcon, ScheduleMeta } from "./shared"
+import { WhereItSits } from "./source-strip"
 import { SyncButton } from "./sync-button"
 
 /** Console › Syncs: what copies each connector's data into the project, and how it last went. */
@@ -248,6 +249,8 @@ export function ConsoleSyncPage() {
           </Panel>
         </PageSection>
       ) : null}
+
+      <WhereItSits kind="sync" id={sync.id} />
 
       <PageSection title={messages.common.runs} description={messages.common.runsDescription}>
         <Panel>

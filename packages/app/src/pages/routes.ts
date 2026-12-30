@@ -51,6 +51,11 @@ export function workflowCanvasHref(workflowId: string, runId: string, nodeId?: s
   return `${workflowHref(workflowId)}?${params}`
 }
 
+/** A connector's page in Console › Connectors, with its syncs and webhooks. */
+export function connectorHref(connectorId: string): string {
+  return `/console/connectors/${encodeURIComponent(connectorId)}`
+}
+
 /** A sync's page in Console › Syncs, with its runs. */
 export function syncHref(syncId: string): string {
   return `/console/syncs/${encodeURIComponent(syncId)}`
