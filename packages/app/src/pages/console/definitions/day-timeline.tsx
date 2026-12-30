@@ -90,7 +90,7 @@ export function DayAxis({
   at,
 }: {
   readonly now: number
-  readonly dayRef: RefObject<HTMLSpanElement | null>
+  readonly dayRef?: RefObject<HTMLSpanElement | null>
   readonly at: number | undefined
 }) {
   const messages = useDefinitionMessages()

@@ -29,6 +29,7 @@ import {
 } from "../../section-ui"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { isSyncFailing } from "../definitions/failing"
 import { useDefinitionMessages } from "../definitions/messages"
 import { useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
@@ -59,10 +60,7 @@ export function ConsoleSyncsPage() {
       id: sync.id,
       folder: sync.folder,
       icon: { key: connector.type, mark: <ConnectorIcon type={connector.type} size="sm" /> },
-      // On a sync of an OAuth connector, the latest run is only the account that ran last.
-      failing: sync.accounts
-        ? sync.accounts.failing + sync.accounts.needsReconnecting > 0
-        : latestRun?.status === "failed",
+      failing: isSyncFailing(sync),
       problem: accountsProblem(sync.accounts, messages),
       lastRanAt: latestRun?.startedAt ?? latestRun?.queuedAt,
       figures: [
@@ -92,7 +90,8 @@ export function ConsoleSyncsPage() {
   )
 }
 
-function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] | undefined }) {
+/** A sync beside a list. */
+export function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] | undefined }) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
   const syncId = sync?.id ?? ""
@@ -121,7 +120,7 @@ function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] | undefi
 }
 
 /** What is wrong with a sync's accounts, on a sync of an OAuth connector. */
-function accountsProblem(
+export function accountsProblem(
   accounts: ListSyncsResponse[number]["accounts"],
   { syncs }: DataMessages
 ): string | undefined {

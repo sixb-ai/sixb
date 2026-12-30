@@ -8,6 +8,7 @@ import {
   Cable,
   ChartNoAxesCombined,
   Database,
+  Gauge,
   GitBranch,
   GitFork,
   Layers,
@@ -130,6 +131,7 @@ const sectionIcons: Record<AppSectionId, ComponentType<{ readonly className?: st
 }
 
 const pageIcons: Record<string, ComponentType<{ readonly className?: string }>> = {
+  overview: Gauge,
   personal: UserRound,
   developers: Braces,
   memory: Brain,

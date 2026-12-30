@@ -60,6 +60,7 @@ export const en = {
       label: "Console",
       groups: { data: "Data", ontology: "Ontology" },
       pages: {
+        overview: "Overview",
         logs: "Logs",
         connectors: "Connectors",
         syncs: "Syncs",
@@ -157,6 +158,7 @@ export const fr: Translation<AppMessages> = {
       label: "Console",
       groups: { data: "Données", ontology: "Ontologie" },
       pages: {
+        overview: "Vue d’ensemble",
         logs: "Journaux",
         connectors: "Connecteurs",
         syncs: "Synchronisations",

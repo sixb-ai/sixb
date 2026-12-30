@@ -226,7 +226,7 @@ test("an address that opens a row opens the folder it is in", () => {
   view.unmount()
 
   const opened = renderList("actions", "/console/syncs?open=sync-github-labels")
-  const row = opened.container.querySelector("a[data-definition][aria-current]")
+  const row = opened.container.querySelector("a[data-row][aria-current]")
   expect(row?.getAttribute("title")).toBe("sync-github-labels")
 
   fireEvent.click(opened.getByRole("button", { name: "Close the panel" }))

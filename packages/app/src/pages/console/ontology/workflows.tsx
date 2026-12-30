@@ -53,7 +53,8 @@ export function ConsoleWorkflowsPage() {
   )
 }
 
-function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary | undefined }) {
+/** A workflow beside a list. */
+export function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary | undefined }) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
   const workflowId = workflow?.id ?? ""

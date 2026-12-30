@@ -92,7 +92,8 @@ export function ConsolePipelinesPage() {
   )
 }
 
-function PipelinePanel({
+/** A pipeline beside a list. */
+export function PipelinePanel({
   pipeline,
 }: {
   readonly pipeline: ListPipelinesResponse[number] | undefined
