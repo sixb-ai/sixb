@@ -56,7 +56,7 @@ export function workflowChangedKeys(workflowId: string, runId: string): Invalida
   return [
     queryKey("listWorkflows"),
     queryKey("listWorkflowRuns"),
-    queryKey("getRunDay"),
+    queryKeyWithQuery("getRunDay", { kind: "workflow" }),
     queryKey("listActiveRuns"),
     queryKey("getWorkflowAgentNodeExecution"),
     queryKeyWithPath("getWorkflow", { workflowId }),

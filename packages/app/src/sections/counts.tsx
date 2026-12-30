@@ -21,6 +21,7 @@ import {
   isSyncFailing,
 } from "../pages/console/definitions/failing"
 import { useDefinitionMessages } from "../pages/console/definitions/messages"
+import { type RunDay, useRunDay } from "../pages/console/definitions/run-day"
 import type { NavEntry, NavItem } from "../shell/nav-items"
 import type { AppSectionId } from "./catalog"
 import { useSections } from "./sections"
@@ -107,25 +108,30 @@ function usePageCounts(section: AppSectionId | undefined): Readonly<Record<strin
   const pipelines = useQuery({ ...listPipelinesOptions(), ...watched }).data
   const projectionLists = useQuery({ ...listProjectionsOptions(), ...watched }).data
   const active = useQuery({ ...listActiveRunsOptions(), ...open, refetchInterval: 30_000 }).data
+  // The marks go by the same day as the pages, so they agree on what fails.
+  const syncDay = useRunDay("sync", open)
+  const pipelineDay = useRunDay("pipeline", open)
+  const projectionDay = useRunDay("projection", open)
+  const workflowDay = useRunDay("workflow", open)
   if (section !== "console") return {}
 
   const projections = projectionLists && Object.values(projectionLists).flat()
-  const pipelinesFailing = pipelines?.filter(isFailing).length ?? 0
-  const projectionsFailing = projections?.filter(isFailing).length ?? 0
-  const workflowsFailing = workflows?.filter(isFailing).length ?? 0
+  const pipelinesFailing = countWhere(pipelines, pipelineDay, isFailing)
+  const projectionsFailing = countWhere(projections, projectionDay, isFailing)
+  const workflowsFailing = countWhere(workflows, workflowDay, isFailing)
   return {
-    // What the page lists as wrong, but for late runs: those take a day of runs to tell.
+    // What the page lists as wrong, but for late runs, which have not failed.
     "/console/overview": {
       running: active?.runs.filter((run) => run.status === "running").length,
       failing:
-        (syncs?.filter(isSyncAtFault).length ?? 0) +
+        countWhere(syncs, syncDay, isSyncAtFault) +
         connectorsToReconnect(syncs ?? []).size +
         pipelinesFailing +
         projectionsFailing +
         workflowsFailing,
     },
     "/console/connectors": { holds: connectors?.length },
-    "/console/syncs": { holds: syncs?.length, failing: syncs?.filter(isSyncFailing).length },
+    "/console/syncs": { holds: syncs?.length, failing: countWhere(syncs, syncDay, isSyncFailing) },
     "/console/datasets": { holds: datasets?.length },
     "/console/pipelines": { holds: pipelines?.length, failing: pipelinesFailing },
     "/console/projections": { holds: projections?.length, failing: projectionsFailing },
@@ -135,4 +141,12 @@ function usePageCounts(section: AppSectionId | undefined): Readonly<Record<strin
     "/console/workflows": { holds: workflows?.length, failing: workflowsFailing },
     "/console/schedules": { holds: schedules?.length },
   }
+}
+
+function countWhere<T extends { readonly id: string }>(
+  definitions: readonly T[] | undefined,
+  day: RunDay,
+  fails: (definition: T, day: ReturnType<RunDay["byId"]["get"]>) => boolean
+): number {
+  return definitions?.filter((each) => fails(each, day.byId.get(each.id))).length ?? 0
 }

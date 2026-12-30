@@ -61,7 +61,7 @@ export function ConsoleSyncsPage() {
       id: sync.id,
       folder: sync.folder,
       icon: { key: connector.type, mark: <ConnectorIcon type={connector.type} size="sm" /> },
-      failing: isSyncFailing(sync),
+      failing: isSyncFailing(sync, day.byId.get(sync.id)),
       problem: accountsProblem(sync.accounts, messages),
       lastRanAt: latestRun?.startedAt ?? latestRun?.queuedAt,
       figures: [

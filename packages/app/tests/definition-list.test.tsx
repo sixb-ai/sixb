@@ -74,6 +74,7 @@ const definitionDay = (definitionId: string, more: Partial<DefinitionDay>): Defi
 
 const day: RunDay = {
   behindMs: 0,
+  pending: false,
   failed: false,
   byId: new Map(
     [

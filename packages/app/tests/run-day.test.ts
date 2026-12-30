@@ -31,7 +31,7 @@ const day = (marks: readonly RunMark[], more: Partial<DefinitionDay> = {}): Defi
 
 describe("a definition's state", () => {
   const state = (itsDay: DefinitionDay | undefined, failing = false) =>
-    definitionState(itsDay, { failing }, now)
+    definitionState(itsDay, failing, now)
 
   test("is late past three times its usual time, and five minutes over it", () => {
     const running = (from: string, usualMs?: number) =>

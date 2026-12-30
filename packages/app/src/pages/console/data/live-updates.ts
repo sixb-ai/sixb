@@ -1,10 +1,12 @@
 import { events, useInvalidateOnEvent } from "@sixb/client/hooks"
+import type { RunKind } from "../definitions/run-day"
 
 // Query keys follow the generated client's shape: `[{ _id, path?, query? }]`. Invalidating with a
 // partial key refreshes every query that matches it.
 type InvalidationKey = readonly unknown[]
 const key = (id: string, path?: Record<string, unknown>): InvalidationKey =>
   path ? [{ _id: id, path }] : [{ _id: id }]
+const dayKey = (kind: RunKind): InvalidationKey => [{ _id: "getRunDay", query: { kind } }]
 
 function datasetChangedKeys(datasetId: string): InvalidationKey[] {
   return [
@@ -26,7 +28,7 @@ export function useSyncLiveUpdates(options: { syncId?: string } = {}) {
       const keys = [
         key("listSyncs"),
         key("listSyncRuns"),
-        key("getRunDay"),
+        dayKey("sync"),
         key("listActiveRuns"),
         key("getSync", { syncId: event.payload.syncId }),
         // Which connector a sync reads isn't in its events: refresh every connector's accounts.
@@ -50,7 +52,7 @@ export function usePipelineLiveUpdates(options: { pipelineId?: string } = {}) {
       const keys = [
         key("listPipelines"),
         key("listPipelineRuns"),
-        key("getRunDay"),
+        dayKey("pipeline"),
         key("listActiveRuns"),
         key("getPipeline", { pipelineId: event.payload.pipelineId }),
         key("getPipelineRun", { runId: event.payload.runId }),

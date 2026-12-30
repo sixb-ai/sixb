@@ -21,12 +21,12 @@ export function useRunFigures(day: RunDay) {
       id: string,
       latestRun: LatestRun | null
     ): Pick<DefinitionItem, "failing" | "lastRanAt" | "figures" | "never"> {
-      const total = day.byId.get(id)?.total
+      const itsDay = day.byId.get(id)
       return {
-        failing: isFailing({ latestRun }),
+        failing: isFailing({ latestRun }, itsDay),
         lastRanAt: latestRun?.startedAt ?? latestRun?.queuedAt,
         figures: [
-          total === undefined ? null : numbers.count(total),
+          itsDay ? numbers.count(itsDay.total) : null,
           formatDuration(latestRun?.startedAt, latestRun?.finishedAt),
         ],
         never: messages.neverRun,

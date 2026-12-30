@@ -109,6 +109,7 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
   const day = useMemo<RunDay>(
     () => ({
       behindMs: syncs.behindMs,
+      pending: syncs.pending || pipelines.pending,
       failed: syncs.failed || pipelines.failed,
       byId: new Map(
         data?.flatMap(({ id, syncIds, targetPipelineIds }) => {
@@ -127,7 +128,7 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
     return {
       id,
       folder,
-      failing: false,
+      failing: day.byId.get(id)?.failing !== undefined,
       figures: [numbers.count(schema.columns.length), numbers.count(rows)],
       brief: latestVersion
         ? messages.common.rows(rows ?? 0, numbers.count(rows))

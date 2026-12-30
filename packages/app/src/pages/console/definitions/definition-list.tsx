@@ -134,7 +134,7 @@ export function DefinitionList({
     () =>
       items?.map((item): Entry => {
         const itsDay = day.byId.get(item.id)
-        return { ...item, day: itsDay, state: definitionState(itsDay, item, now) }
+        return { ...item, day: itsDay, state: definitionState(itsDay, item.failing, now) }
       }) ?? [],
     [items, day, now]
   )

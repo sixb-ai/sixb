@@ -16,12 +16,14 @@ export interface RunDay {
   readonly byId: ReadonlyMap<string, DefinitionDay>
   /** How far this computer's clock is behind the server's, whose times the marks are in. */
   readonly behindMs: number
+  readonly pending: boolean
   readonly failed: boolean
 }
 
-export function useRunDay(kind: RunKind): RunDay {
+export function useRunDay(kind: RunKind, { enabled = true } = {}): RunDay {
   const { data, dataUpdatedAt, isError } = useQuery({
     ...getRunDayOptions({ query: { kind } }),
+    enabled,
     retry: false,
     refetchInterval: DAY_REFRESH_MS,
   })
@@ -29,6 +31,7 @@ export function useRunDay(kind: RunKind): RunDay {
     () => ({
       byId: new Map(data?.definitions.map((definition) => [definition.definitionId, definition])),
       behindMs: data ? new Date(data.to).getTime() - dataUpdatedAt : 0,
+      pending: !data && !isError,
       failed: isError && !data,
     }),
     [data, dataUpdatedAt, isError]
@@ -56,7 +59,7 @@ export function mergeDays(
 
 /** What a list says about a definition, from its day and its latest run. */
 export interface DefinitionState {
-  /** Its latest run failed. `since` is absent when no run of the day says when that began. */
+  /** The last of its runs to end failed. `since` is absent when no run of the day says when that began. */
   readonly failing?: { readonly since?: Date }
   readonly active?: {
     readonly status: "running" | "queued" | "waiting"
@@ -68,17 +71,13 @@ export interface DefinitionState {
 
 export function definitionState(
   day: DefinitionDay | undefined,
-  latest: { readonly failing: boolean },
+  failing: boolean,
   now: number
 ): DefinitionState {
   const mark = activeMark(day?.marks ?? [])
   const since = mark && new Date(mark.from)
   return {
-    ...(day?.failing
-      ? { failing: { since: new Date(day.failing.since) } }
-      : latest.failing
-        ? { failing: {} }
-        : {}),
+    ...(failing ? { failing: day?.failing ? { since: new Date(day.failing.since) } : {} } : {}),
     ...(mark && since
       ? {
           active: {

@@ -77,9 +77,10 @@ export function CancelRunButton({
     onSettled: async () => {
       setAsking(false)
       await Promise.all(
-        ["listActiveRuns", "getRunDay", ...shownBy[kind]].map((_id) =>
-          queryClient.invalidateQueries({ queryKey: [{ _id }] })
-        )
+        [
+          { _id: "getRunDay", query: { kind } },
+          ...["listActiveRuns", ...shownBy[kind]].map((_id) => ({ _id })),
+        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))
       )
     },
   })
