@@ -31776,6 +31776,10 @@ export type ListLogsResponses = {
         run: {
           kind: "action" | "agent" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
           id: string
+          /**
+           * What runs. A webhook is named with its connector: `github/push`. Absent for an agent.
+           */
+          definitionId?: string
         }
         stepId?: string
         phase?: string

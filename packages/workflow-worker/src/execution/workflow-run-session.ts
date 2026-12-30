@@ -123,6 +123,7 @@ export class WorkflowRunSession {
     const logSession = resolveLoggingService(runtime.projectId, runtime.logging).startExecution({
       kind: "workflow",
       id: job.id,
+      definitionId: workflow.id,
     })
 
     return new WorkflowRunSession({
@@ -232,6 +233,7 @@ export class WorkflowRunSession {
     const logSession = resolveLoggingService(runtime.projectId, runtime.logging).startExecution({
       kind: "workflow",
       id: run.id,
+      definitionId: workflow.id,
     })
     const session = new WorkflowRunSession({
       runtime,
@@ -538,6 +540,7 @@ export class WorkflowRunSession {
     const logSession = resolveLoggingService(runtime.projectId, runtime.logging).startExecution({
       kind: "workflow",
       id: job.id,
+      definitionId: workflow.id,
     })
     return new WorkflowRunSession({
       runtime,

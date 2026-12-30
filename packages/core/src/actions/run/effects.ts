@@ -34,6 +34,7 @@ export async function runActionEffects(input: RunActionEffectsInput): Promise<vo
   const logSession = resolveLoggingService(runtime.id, runtime.logging).startExecution({
     kind: "action",
     id: state.run.id,
+    definitionId: action.id,
   })
   const deadline = input.startDeadline()
 

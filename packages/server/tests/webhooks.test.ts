@@ -147,8 +147,9 @@ describe("webhook routes", () => {
     expect(logEntries.map((entry) => [entry.message, entry.context.phase])).toEqual([
       ["handled", "handle"],
     ])
-    expect(new Set(logEntries.map((entry) => entry.context.run.id))).toEqual(new Set([run.id]))
-    expect(logEntries.every((entry) => entry.context.run.kind === "webhook")).toBe(true)
+    expect(logEntries.map((entry) => entry.context.run)).toEqual([
+      { kind: "webhook", id: run.id, definitionId: "github/events" },
+    ])
   })
 
   test("returns 400 for body validation failures before handlers run", async () => {

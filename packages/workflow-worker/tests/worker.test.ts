@@ -456,7 +456,11 @@ describe("WorkflowWorker", () => {
     expect(line?.level).toBe("info")
     expect(line?.fields?.txn).toBe("txn_1")
     expect(line?.context.stepId).toBe("log-step")
-    expect(line?.context.run).toEqual({ kind: "workflow", id: "wfrun_log" })
+    expect(line?.context.run).toEqual({
+      kind: "workflow",
+      id: "wfrun_log",
+      definitionId: "logged-workflow",
+    })
   })
 
   test("processes queued workflow jobs and emits workflow lifecycle events", async () => {

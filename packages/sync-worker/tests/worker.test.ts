@@ -237,7 +237,11 @@ describe("SyncWorker", () => {
     const line = lines.find(({ message }) => message === "Reading orders")
     expect(line?.level).toBe("info")
     expect(line?.fields?.source).toBe("erp")
-    expect(line?.context.run).toEqual({ kind: "sync", id: "run-log" })
+    expect(line?.context.run).toEqual({
+      kind: "sync",
+      id: "run-log",
+      definitionId: "sync-logged",
+    })
   })
 
   test("retries an aborted in-flight sync without reporting it", async () => {

@@ -60,6 +60,12 @@ export const LogLineSchema = z.object({
     run: z.object({
       kind: SixbRunKindSchema,
       id: z.string(),
+      definitionId: z
+        .string()
+        .optional()
+        .describe(
+          "What runs. A webhook is named with its connector: `github/push`. Absent for an agent."
+        ),
     }),
     stepId: z.string().optional(),
     phase: z.string().optional(),

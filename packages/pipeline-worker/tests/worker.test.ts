@@ -302,7 +302,10 @@ describe("PipelineWorker", () => {
     expect(line).toMatchObject({
       level: "info",
       fields: { phase: "clean" },
-      context: { stepId: "clean-customers", run: { kind: "pipeline", id: "run-queued" } },
+      context: {
+        stepId: "clean-customers",
+        run: { kind: "pipeline", id: "run-queued", definitionId: "customers" },
+      },
     })
   })
 

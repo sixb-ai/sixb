@@ -78,6 +78,14 @@ export function webhookRoute(connectorId: string, webhookId: string): string {
   return `/api/webhooks/${connectorId}/${webhookId}`
 }
 
+/** What a webhook is called among definitions: with its connector, `github/push`. */
+export function webhookDefinitionId(webhook: {
+  readonly connectorId: string
+  readonly webhookId: string
+}): string {
+  return `${webhook.connectorId}/${webhook.webhookId}`
+}
+
 function assertValidWebhook(
   connectorId: string,
   webhook: unknown

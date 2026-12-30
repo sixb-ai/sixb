@@ -371,6 +371,7 @@ export type {
   LogContext,
   LogEntry,
   LogFields,
+  LoggedRun,
   Logger,
   LoggerProvider,
   LogLevel,

@@ -34,6 +34,7 @@ export async function executeActionPhases(input: PhasesInput): Promise<Committed
   const logSession = resolveLoggingService(input.runtime.id, input.runtime.logging).startExecution({
     kind: "action",
     id: input.state.run.id,
+    definitionId: input.action.id,
   })
 
   try {
