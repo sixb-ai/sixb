@@ -6,11 +6,13 @@ import { resolveExecutionUsage } from "../runtime/ai-usage"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { AiCostSummary } from "../storage/ai-cost"
 import type { AiModelCallUsage } from "../storage/ai-usage"
+import type { RunSpan } from "../storage/run-listing"
 import type {
   ListLatestWorkflowRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
+  ListWorkflowRunSpansInput,
   ListWorkflowRunsResult,
   WorkflowAgentNodeRunRecord,
   WorkflowNodeRunRecord,
@@ -30,6 +32,10 @@ import type { WorkflowDefinition, WorkflowSimulationOf } from "./types"
 export interface WorkflowRunsRuntime {
   getById(runId: string): Promise<WorkflowRunView | null>
   list(input?: ListWorkflowRunHistoryInput): Promise<WorkflowRunListResult>
+  /** When each run of the deployed workflows ran and how it ended, the newest first. */
+  listSpans(
+    input?: Omit<ListWorkflowRunSpansInput, "projectId" | "workflowIds">
+  ): Promise<readonly RunSpan[]>
   listLatest(workflowIds: readonly string[]): Promise<LatestWorkflowRunListResult>
   listNodes(
     runId: string,
@@ -237,6 +243,15 @@ export function createWorkflowsRuntime(
           ...(visible.length === result.runs.length ? {} : { total: visible.length }),
           runs: await Promise.all(visible.map((run) => attachRequestedBy(runtime, run))),
         }
+      },
+      listSpans: async (input = {}) => {
+        if (authority.type === "denied" || authority.type === "delegated") return []
+        const spans = await runtime.storage.workflowRuns?.listSpans({
+          ...input,
+          workflowIds: historyFilterIds(),
+          projectId: runtime.projectId,
+        })
+        return spans ?? []
       },
       listLatest: async (workflowIds) => {
         if (authority.type === "denied" || authority.type === "delegated") {

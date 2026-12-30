@@ -10,9 +10,11 @@ import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   ActionRunRecord,
   ListActionRunsInput,
+  ListActionRunSpansInput,
   ListActionRunsResult,
 } from "../storage/action-runs"
 import { assertObjectReadOutputWithinLimit } from "../storage/objects/execution-limits"
+import type { RunSpan } from "../storage/run-listing"
 import { type ActionDescriptor, snapshotActionDescriptor } from "./descriptor"
 import { requestAction, type RequestActionInput } from "./request"
 import {
@@ -29,6 +31,10 @@ export interface ActionRunsRuntime {
   list(
     input?: Omit<ListActionRunsInput, "projectId" | "actionIds" | "objectTypeIds">
   ): Promise<ListActionRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first. */
+  listSpans(
+    input?: Omit<ListActionRunSpansInput, "projectId" | "actionIds" | "objectTypeIds">
+  ): Promise<readonly RunSpan[]>
 }
 
 export interface ActionsRuntime {
@@ -99,6 +105,41 @@ export function createActionsRuntime(
   const describeAll = (actions: readonly ActionDefinition[]) =>
     release(actions.filter(canList).map(snapshotActionDescriptor))
 
+  /** What a listing of runs may show the caller, or null when it may show none. */
+  const historyScope = async (
+    input: Pick<ListActionRunsInput, "subject" | "objectTypeId" | "primaryId">
+  ): Promise<Pick<ListActionRunsInput, "projectId" | "actionIds" | "objectTypeIds"> | null> => {
+    if (authorization.type === "denied" || authorization.type === "delegated") return null
+    if (authorization.type === "unrestricted") return { projectId }
+
+    // Storage filters, so its pages and totals only count runs the reader can see. A run on a
+    // type viewed through a condition shows only through its subject: a listing that names
+    // one the reader reads now includes it, every other listing leaves the type out. HTTP
+    // names it by objectTypeId and primaryId.
+    const context = authorization.context
+    const unreadable = await unreadableActionRunTypes(objectReader)
+    const objectTypeIds = [...context.grants["view:object"]].filter(
+      (objectTypeId) => !unreadable.has(objectTypeId)
+    )
+
+    const subject =
+      input.subject ??
+      (input.objectTypeId !== undefined && input.primaryId !== undefined
+        ? {
+            kind: "object" as const,
+            objectTypeId: input.objectTypeId,
+            primaryId: input.primaryId,
+          }
+        : undefined)
+    if (subject?.kind === "object" && context.viewConditions?.has(subject.objectTypeId)) {
+      const readable = await readableSubjects(objectReader, [subject])
+      if (readable.size === 0) return null
+      objectTypeIds.push(subject.objectTypeId)
+    }
+
+    return { projectId, actionIds: [...context.grants["apply:action"]], objectTypeIds }
+  }
+
   return {
     list: () => describeAll(runtime.actionRegistry.list()),
     getById: (actionId) => {
@@ -146,44 +187,14 @@ export function createActionsRuntime(
           : null
       },
       list: async (input = {}) => {
-        if (authorization.type === "denied" || authorization.type === "delegated") {
-          return { runs: [], hasMore: false, total: 0 }
-        }
         const storage = runtime.storage.actionRuns
-        if (!storage) return { runs: [], hasMore: false, total: 0 }
-        if (authorization.type === "unrestricted") return storage.list({ ...input, projectId })
-
-        // Storage filters, so its pages and totals only count runs the reader can see. A run on a
-        // type viewed through a condition shows only through its subject: a listing that names
-        // one the reader reads now includes it, every other listing leaves the type out. HTTP
-        // names it by objectTypeId and primaryId.
-        const context = authorization.context
-        const unreadable = await unreadableActionRunTypes(objectReader)
-        const objectTypeIds = [...context.grants["view:object"]].filter(
-          (objectTypeId) => !unreadable.has(objectTypeId)
-        )
-
-        const subject =
-          input.subject ??
-          (input.objectTypeId !== undefined && input.primaryId !== undefined
-            ? {
-                kind: "object" as const,
-                objectTypeId: input.objectTypeId,
-                primaryId: input.primaryId,
-              }
-            : undefined)
-        if (subject?.kind === "object" && context.viewConditions?.has(subject.objectTypeId)) {
-          const readable = await readableSubjects(objectReader, [subject])
-          if (readable.size === 0) return { runs: [], hasMore: false, total: 0 }
-          objectTypeIds.push(subject.objectTypeId)
-        }
-
-        return storage.list({
-          ...input,
-          projectId,
-          actionIds: [...context.grants["apply:action"]],
-          objectTypeIds,
-        })
+        const scope = storage && (await historyScope(input))
+        return scope ? storage.list({ ...input, ...scope }) : { runs: [], hasMore: false, total: 0 }
+      },
+      listSpans: async (input = {}) => {
+        const storage = runtime.storage.actionRuns
+        const scope = storage && (await historyScope(input))
+        return scope ? storage.listSpans({ ...input, ...scope }) : []
       },
     },
   }

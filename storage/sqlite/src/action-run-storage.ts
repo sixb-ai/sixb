@@ -16,11 +16,15 @@ import type {
   ActionRunWritebackRecord,
   ExecutionStorage,
   ListActionRunsInput,
+  ListActionRunSpansInput,
   ListActionRunsResult,
   RecordActionEffectsInput,
   RecordActionRunInput,
+  RunSpan,
 } from "@sixb/core/storage"
 import { ActionRunError } from "@sixb/core/storage"
+import type { SqliteValue } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import {
   closeSqliteStoreConnection,
   openSqliteStoreConnection,
@@ -193,81 +197,10 @@ export class SqliteActionRunStorage implements ActionRunStorage {
   }
 
   async list(input: ListActionRunsInput): Promise<ListActionRunsResult> {
-    if ((input.statuses && input.statuses.length === 0) || input.actionIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
+    const filters = actionRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
-    const whereClauses = ["project_id = ?"]
-    const args: (string | number)[] = [input.projectId]
-
-    if (input.actionId) {
-      whereClauses.push("action_id = ?")
-      args.push(input.actionId)
-    }
-
-    if (input.actionIds) {
-      whereClauses.push(`action_id IN (${input.actionIds.map(() => "?").join(", ")})`)
-      args.push(...input.actionIds)
-    }
-
-    if (input.objectTypeIds) {
-      if (input.objectTypeIds.length === 0) {
-        whereClauses.push("subject_kind <> ?")
-        args.push("object")
-      } else {
-        whereClauses.push(
-          `(subject_kind <> ? OR object_type_id IN (${input.objectTypeIds
-            .map(() => "?")
-            .join(", ")}))`
-        )
-        args.push("object", ...input.objectTypeIds)
-      }
-    }
-
-    if (input.objectTypeId) {
-      whereClauses.push("subject_kind = ?")
-      args.push("object")
-      whereClauses.push("object_type_id = ?")
-      args.push(input.objectTypeId)
-    }
-
-    if (input.primaryId) {
-      whereClauses.push("subject_kind = ?")
-      args.push("object")
-      whereClauses.push("primary_id = ?")
-      args.push(input.primaryId)
-    }
-
-    if (input.subject) {
-      whereClauses.push("subject_kind = ?")
-      args.push(input.subject.kind)
-      if (input.subject.kind === "object") {
-        whereClauses.push("object_type_id = ?")
-        args.push(input.subject.objectTypeId)
-        whereClauses.push("primary_id = ?")
-        args.push(input.subject.primaryId)
-      }
-    }
-
-    if (input.statuses) {
-      whereClauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`)
-      args.push(...input.statuses)
-    }
-
-    if (input.startedAfter) {
-      whereClauses.push("started_at >= ?")
-      args.push(input.startedAfter.toISOString())
-    }
-
-    if (input.startedBefore) {
-      whereClauses.push("started_at <= ?")
-      args.push(input.startedBefore.toISOString())
-    }
-
+    const { whereClauses, args } = filters
     const where = `WHERE ${whereClauses.join(" AND ")}`
     const order = input.order === "asc" ? "ASC" : "DESC"
     const offset = input.offset ?? 0
@@ -302,6 +235,12 @@ export class SqliteActionRunStorage implements ActionRunStorage {
     }
   }
 
+  async listSpans(input: ListActionRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = actionRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({ db: this.db, tableName: "action_runs", ...filters, limit: input.limit })
+  }
+
   close(): void {
     closeSqliteStoreConnection(this.connection)
   }
@@ -321,6 +260,82 @@ export class SqliteActionRunStorage implements ActionRunStorage {
     }
     return row
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function actionRunFilters(input: ListActionRunsInput): RunFilters | null {
+  if ((input.statuses && input.statuses.length === 0) || input.actionIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = ?"]
+  const args: SqliteValue[] = [input.projectId]
+
+  if (input.actionId) {
+    whereClauses.push("action_id = ?")
+    args.push(input.actionId)
+  }
+
+  if (input.actionIds) {
+    whereClauses.push(`action_id IN (${input.actionIds.map(() => "?").join(", ")})`)
+    args.push(...input.actionIds)
+  }
+
+  if (input.objectTypeIds) {
+    if (input.objectTypeIds.length === 0) {
+      whereClauses.push("subject_kind <> ?")
+      args.push("object")
+    } else {
+      whereClauses.push(
+        `(subject_kind <> ? OR object_type_id IN (${input.objectTypeIds
+          .map(() => "?")
+          .join(", ")}))`
+      )
+      args.push("object", ...input.objectTypeIds)
+    }
+  }
+
+  if (input.objectTypeId) {
+    whereClauses.push("subject_kind = ?")
+    args.push("object")
+    whereClauses.push("object_type_id = ?")
+    args.push(input.objectTypeId)
+  }
+
+  if (input.primaryId) {
+    whereClauses.push("subject_kind = ?")
+    args.push("object")
+    whereClauses.push("primary_id = ?")
+    args.push(input.primaryId)
+  }
+
+  if (input.subject) {
+    whereClauses.push("subject_kind = ?")
+    args.push(input.subject.kind)
+    if (input.subject.kind === "object") {
+      whereClauses.push("object_type_id = ?")
+      args.push(input.subject.objectTypeId)
+      whereClauses.push("primary_id = ?")
+      args.push(input.subject.primaryId)
+    }
+  }
+
+  if (input.statuses) {
+    whereClauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`)
+    args.push(...input.statuses)
+  }
+
+  if (input.startedAfter) {
+    whereClauses.push("started_at >= ?")
+    args.push(input.startedAfter.toISOString())
+  }
+
+  if (input.startedBefore) {
+    whereClauses.push("started_at <= ?")
+    args.push(input.startedBefore.toISOString())
+  }
+
+  return { whereClauses, args }
 }
 
 function toActionRunWritebackRecord(row: DatabaseRow): ActionRunWritebackRecord | undefined {

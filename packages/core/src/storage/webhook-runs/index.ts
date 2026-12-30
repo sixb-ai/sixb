@@ -4,6 +4,7 @@ export type {
   FinishWebhookRunInput,
   FinishWebhookRunStatus,
   GetWebhookRunByDeliveryInput,
+  ListWebhookRunSpansInput,
   ListWebhookRunsInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,

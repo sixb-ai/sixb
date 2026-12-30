@@ -5,11 +5,13 @@ import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   ListLatestPipelineRunsResult,
   ListPipelineRunsInput,
+  ListPipelineRunSpansInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
   PipelineRunRecord,
 } from "../storage/pipeline-runs"
+import type { RunSpan } from "../storage/run-listing"
 import { PipelineError } from "./errors"
 import {
   type PipelineRunRequestResult,
@@ -23,6 +25,10 @@ export interface PipelineRunsRuntime {
   list(
     input?: Omit<ListPipelineRunsInput, "projectId" | "pipelineIds">
   ): Promise<ListPipelineRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first. */
+  listSpans(
+    input?: Omit<ListPipelineRunSpansInput, "projectId" | "pipelineIds">
+  ): Promise<readonly RunSpan[]>
   listLatest(pipelineIds: readonly string[]): Promise<ListLatestPipelineRunsResult>
   listSteps(
     runId: string,
@@ -99,6 +105,15 @@ export function createPipelinesRuntime(
           pipelineIds: historyFilterIds(),
           projectId: runtime.projectId,
         })
+      },
+      listSpans: async (input = {}) => {
+        if (authority.type === "denied" || authority.type === "delegated") return []
+        const spans = await runtime.storage.pipelineRuns?.listSpans({
+          ...input,
+          pipelineIds: historyFilterIds(),
+          projectId: runtime.projectId,
+        })
+        return spans ?? []
       },
       listLatest: (pipelineIds) => {
         if (authority.type === "denied" || authority.type === "delegated") {

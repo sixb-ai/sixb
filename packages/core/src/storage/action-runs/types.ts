@@ -1,6 +1,7 @@
 import type { ActionSubject } from "../../actions"
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
+import type { RunSpan } from "../run-listing"
 
 /**
  * How a run ended. A run is recorded once, when it ends: while it executes, the request that runs
@@ -165,6 +166,9 @@ export interface ListActionRunsInput {
   readonly order?: "asc" | "desc"
 }
 
+/** The runs a listing with the same filters returns, the newest `limit` of them. */
+export type ListActionRunSpansInput = Omit<ListActionRunsInput, "offset" | "order">
+
 export interface ListActionRunsResult {
   readonly runs: readonly ActionRunRecord[]
   readonly hasMore: boolean
@@ -196,4 +200,6 @@ export interface ActionRunStorage {
   }): Promise<readonly ActionRunRecord[]>
   /** Runs ordered by `startedAt`, then id. */
   list(input: ListActionRunsInput): Promise<ListActionRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
+  listSpans(input: ListActionRunSpansInput): Promise<readonly RunSpan[]>
 }

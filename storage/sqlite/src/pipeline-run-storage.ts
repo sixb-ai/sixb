@@ -14,6 +14,7 @@ import type {
   ListLatestPipelineRunsResult,
   ListLostRunsInput,
   ListPipelineRunsInput,
+  ListPipelineRunSpansInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
@@ -24,6 +25,7 @@ import type {
   QueuePipelineRunInput,
   RenewRunInput,
   RequestedRun,
+  RunSpan,
   StartPipelineStepRunInput,
   TakenRun,
 } from "@sixb/core/storage"
@@ -47,6 +49,7 @@ import {
   queryRunList,
   type SqliteValue,
 } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueConstraintError } from "./storage-errors"
 import {
   closeSqliteStoreConnection,
@@ -408,34 +411,13 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   }
 
   async list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult> {
-    if (hasEmptyStatuses(input) || input.pipelineIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
-
-    const whereClauses = ["project_id = ?"]
-    const args: SqliteValue[] = [input.projectId]
-
-    if (input.pipelineId) {
-      whereClauses.push("pipeline_id = ?")
-      args.push(input.pipelineId)
-    }
-
-    if (input.pipelineIds) {
-      whereClauses.push(`pipeline_id IN (${input.pipelineIds.map(() => "?").join(", ")})`)
-      args.push(...input.pipelineIds)
-    }
-
-    appendRunListFilters(whereClauses, args, input, "COALESCE(started_at, queued_at)")
+    const filters = pipelineRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = queryRunList<PipelineRunDatabaseRow>({
       db: this.db,
       tableName: "pipeline_runs",
-      whereClauses,
-      args,
+      ...filters,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -446,6 +428,17 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async listSpans(input: ListPipelineRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = pipelineRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      db: this.db,
+      tableName: "pipeline_runs",
+      ...filters,
+      limit: input.limit,
+    })
   }
 
   async listLatestByPipelineIds(
@@ -558,6 +551,30 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   close(): void {
     closeSqliteStoreConnection(this.connection)
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function pipelineRunFilters(input: ListPipelineRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input) || input.pipelineIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = ?"]
+  const args: SqliteValue[] = [input.projectId]
+
+  if (input.pipelineId) {
+    whereClauses.push("pipeline_id = ?")
+    args.push(input.pipelineId)
+  }
+
+  if (input.pipelineIds) {
+    whereClauses.push(`pipeline_id IN (${input.pipelineIds.map(() => "?").join(", ")})`)
+    args.push(...input.pipelineIds)
+  }
+
+  appendRunListFilters(whereClauses, args, input, "COALESCE(started_at, queued_at)")
+
+  return { whereClauses, args }
 }
 
 function serializeDatasetVersionRefs(refs: readonly DatasetVersionRef[]): string {

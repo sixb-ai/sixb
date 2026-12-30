@@ -1,4 +1,5 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
+import type { RunSpan } from "../run-listing"
 
 export type WebhookRunStatus = "running" | "succeeded" | "failed"
 export type FinishWebhookRunStatus = Exclude<WebhookRunStatus, "running">
@@ -117,6 +118,9 @@ export interface ListWebhookRunsInput {
   readonly order?: "asc" | "desc"
 }
 
+/** The runs a listing with the same filters returns, the newest `limit` of them. */
+export type ListWebhookRunSpansInput = Omit<ListWebhookRunsInput, "offset" | "order">
+
 export interface ListWebhookRunsResult {
   readonly runs: readonly WebhookRunRecord[]
   readonly hasMore: boolean
@@ -132,6 +136,8 @@ export interface WebhookRunStorage {
   getById(params: { projectId: string; id: string }): Promise<WebhookRunRecord | null>
   getByDelivery(input: GetWebhookRunByDeliveryInput): Promise<WebhookRunRecord | null>
   list(input: ListWebhookRunsInput): Promise<ListWebhookRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
+  listSpans(input: ListWebhookRunSpansInput): Promise<readonly RunSpan[]>
 }
 
 /**

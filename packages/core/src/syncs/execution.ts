@@ -2,9 +2,11 @@ import { assertAuthorized, isRuntimeAllowed } from "../authorization"
 import type { ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
 import type { SixbRuntimeContext } from "../runtime/types"
+import type { RunSpan } from "../storage/run-listing"
 import type {
   ListLatestSyncRunsResult,
   ListSyncRunsInput,
+  ListSyncRunSpansInput,
   ListSyncRunsResult,
   SyncRunRecord,
 } from "../storage/sync-runs"
@@ -24,6 +26,10 @@ export interface SyncRunsRuntime {
   list(
     input?: Omit<ListSyncRunsInput, "projectId" | "syncIds" | "visibleConnectionIds">
   ): Promise<ListSyncRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first. */
+  listSpans(
+    input?: Omit<ListSyncRunSpansInput, "projectId" | "syncIds" | "visibleConnectionIds">
+  ): Promise<readonly RunSpan[]>
   listLatest(syncIds: readonly string[]): Promise<ListLatestSyncRunsResult>
 }
 
@@ -66,6 +72,20 @@ export function createSyncsRuntime(
   const visibleConnectionIds = (syncs: readonly (SyncDefinition | null)[]) =>
     visibleSyncConnectionIds(runtime, execution, syncs, connections)
 
+  /** What a listing of runs may show the caller, or null when it may show none. */
+  const historyScope = async (syncId: string | undefined) => {
+    if (authority.type === "denied" || authority.type === "delegated") return null
+
+    const syncs =
+      syncId === undefined ? source.list().filter((sync) => allowed(sync.id)) : [getById(syncId)]
+    const visible = await visibleConnectionIds(syncs)
+    return {
+      projectId: runtime.projectId,
+      syncIds: historyFilterIds(),
+      ...(visible === undefined ? {} : { visibleConnectionIds: visible }),
+    }
+  }
+
   return {
     list: () =>
       authority.type === "denied" || authority.type === "delegated"
@@ -102,23 +122,14 @@ export function createSyncsRuntime(
         return hidden ? null : run
       },
       list: async (input = {}) => {
-        if (authority.type === "denied" || authority.type === "delegated") {
-          return { runs: [], hasMore: false, total: 0 }
-        }
         const storage = runtime.storage.syncRuns
-        if (!storage) return { runs: [], hasMore: false, total: 0 }
-
-        const syncs =
-          input.syncId === undefined
-            ? source.list().filter((sync) => allowed(sync.id))
-            : [getById(input.syncId)]
-        const visible = await visibleConnectionIds(syncs)
-        return storage.list({
-          ...input,
-          syncIds: historyFilterIds(),
-          ...(visible === undefined ? {} : { visibleConnectionIds: visible }),
-          projectId: runtime.projectId,
-        })
+        const scope = storage && (await historyScope(input.syncId))
+        return scope ? storage.list({ ...input, ...scope }) : { runs: [], hasMore: false, total: 0 }
+      },
+      listSpans: async (input = {}) => {
+        const storage = runtime.storage.syncRuns
+        const scope = storage && (await historyScope(input.syncId))
+        return scope ? storage.listSpans({ ...input, ...scope }) : []
       },
       listLatest: async (syncIds) => {
         if (authority.type === "denied" || authority.type === "delegated") return { runs: [] }

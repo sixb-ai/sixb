@@ -6,6 +6,8 @@ import {
   hasEmptyStatuses,
   matchesRunListDateFilters,
   paginate,
+  type RunSpan,
+  runSpanTimes,
   storageKey,
   toStatusSet,
 } from "../run-listing"
@@ -14,6 +16,7 @@ import { assertWebhookRunExecution } from "./provider"
 import type {
   FinishWebhookRunInput,
   ListWebhookRunsInput,
+  ListWebhookRunSpansInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,
   RestartWebhookRunInput,
@@ -150,17 +153,29 @@ export class InMemoryWebhookRunStorage implements WebhookRunStorage {
   }
 
   async list(input: ListWebhookRunsInput): Promise<ListWebhookRunsResult> {
+    const { page, total, hasMore } = paginate(this.matching(input), input)
+
+    return { runs: page.map(cloneRecord), hasMore, total }
+  }
+
+  async listSpans(input: ListWebhookRunSpansInput): Promise<readonly RunSpan[]> {
+    return this.matching(input)
+      .slice(0, input.limit)
+      .map((run) => ({
+        definitionId: `${run.connectorId}/${run.webhookId}`,
+        ...runSpanTimes(run),
+      }))
+  }
+
+  /** The runs `input` matches, in its order and before its page. */
+  private matching(input: ListWebhookRunsInput): readonly WebhookRunRecord[] {
     if (hasEmptyStatuses(input)) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
+      return []
     }
 
     const order = input.order ?? "desc"
     const statuses = toStatusSet(input.statuses)
-    const filtered = [...this.runs.values()]
+    return [...this.runs.values()]
       .filter((record) => record.projectId === input.projectId)
       .filter((record) => (input.connectorId ? record.connectorId === input.connectorId : true))
       .filter((record) => (input.webhookId ? record.webhookId === input.webhookId : true))
@@ -175,14 +190,6 @@ export class InMemoryWebhookRunStorage implements WebhookRunStorage {
         })
       )
       .sort((left, right) => compareStartedAt(left, right, order))
-
-    const { page, total, hasMore } = paginate(filtered, input)
-
-    return {
-      runs: page.map(cloneRecord),
-      hasMore,
-      total,
-    }
   }
 
   private requireWebhookRun(projectId: string, id: string): WebhookRunRecord {

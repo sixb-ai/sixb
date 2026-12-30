@@ -38,6 +38,7 @@ import type {
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
+  ListProjectionRunSpansInput,
   ListProjectionRunsResult,
   ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
@@ -51,6 +52,7 @@ import type {
   RecordProjectionMissingTargetInput,
   RenewRunInput,
   RunExecution,
+  RunSpan,
   TakenRun,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
@@ -65,6 +67,7 @@ import {
   type PgRunTable,
   renewPgRun,
 } from "./run-claim-sql"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { lockAdvisoryKeys, type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 export class PgProjectionRunStorage implements ProjectionRunStorage {
@@ -316,68 +319,11 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
   }
 
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
-    assertProjectionRunNonEmpty(input.projectId, "projectId")
+    const filters = projectionRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
-    if (input.statuses?.length === 0 || input.errorCodes?.length === 0) {
-      return { runs: [], hasMore: false, total: 0 }
-    }
-
-    const whereClauses = ["project_id = $1"]
-    const params: SqlParameter[] = [input.projectId]
-    let index = 2
-
-    if (input.projectionId) {
-      whereClauses.push(`projection_id = $${index++}`)
-      params.push(input.projectionId)
-    }
-    if (input.projectionKind) {
-      whereClauses.push(`projection_kind = $${index++}`)
-      params.push(input.projectionKind)
-    }
-    if (input.datasetId) {
-      whereClauses.push(`dataset_id = $${index++}`)
-      params.push(input.datasetId)
-    }
-    if (input.datasetVersionId) {
-      whereClauses.push(`dataset_version_id = $${index++}`)
-      params.push(input.datasetVersionId)
-    }
-
-    if (input.objectTypeIds) {
-      if (input.objectTypeIds.length === 0) {
-        return { runs: [], hasMore: false, total: 0 }
-      }
-      const placeholders = input.objectTypeIds.map(() => `$${index++}`)
-      const list = placeholders.join(", ")
-      const sourceList = input.objectTypeIds.map(() => `$${index++}`).join(", ")
-      const targetList = input.objectTypeIds.map(() => `$${index++}`).join(", ")
-      whereClauses.push(
-        `(object_type_id IN (${list})` +
-          ` OR (source_object_type_id IN (${sourceList})` +
-          ` AND target_object_type_id IN (${targetList})))`
-      )
-      params.push(...input.objectTypeIds, ...input.objectTypeIds, ...input.objectTypeIds)
-    }
-
-    if (input.statuses) {
-      const placeholders = input.statuses.map(() => `$${index++}`)
-      whereClauses.push(`status IN (${placeholders.join(", ")})`)
-      params.push(...input.statuses)
-    }
-    if (input.errorCodes) {
-      const placeholders = input.errorCodes.map(() => `$${index++}`)
-      whereClauses.push(`error->>'code' IN (${placeholders.join(", ")})`)
-      params.push(...input.errorCodes)
-    }
-    if (input.startedAfter) {
-      whereClauses.push(`COALESCE(started_at, queued_at) >= $${index++}`)
-      params.push(input.startedAfter)
-    }
-    if (input.startedBefore) {
-      whereClauses.push(`COALESCE(started_at, queued_at) <= $${index++}`)
-      params.push(input.startedBefore)
-    }
-
+    const { whereClauses, params } = filters
+    let index = params.length + 1
     const where = `WHERE ${whereClauses.join(" AND ")}`
     const order = input.order === "asc" ? "ASC" : "DESC"
     const offset = input.offset ?? 0
@@ -409,6 +355,17 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     })
     const runs = rows.map(rowToProjectionRunRecord)
     return { runs, hasMore: offset + runs.length < total, total }
+  }
+
+  async listSpans(input: ListProjectionRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = projectionRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      sql: this.sql,
+      tableName: "projection_runs",
+      ...filters,
+      limit: input.limit,
+    })
   }
 
   async findSupersedingRun(
@@ -483,6 +440,73 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
 
     return { runs: rows.map(rowToProjectionRunRecord) }
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function projectionRunFilters(input: ListProjectionRunsInput): RunFilters | null {
+  assertProjectionRunNonEmpty(input.projectId, "projectId")
+
+  if (input.statuses?.length === 0 || input.errorCodes?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = $1"]
+  const params: SqlParameter[] = [input.projectId]
+  let index = 2
+
+  if (input.projectionId) {
+    whereClauses.push(`projection_id = $${index++}`)
+    params.push(input.projectionId)
+  }
+  if (input.projectionKind) {
+    whereClauses.push(`projection_kind = $${index++}`)
+    params.push(input.projectionKind)
+  }
+  if (input.datasetId) {
+    whereClauses.push(`dataset_id = $${index++}`)
+    params.push(input.datasetId)
+  }
+  if (input.datasetVersionId) {
+    whereClauses.push(`dataset_version_id = $${index++}`)
+    params.push(input.datasetVersionId)
+  }
+
+  if (input.objectTypeIds) {
+    if (input.objectTypeIds.length === 0) {
+      return null
+    }
+    const placeholders = input.objectTypeIds.map(() => `$${index++}`)
+    const list = placeholders.join(", ")
+    const sourceList = input.objectTypeIds.map(() => `$${index++}`).join(", ")
+    const targetList = input.objectTypeIds.map(() => `$${index++}`).join(", ")
+    whereClauses.push(
+      `(object_type_id IN (${list})` +
+        ` OR (source_object_type_id IN (${sourceList})` +
+        ` AND target_object_type_id IN (${targetList})))`
+    )
+    params.push(...input.objectTypeIds, ...input.objectTypeIds, ...input.objectTypeIds)
+  }
+
+  if (input.statuses) {
+    const placeholders = input.statuses.map(() => `$${index++}`)
+    whereClauses.push(`status IN (${placeholders.join(", ")})`)
+    params.push(...input.statuses)
+  }
+  if (input.errorCodes) {
+    const placeholders = input.errorCodes.map(() => `$${index++}`)
+    whereClauses.push(`error->>'code' IN (${placeholders.join(", ")})`)
+    params.push(...input.errorCodes)
+  }
+  if (input.startedAfter) {
+    whereClauses.push(`COALESCE(started_at, queued_at) >= $${index++}`)
+    params.push(input.startedAfter)
+  }
+  if (input.startedBefore) {
+    whereClauses.push(`COALESCE(started_at, queued_at) <= $${index++}`)
+    params.push(input.startedBefore)
+  }
+
+  return { whereClauses, params }
 }
 
 /**

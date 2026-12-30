@@ -259,6 +259,10 @@ export {
   runRunRecoveryContractSuite,
 } from "./run-recovery-contract"
 export {
+  type RunSpanStorageContractSuiteOptions,
+  runRunSpanStorageContractSuite,
+} from "./run-span-storage-contract"
+export {
   runSandboxCredentialsContractSuite,
   type SandboxCredentialsContractSuiteOptions,
 } from "./sandbox-credentials-contract"

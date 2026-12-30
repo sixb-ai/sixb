@@ -25,6 +25,9 @@ export type {
   WorkflowSchemaShape,
   WorkflowShape,
 } from "../../workflows/shape"
+
+import type { RunSpan } from "../run-listing"
+
 export type { WorkflowIOSnapshot } from "../../workflows/types"
 
 export type WorkflowRunStatus =
@@ -562,6 +565,9 @@ export interface ListWorkflowRunsInput {
   readonly order?: "asc" | "desc"
 }
 
+/** The runs a listing with the same filters returns, the newest `limit` of them. */
+export type ListWorkflowRunSpansInput = Omit<ListWorkflowRunsInput, "offset" | "order">
+
 export interface ListWorkflowRunsResult {
   readonly runs: readonly WorkflowRunRecord[]
   readonly hasMore: boolean
@@ -874,6 +880,8 @@ export interface WorkflowRunStorage {
     readonly executionIds: readonly string[]
   }): Promise<readonly WorkflowRunRecord[]>
   list(input: ListWorkflowRunsInput): Promise<ListWorkflowRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
+  listSpans(input: ListWorkflowRunSpansInput): Promise<readonly RunSpan[]>
   listLatestByWorkflowIds(input: ListLatestWorkflowRunsInput): Promise<ListLatestWorkflowRunsResult>
 }
 

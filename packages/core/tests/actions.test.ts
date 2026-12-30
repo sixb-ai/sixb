@@ -936,6 +936,7 @@ describe("requestAction", () => {
       getById: (params) => actionRuns.getById(params),
       getByExecutionIds: (params) => actionRuns.getByExecutionIds(params),
       list: (input) => actionRuns.list(input),
+      listSpans: (input) => actionRuns.listSpans(input),
     }
     Object.defineProperty(runtimeDeps.storage, "actionRuns", { value: holdingActionRuns })
 

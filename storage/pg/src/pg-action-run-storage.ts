@@ -16,12 +16,15 @@ import type {
   ActionRunWritebackRecord,
   ExecutionStorage,
   ListActionRunsInput,
+  ListActionRunSpansInput,
   ListActionRunsResult,
   RecordActionEffectsInput,
   RecordActionRunInput,
+  RunSpan,
 } from "@sixb/core/storage"
 import { ActionRunError } from "@sixb/core/storage"
 import type { SqlParameter } from "./pg-client"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
 export class PgActionRunStorage implements ActionRunStorage {
@@ -165,84 +168,11 @@ export class PgActionRunStorage implements ActionRunStorage {
   }
 
   async list(input: ListActionRunsInput): Promise<ListActionRunsResult> {
-    if ((input.statuses && input.statuses.length === 0) || input.actionIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
+    const filters = actionRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
-    const whereClauses = ["project_id = $1"]
-    const params: SqlParameter[] = [input.projectId]
-    let index = 2
-
-    if (input.actionId) {
-      whereClauses.push(`action_id = $${index++}`)
-      params.push(input.actionId)
-    }
-
-    if (input.actionIds) {
-      const placeholders = input.actionIds.map(() => `$${index++}`)
-      whereClauses.push(`action_id IN (${placeholders.join(", ")})`)
-      params.push(...input.actionIds)
-    }
-
-    if (input.objectTypeIds) {
-      if (input.objectTypeIds.length === 0) {
-        whereClauses.push(`subject_kind <> $${index++}`)
-        params.push("object")
-      } else {
-        const subjectKindIndex = index++
-        const placeholders = input.objectTypeIds.map(() => `$${index++}`)
-        whereClauses.push(
-          `(subject_kind <> $${subjectKindIndex} OR object_type_id IN (${placeholders.join(", ")}))`
-        )
-        params.push("object", ...input.objectTypeIds)
-      }
-    }
-
-    if (input.objectTypeId) {
-      whereClauses.push(`subject_kind = $${index++}`)
-      params.push("object")
-      whereClauses.push(`object_type_id = $${index++}`)
-      params.push(input.objectTypeId)
-    }
-
-    if (input.primaryId) {
-      whereClauses.push(`subject_kind = $${index++}`)
-      params.push("object")
-      whereClauses.push(`primary_id = $${index++}`)
-      params.push(input.primaryId)
-    }
-
-    if (input.subject) {
-      whereClauses.push(`subject_kind = $${index++}`)
-      params.push(input.subject.kind)
-      if (input.subject.kind === "object") {
-        whereClauses.push(`object_type_id = $${index++}`)
-        params.push(input.subject.objectTypeId)
-        whereClauses.push(`primary_id = $${index++}`)
-        params.push(input.subject.primaryId)
-      }
-    }
-
-    if (input.statuses) {
-      const placeholders = input.statuses.map(() => `$${index++}`)
-      whereClauses.push(`status IN (${placeholders.join(", ")})`)
-      params.push(...input.statuses)
-    }
-
-    if (input.startedAfter) {
-      whereClauses.push(`started_at >= $${index++}`)
-      params.push(input.startedAfter)
-    }
-
-    if (input.startedBefore) {
-      whereClauses.push(`started_at <= $${index++}`)
-      params.push(input.startedBefore)
-    }
-
+    const { whereClauses, params } = filters
+    let index = params.length + 1
     const where = `WHERE ${whereClauses.join(" AND ")}`
     const order = input.order === "asc" ? "ASC" : "DESC"
     const offset = input.offset ?? 0
@@ -279,6 +209,96 @@ export class PgActionRunStorage implements ActionRunStorage {
       total,
     }
   }
+
+  async listSpans(input: ListActionRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = actionRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      sql: this.sql,
+      tableName: "action_runs",
+      ...filters,
+      limit: input.limit,
+    })
+  }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function actionRunFilters(input: ListActionRunsInput): RunFilters | null {
+  if ((input.statuses && input.statuses.length === 0) || input.actionIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = $1"]
+  const params: SqlParameter[] = [input.projectId]
+  let index = 2
+
+  if (input.actionId) {
+    whereClauses.push(`action_id = $${index++}`)
+    params.push(input.actionId)
+  }
+
+  if (input.actionIds) {
+    const placeholders = input.actionIds.map(() => `$${index++}`)
+    whereClauses.push(`action_id IN (${placeholders.join(", ")})`)
+    params.push(...input.actionIds)
+  }
+
+  if (input.objectTypeIds) {
+    if (input.objectTypeIds.length === 0) {
+      whereClauses.push(`subject_kind <> $${index++}`)
+      params.push("object")
+    } else {
+      const subjectKindIndex = index++
+      const placeholders = input.objectTypeIds.map(() => `$${index++}`)
+      whereClauses.push(
+        `(subject_kind <> $${subjectKindIndex} OR object_type_id IN (${placeholders.join(", ")}))`
+      )
+      params.push("object", ...input.objectTypeIds)
+    }
+  }
+
+  if (input.objectTypeId) {
+    whereClauses.push(`subject_kind = $${index++}`)
+    params.push("object")
+    whereClauses.push(`object_type_id = $${index++}`)
+    params.push(input.objectTypeId)
+  }
+
+  if (input.primaryId) {
+    whereClauses.push(`subject_kind = $${index++}`)
+    params.push("object")
+    whereClauses.push(`primary_id = $${index++}`)
+    params.push(input.primaryId)
+  }
+
+  if (input.subject) {
+    whereClauses.push(`subject_kind = $${index++}`)
+    params.push(input.subject.kind)
+    if (input.subject.kind === "object") {
+      whereClauses.push(`object_type_id = $${index++}`)
+      params.push(input.subject.objectTypeId)
+      whereClauses.push(`primary_id = $${index++}`)
+      params.push(input.subject.primaryId)
+    }
+  }
+
+  if (input.statuses) {
+    const placeholders = input.statuses.map(() => `$${index++}`)
+    whereClauses.push(`status IN (${placeholders.join(", ")})`)
+    params.push(...input.statuses)
+  }
+
+  if (input.startedAfter) {
+    whereClauses.push(`started_at >= $${index++}`)
+    params.push(input.startedAfter)
+  }
+
+  if (input.startedBefore) {
+    whereClauses.push(`started_at <= $${index++}`)
+    params.push(input.startedBefore)
+  }
+
+  return { whereClauses, params }
 }
 
 function toActionRunWritebackRecord(row: DatabaseRow): ActionRunWritebackRecord | undefined {

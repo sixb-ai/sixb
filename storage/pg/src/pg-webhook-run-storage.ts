@@ -5,9 +5,11 @@ import type {
   FinishWebhookRunInput,
   GetWebhookRunByDeliveryInput,
   ListWebhookRunsInput,
+  ListWebhookRunSpansInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,
   RestartWebhookRunInput,
+  RunSpan,
   StartWebhookRunInput,
   WebhookRunRecord,
   WebhookRunStorage,
@@ -16,6 +18,7 @@ import { canRetryWebhookRun, WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "
 import { renewPgLease } from "./lease-renewal"
 import type { SqlParameter } from "./pg-client"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
@@ -168,37 +171,55 @@ export class PgWebhookRunStorage implements WebhookRunStorage {
   }
 
   async list(input: ListWebhookRunsInput): Promise<ListWebhookRunsResult> {
-    if (hasEmptyStatuses(input)) return { runs: [], hasMore: false, total: 0 }
-
-    const whereClauses = ["project_id = $1"]
-    const params: SqlParameter[] = [input.projectId]
-    let index = 2
-    if (input.connectorId) {
-      whereClauses.push(`connector_id = $${index++}`)
-      params.push(input.connectorId)
-    }
-    if (input.webhookId) {
-      whereClauses.push(`webhook_id = $${index++}`)
-      params.push(input.webhookId)
-    }
-    if (input.idempotencyKey) {
-      whereClauses.push(`idempotency_key = $${index++}`)
-      params.push(input.idempotencyKey)
-    }
-    index = appendRunListFilters(whereClauses, params, index, input)
+    const filters = webhookRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = await queryRunList<WebhookRunDatabaseRow>({
       sql: this.sql,
       tableName: "webhook_runs",
-      whereClauses,
-      params,
-      nextIndex: index,
+      ...filters,
+      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
     })
     return { runs: rows.map(rowToWebhookRunRecord), hasMore, total }
   }
+
+  async listSpans(input: ListWebhookRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = webhookRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      sql: this.sql,
+      tableName: "webhook_runs",
+      ...filters,
+      limit: input.limit,
+    })
+  }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function webhookRunFilters(input: ListWebhookRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input)) return null
+
+  const whereClauses = ["project_id = $1"]
+  const params: SqlParameter[] = [input.projectId]
+  let index = 2
+  if (input.connectorId) {
+    whereClauses.push(`connector_id = $${index++}`)
+    params.push(input.connectorId)
+  }
+  if (input.webhookId) {
+    whereClauses.push(`webhook_id = $${index++}`)
+    params.push(input.webhookId)
+  }
+  if (input.idempotencyKey) {
+    whereClauses.push(`idempotency_key = $${index++}`)
+    params.push(input.idempotencyKey)
+  }
+  appendRunListFilters(whereClauses, params, index, input)
+
+  return { whereClauses, params }
 }
 
 function rowToWebhookRunRecord(row: WebhookRunDatabaseRow): WebhookRunRecord {

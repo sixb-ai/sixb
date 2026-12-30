@@ -52,6 +52,7 @@ import type {
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
+  ListWorkflowRunSpansInput,
   ListWorkflowRunsResult,
   LostWorkflowRunRecord,
   ParkedWorkflowRun,
@@ -70,6 +71,7 @@ import type {
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
+  RunSpan,
   StartWorkflowNodeRunInput,
   TakenRun,
   WakeWorkflowRunInput,
@@ -111,6 +113,7 @@ import {
   takePgRun,
 } from "./run-claim-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { asStorageTransactionConflict, isUniqueViolation } from "./storage-errors"
 import {
   isWithinPgTransaction,
@@ -1047,55 +1050,15 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async list(input: ListWorkflowRunsInput): Promise<ListWorkflowRunsResult> {
-    if (hasEmptyStatuses(input) || input.workflowIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
-
-    const whereClauses = ["project_id = $1"]
-    const params: SqlParameter[] = [input.projectId]
-    let index = 2
-
-    if (input.workflowId) {
-      whereClauses.push(`workflow_id = $${index++}`)
-      params.push(input.workflowId)
-    }
-
-    if (input.parentRunId === null) {
-      whereClauses.push("parent_run_id IS NULL")
-    } else if (input.parentRunId !== undefined) {
-      whereClauses.push(`parent_run_id = $${index++}`)
-      params.push(input.parentRunId)
-    }
-
-    if (input.parentNodeRunId !== undefined) {
-      whereClauses.push(`parent_node_run_id = $${index++}`)
-      params.push(input.parentNodeRunId)
-    }
-
-    if (input.workflowIds) {
-      const placeholders = input.workflowIds.map(() => `$${index++}`)
-      whereClauses.push(`workflow_id IN (${placeholders.join(", ")})`)
-      params.push(...input.workflowIds)
-    }
-
-    if (input.excludeWorkflowIds && input.excludeWorkflowIds.length > 0) {
-      whereClauses.push(`workflow_id <> ALL($${index++}::text[])`)
-      params.push([...input.excludeWorkflowIds])
-    }
-
-    index = appendRunListFilters(whereClauses, params, index, input)
+    const filters = workflowRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = await queryRunList<WorkflowRunDatabaseRow>({
       sql: this.sql,
       tableName: "workflow_runs",
       ...(input.parentNodeRunId === undefined ? {} : { orderColumn: "item_index" as const }),
-      whereClauses,
-      params,
-      nextIndex: index,
+      ...filters,
+      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -1107,6 +1070,17 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async listSpans(input: ListWorkflowRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = workflowRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      sql: this.sql,
+      tableName: "workflow_runs",
+      ...filters,
+      limit: input.limit,
+    })
   }
 
   async listLatestByWorkflowIds(
@@ -1125,6 +1099,49 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       runs: rows.map(rowToWorkflowRunRecord),
     }
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function workflowRunFilters(input: ListWorkflowRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input) || input.workflowIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = $1"]
+  const params: SqlParameter[] = [input.projectId]
+  let index = 2
+
+  if (input.workflowId) {
+    whereClauses.push(`workflow_id = $${index++}`)
+    params.push(input.workflowId)
+  }
+
+  if (input.parentRunId === null) {
+    whereClauses.push("parent_run_id IS NULL")
+  } else if (input.parentRunId !== undefined) {
+    whereClauses.push(`parent_run_id = $${index++}`)
+    params.push(input.parentRunId)
+  }
+
+  if (input.parentNodeRunId !== undefined) {
+    whereClauses.push(`parent_node_run_id = $${index++}`)
+    params.push(input.parentNodeRunId)
+  }
+
+  if (input.workflowIds) {
+    const placeholders = input.workflowIds.map(() => `$${index++}`)
+    whereClauses.push(`workflow_id IN (${placeholders.join(", ")})`)
+    params.push(...input.workflowIds)
+  }
+
+  if (input.excludeWorkflowIds && input.excludeWorkflowIds.length > 0) {
+    whereClauses.push(`workflow_id <> ALL($${index++}::text[])`)
+    params.push([...input.excludeWorkflowIds])
+  }
+
+  appendRunListFilters(whereClauses, params, index, input)
+
+  return { whereClauses, params }
 }
 
 export class PgWorkflowChildRunStorage implements WorkflowChildRunStorage {

@@ -5,6 +5,7 @@ export type {
   FinishPipelineStepRunInput,
   ListLatestPipelineRunsInput,
   ListLatestPipelineRunsResult,
+  ListPipelineRunSpansInput,
   ListPipelineRunsInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,

@@ -14,6 +14,9 @@ import {
   compareStartedAt,
   latestStartedAtByOwnerId,
   matchesRunListDateFilters,
+  paginate,
+  type RunSpan,
+  runSpanTimes,
 } from "../run-listing"
 import { ProjectionRunError } from "./errors"
 import {
@@ -50,6 +53,7 @@ import {
   type ListLatestProjectionRunsInput,
   type ListLatestProjectionRunsResult,
   type ListProjectionRunsInput,
+  type ListProjectionRunSpansInput,
   type ListProjectionRunsResult,
   type ListTelemetryWritersInput,
   type LockProjectionRunForMaterializationInput,
@@ -320,57 +324,69 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
 
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
     return this.runRootOperation(() => {
-      assertProjectionRunNonEmpty(input.projectId, "projectId")
       assertProjectionRunListWindow(input.limit, "limit")
       assertProjectionRunListWindow(input.offset, "offset")
-      if (input.statuses?.length === 0 || input.errorCodes?.length === 0) {
-        return { runs: [], hasMore: false, total: 0 }
-      }
+      const { page, total, hasMore } = paginate(this.matching(input), input)
 
-      const order = input.order ?? "desc"
-      const offset = input.offset ?? 0
-      const limit = input.limit ?? this.rows.size
-      const statuses = input.statuses ? new Set(input.statuses) : null
-      const objectTypeIds = input.objectTypeIds ? new Set(input.objectTypeIds) : null
-      const errorCodes = input.errorCodes ? new Set(input.errorCodes) : null
-      const filtered = [...this.rows.values()]
-        .filter((record) => record.projectId === input.projectId)
-        .filter((record) =>
-          input.projectionId ? record.identity.projectionId === input.projectionId : true
-        )
-        .filter((record) =>
-          input.projectionKind ? record.identity.projectionKind === input.projectionKind : true
-        )
-        .filter((record) =>
-          input.datasetId ? record.identity.datasetVersion.datasetId === input.datasetId : true
-        )
-        .filter((record) =>
-          input.datasetVersionId
-            ? record.identity.datasetVersion.versionId === input.datasetVersionId
-            : true
-        )
-        .filter((record) =>
-          objectTypeIds
-            ? projectionRunObjectTypesVisible(record, (id) => objectTypeIds.has(id))
-            : true
-        )
-        .filter((record) => (statuses ? statuses.has(record.status) : true))
-        .filter((record) =>
-          errorCodes ? record.error !== undefined && errorCodes.has(record.error.code) : true
-        )
-        .filter((record) =>
-          matchesRunListDateFilters(record, {
-            statuses,
-            startedAfter: input.startedAfter,
-            startedBefore: input.startedBefore,
-          })
-        )
-        .sort((left, right) => compareRuns(left, right, order))
-
-      const total = filtered.length
-      const runs = filtered.slice(offset, offset + limit).map(publicProjectionRunRecord)
-      return { runs, hasMore: offset + runs.length < total, total }
+      return { runs: page.map(publicProjectionRunRecord), hasMore, total }
     })
+  }
+
+  async listSpans(input: ListProjectionRunSpansInput): Promise<readonly RunSpan[]> {
+    return this.runRootOperation(() =>
+      this.matching(input)
+        .slice(0, input.limit)
+        .map((run) => ({
+          definitionId: run.identity.projectionId,
+          ...runSpanTimes(run),
+        }))
+    )
+  }
+
+  /** The runs `input` matches, in its order and before its page. */
+  private matching(input: ListProjectionRunsInput): readonly StoredProjectionRunRecord[] {
+    assertProjectionRunNonEmpty(input.projectId, "projectId")
+    if (input.statuses?.length === 0 || input.errorCodes?.length === 0) {
+      return []
+    }
+
+    const order = input.order ?? "desc"
+    const statuses = input.statuses ? new Set(input.statuses) : null
+    const objectTypeIds = input.objectTypeIds ? new Set(input.objectTypeIds) : null
+    const errorCodes = input.errorCodes ? new Set(input.errorCodes) : null
+    return [...this.rows.values()]
+      .filter((record) => record.projectId === input.projectId)
+      .filter((record) =>
+        input.projectionId ? record.identity.projectionId === input.projectionId : true
+      )
+      .filter((record) =>
+        input.projectionKind ? record.identity.projectionKind === input.projectionKind : true
+      )
+      .filter((record) =>
+        input.datasetId ? record.identity.datasetVersion.datasetId === input.datasetId : true
+      )
+      .filter((record) =>
+        input.datasetVersionId
+          ? record.identity.datasetVersion.versionId === input.datasetVersionId
+          : true
+      )
+      .filter((record) =>
+        objectTypeIds
+          ? projectionRunObjectTypesVisible(record, (id) => objectTypeIds.has(id))
+          : true
+      )
+      .filter((record) => (statuses ? statuses.has(record.status) : true))
+      .filter((record) =>
+        errorCodes ? record.error !== undefined && errorCodes.has(record.error.code) : true
+      )
+      .filter((record) =>
+        matchesRunListDateFilters(record, {
+          statuses,
+          startedAfter: input.startedAfter,
+          startedBefore: input.startedBefore,
+        })
+      )
+      .sort((left, right) => compareRuns(left, right, order))
   }
 
   async findSupersedingRun(

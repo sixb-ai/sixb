@@ -22,6 +22,8 @@ import {
   latestStartedAtByOwnerId,
   matchesRunListDateFilters,
   paginate,
+  type RunSpan,
+  runSpanTimes,
   storageKey,
   toStatusSet,
 } from "../run-listing"
@@ -66,6 +68,7 @@ import type {
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
+  ListWorkflowRunSpansInput,
   ListWorkflowRunsResult,
   LostWorkflowRunRecord,
   ParkedWorkflowRun,
@@ -854,18 +857,30 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async list(input: ListWorkflowRunsInput): Promise<ListWorkflowRunsResult> {
+    const { page, total, hasMore } = paginate(this.matching(input), input)
+
+    return { runs: page.map(cloneRecord), hasMore, total }
+  }
+
+  async listSpans(input: ListWorkflowRunSpansInput): Promise<readonly RunSpan[]> {
+    return this.matching(input)
+      .slice(0, input.limit)
+      .map((run) => ({
+        definitionId: run.workflowId,
+        ...runSpanTimes(run),
+      }))
+  }
+
+  /** The runs `input` matches, in its order and before its page. */
+  private matching(input: ListWorkflowRunsInput): readonly WorkflowRunRecord[] {
     if (hasEmptyStatuses(input) || input.workflowIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
+      return []
     }
 
     const order = input.order ?? "desc"
     const statuses = toStatusSet(input.statuses)
     const workflowIds = input.workflowIds ? new Set(input.workflowIds) : null
-    const filtered = [...this.runs.values()]
+    return [...this.runs.values()]
       .filter((record) => record.projectId === input.projectId)
       .filter((record) => (input.workflowId ? record.workflowId === input.workflowId : true))
       .filter((record) => (workflowIds ? workflowIds.has(record.workflowId) : true))
@@ -890,14 +905,6 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
           ? compareStartedAt(left, right, order)
           : ((left.itemIndex ?? 0) - (right.itemIndex ?? 0)) * (order === "asc" ? 1 : -1)
       )
-
-    const { page, total, hasMore } = paginate(filtered, input)
-
-    return {
-      runs: page.map(cloneRecord),
-      hasMore,
-      total,
-    }
   }
 
   async listLatestByWorkflowIds(
