@@ -163,7 +163,7 @@ function AppShellFrame({
             trailing={
               <>
                 <SearchCommand pages={places.nav} placement="toolbar" />
-                {agent === undefined ? <AgentDockButton placement="toolbar" /> : null}
+                {agent === undefined ? <AgentDockButton /> : null}
               </>
             }
           />

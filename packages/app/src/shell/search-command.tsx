@@ -1,6 +1,5 @@
 import { searchObjectsOptions } from "@sixb/client/hooks"
 import {
-  Button,
   CommandDialog,
   CommandEmpty,
   CommandGroup,
@@ -25,10 +24,10 @@ export interface SearchCommandProps {
   /** The app's own pages, listed before the built-in sections'. `AppShell` passes its nav. */
   readonly pages?: readonly NavEntry[]
   /**
-   * A row in the sidebar, a compact button in one, or an icon in a phone's top bar, where search
-   * fills the screen.
+   * A row in the sidebar, or an icon in a phone's top bar, where search fills the screen. With
+   * `shortcut` it shows nothing and opens by ⌘K alone.
    */
-  readonly placement?: "sidebar" | "compact" | "toolbar"
+  readonly placement?: "sidebar" | "toolbar" | "shortcut"
 }
 
 /**
@@ -93,19 +92,7 @@ export function SearchCommand({ pages = [], placement = "sidebar" }: SearchComma
         >
           <Search className="size-[21px]" strokeWidth={1.9} aria-hidden="true" />
         </button>
-      ) : placement === "compact" ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setOpen(true)}
-          aria-label={messages.label}
-          aria-keyshortcuts="Meta+K Control+K"
-          title={`${messages.label} (⌘K)`}
-        >
-          <Search />
-        </Button>
-      ) : (
+      ) : placement === "shortcut" ? null : (
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton

@@ -530,7 +530,7 @@ export async function generateAppEntry(
       ? "</AppShell>"
       : "</>"
   // The Console takes the window in place of the project's layout, so it reads the same in every
-  // project. Its chats still show the project's tools.
+  // project. Its agent runs still show the project's tools.
   const consoleSetup = sections
     ? `if (useAtConsole()) {
     return (

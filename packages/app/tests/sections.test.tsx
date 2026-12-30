@@ -449,7 +449,7 @@ describe("the Console's own page", () => {
     expect(group?.querySelectorAll("a")).toHaveLength(dataPages.length)
     expect(view.container.querySelector('nav[aria-label="Console"]') === null).toBe(true)
     expect(view.getByText("78,683")).toBeDefined()
-    expect(view.getByRole("button", { name: "Search" })).toBeDefined()
+    expect(view.queryByRole("button", { name: "Search" }) === null).toBe(true)
     expect(view.getByRole("button", { name: /Morgan Reyes/ })).toBeDefined()
   })
 

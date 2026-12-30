@@ -18,7 +18,6 @@ import { useAppMessages } from "../locale"
 import { consoleCameFrom } from "../sections/console-address"
 import { useSectionPages } from "../sections/counts"
 import { useRegisterSectionNav } from "../sections/sections"
-import { AgentDock, AgentDockButton } from "./agent-dock"
 import { AppShellProvider } from "./app-shell"
 import { NavItems } from "./nav-items"
 import { appName } from "./page-title"
@@ -60,30 +59,16 @@ function ConsoleFrame({ children }: { readonly children: ReactNode }) {
       <ConsoleSidebar />
       <SidebarInset
         data-console-page=""
-        className={cn(
-          "min-h-0 overflow-hidden [&_[data-agent-launcher]]:hidden",
-          isMobile && "phone-shell"
-        )}
+        className={cn("min-h-0 overflow-hidden", isMobile && "phone-shell")}
         // A phone's way around is the drawer, so the page runs to the bottom of the screen.
         data-tab-bar={isMobile ? "hidden" : undefined}
       >
-        <PhoneTopBar
-          title="always"
-          leading={<MenuButton />}
-          trailing={
-            <>
-              <SearchCommand placement="toolbar" />
-              <AgentDockButton placement="toolbar" />
-            </>
-          }
-        />
-        <div className="relative flex min-h-0 flex-1">
-          <div data-app-scroll className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-            {children}
-          </div>
-          <AgentDock />
+        <PhoneTopBar title="always" leading={<MenuButton />} />
+        <div data-app-scroll className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          {children}
         </div>
       </SidebarInset>
+      <SearchCommand placement="shortcut" />
     </>
   )
 }
@@ -101,17 +86,9 @@ function ConsoleSidebar() {
     <Sidebar collapsible="icon">
       <SidebarHeader>
         <WayBack />
-        <div className="flex items-center pl-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:pl-0">
-          <span className="mr-auto truncate text-[0.9375rem] leading-8 font-semibold tracking-[-0.01em] group-data-[collapsible=icon]:hidden">
-            {label}
-          </span>
-          {isMobile ? null : (
-            <>
-              <SearchCommand placement="compact" />
-              <AgentDockButton placement="sidebar" />
-            </>
-          )}
-        </div>
+        <span className="truncate pl-2 text-[0.9375rem] leading-8 font-semibold tracking-[-0.01em] group-data-[collapsible=icon]:hidden">
+          {label}
+        </span>
       </SidebarHeader>
       <SidebarContent
         className={cn(

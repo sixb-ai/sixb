@@ -784,7 +784,7 @@ describe("createCustomApp.dev", () => {
     expect(atConsole).toBeGreaterThan(-1)
     expect(runtime.indexOf("<ConsoleShell>")).toBeGreaterThan(atConsole)
     expect(runtime.indexOf("<ConsoleShell>")).toBeLessThan(runtime.indexOf("<RootLayout>"))
-    // Its chats show the project's tools too.
+    // Its agent runs show the project's tools too.
     expect(runtime.match(/<AgentToolViewsProvider views=\{toolViews\}>/g)).toHaveLength(2)
 
     // Without the built-in pages there is no Console.

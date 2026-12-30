@@ -258,8 +258,8 @@ how data reaches the project, what the project models, and the logs its runs wri
 It takes the whole window, in place of your layout, so it is the same in every project and needs
 nothing from yours. Its sidebar lists every page with how many things it holds, and leads back to
 the page the person came from. In a smaller window the sidebar shows icons, and on a phone it opens
-from the top bar. Search and the project's agent stay at hand. Colors and fonts your `globals.css`
-sets on `:root` and `.dark` apply to it too.
+from the top bar. ⌘K searches there too. Colors and fonts your `globals.css` sets on `:root` and
+`.dark` apply to it.
 
 | Group | Page | Path | Shows |
 | --- | --- | --- | --- |
