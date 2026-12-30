@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { DatasetProducer, LakeStorage } from "../lake-storage"
+import { wasCancelledByRequest } from "../runs/cancel"
 import type { SixbDefinitions } from "../runtime/definitions"
 import type { ExecutionRecord, ProjectionRunRecord, Storage } from "../storage"
 import { ProjectionRunError } from "../storage"
@@ -164,12 +165,13 @@ function hasEnded(run: ProjectionRunRecord): boolean {
 /**
  * Whether a run that ended may be followed by another of the same identity, given what the source
  * holds since. One that succeeded is followed only where a run of another definition came after it,
- * finished or not: code rolled back asks for what it had applied before. A superseded one is not: a
- * later version replaces it.
+ * finished or not: code rolled back asks for what it had applied before. One that someone cancelled is
+ * not, or a restart would undo that, nor is a superseded one: a later version replaces either.
  */
 function mayRunAgain(run: ProjectionRunRecord, source: OntologySourceRecord | null): boolean {
   if (run.identity.protocol !== "replacement") return false
-  if (run.status === "failed" || run.status === "cancelled") return true
+  if (run.status === "failed") return true
+  if (run.status === "cancelled") return !wasCancelledByRequest(run)
   if (run.status !== "succeeded" || !source) return false
 
   return (

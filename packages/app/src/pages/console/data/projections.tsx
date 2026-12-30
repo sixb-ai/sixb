@@ -280,7 +280,7 @@ export function ConsoleProjectionPage() {
           },
           {
             label: messages.projections.rowsRead,
-            value: latestRun ? numbers.count(latestRun.progress.sourceRowsRead) : "—",
+            value: latestRun ? numbers.count(rowsRead(latestRun.progress)) : "—",
           },
         ]}
       />
@@ -354,8 +354,8 @@ export function ConsoleProjectionPage() {
                     <MetaDot />
                     <span className="tabular-nums">
                       {messages.common.rows(
-                        run.progress.sourceRowsRead,
-                        numbers.count(run.progress.sourceRowsRead)
+                        rowsRead(run.progress),
+                        numbers.count(rowsRead(run.progress))
                       )}
                     </span>
                     {run.progress.sourceRowsSkipped > 0 ? (
@@ -514,4 +514,12 @@ function MappedTo({
       <span>{children}</span>
     </span>
   )
+}
+
+/** An incremental run reads what changed since the last version, not the rows of its own. */
+function rowsRead({
+  sourceChangesRead,
+  sourceRowsRead,
+}: ListProjectionRunsResponse["runs"][number]["progress"]): number {
+  return sourceChangesRead ?? sourceRowsRead
 }

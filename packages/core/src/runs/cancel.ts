@@ -53,15 +53,15 @@ export function cancelPipelineRun(
   )
 }
 
-/** Rolls the cancel back: the run's last commit landed, so it is as good as over. */
+/** Rolls the cancel back: the run saved all it was for, so it is as good as over. */
 class ProjectionAppliedError extends Error {
   readonly name = "ProjectionAppliedError"
 }
 
 /**
  * Ends a projection run. What it committed so far stays, as after a run that failed, and the next
- * run of the projection goes on from there. One whose last commit landed applied its version, and
- * its worker is about to say so: it is `saving`.
+ * run of the projection goes on from there. One that saved all of its version is `saving`: its worker
+ * is about to say that it succeeded.
  */
 export async function cancelProjectionRun(
   context: CancelContext,
@@ -78,12 +78,15 @@ export async function cancelProjectionRun(
     return await storage.transaction(
       async (tx) => {
         const result = await requireRuns(tx.projectionRuns).cancel(input)
-        if (result.outcome !== "cancelled" || protocol !== "replacement") return result
+        if (result.outcome !== "cancelled") return result
 
-        const applied = await tx.ontology.commits.getByOrigin({
-          projectId,
-          origin: { kind: "projection", projectionRunId: run.id },
-        })
+        const applied =
+          protocol === "replacement"
+            ? await tx.ontology.commits.getByOrigin({
+                projectId,
+                origin: { kind: "projection", projectionRunId: run.id },
+              })
+            : result.run.telemetryCheckpoint?.inputExhausted
         if (applied) throw new ProjectionAppliedError()
         return result
       },

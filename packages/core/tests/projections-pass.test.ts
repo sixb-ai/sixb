@@ -15,6 +15,7 @@ import {
   getProjectionDispatchDescriptors,
   ProjectionRunDispatcher,
 } from "@sixb/core/internal/projections"
+import { createTestSixb } from "@sixb/core/testing"
 import { LakeChangeFeed } from "../src/maintenance/passes/lake-change-feed"
 import { projectionsPass } from "../src/maintenance/passes/projections-pass"
 
@@ -135,6 +136,40 @@ describe("ProjectionDispatchReconciler", () => {
 
     expect(await reconciliation.runVersions()).toEqual([
       { versionId: latest.versionId, status: "queued" },
+    ])
+  })
+
+  // Red check: let `mayRunAgain` answer true for every cancelled run, and the restart queues it again.
+  test("a restart leaves a run that someone cancelled, and starts one that lost its worker", async () => {
+    const reconciliation = createScene()
+    await reconciliation.commit("invoice-1")
+    await reconciliation.createPass().run(signal)
+    const { storage, id: projectId } = reconciliation.host
+    const runs = storage.projectionRuns!
+    const [run] = (await runs.list({ projectId })).runs
+    await createTestSixb(reconciliation.host).projections.runs.cancel(run!.id)
+
+    await reconciliation.createPass().run(signal)
+    expect((await reconciliation.runVersions()).map(({ status }) => status)).toEqual(["cancelled"])
+
+    const next = await reconciliation.commit("invoice-2")
+    await reconciliation.createPass().run(signal)
+    const lost = (await runs.list({ projectId })).runs.find(({ status }) => status === "queued")
+    await runs.cancel({
+      projectId,
+      id: lost!.id,
+      cancelledAt: new Date(),
+      error: {
+        code: "runtime.cancelled",
+        message: "Execution was cancelled.",
+        retryable: false,
+        at: new Date().toISOString(),
+      },
+    })
+    await reconciliation.createPass().run(signal)
+    expect((await reconciliation.runVersions()).slice(1)).toEqual([
+      { versionId: next.versionId, status: "cancelled" },
+      { versionId: next.versionId, status: "queued" },
     ])
   })
 

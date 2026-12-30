@@ -924,6 +924,91 @@ describe("runProjectionJob", () => {
     ).toEqual([0, 1])
   })
 
+  // Red check: leave telemetry out of the "applied" check in `cancelProjectionRun`; the run then ends
+  // cancelled with every reading saved.
+  test("a telemetry run cancelled once it saved everything is left to say it succeeded", async () => {
+    const deps = createDeps()
+    const sixb = createSixb(
+      { datasets: [roomReadingsDataset], projections: [roomTemperatureProjection] },
+      deps
+    )
+    await createTestSixb(sixb)
+      .objects(Room)
+      .upsert({ properties: { id: "r1", name: "Kitchen" } })
+    const version = await commitDatasetVersion(
+      deps.lakeStorage,
+      roomReadingsDataset,
+      [0, 1, 2].map((minute) => ({
+        room_id: "r1",
+        observed_at: `2026-06-01T12:0${minute}:00.000Z`,
+        temperature: 70,
+        sync_row_id: `reading-${minute}`,
+        unused: null,
+      }))
+    )
+
+    // Someone cancels between its last batch and its end.
+    const transaction = deps.storage.transaction.bind(deps.storage)
+    const outcomes: unknown[] = []
+    deps.storage.transaction = async (run, options) => {
+      const [saved] = (await deps.storage.projectionRuns.list({ projectId: sixb.id })).runs
+      if (saved?.telemetryCheckpoint?.inputExhausted && outcomes.length === 0) {
+        outcomes.push("asked")
+        const result = await createTestSixb(sixb).projections.runs.cancel(saved.id)
+        outcomes.push(result?.outcome)
+      }
+      return transaction(run, options)
+    }
+    const { run } = await runProjectionJob({
+      runtime: createRuntime(sixb),
+      batchSize: 2,
+      job: {
+        id: "projrun-telemetry-cancelled-late",
+        projectionId: roomTemperatureProjection.id,
+        projectionKind: "telemetry",
+        datasetId: roomReadingsDataset.id,
+        versionId: version.versionId,
+      },
+    })
+
+    expect(outcomes).toEqual(["asked", "saving"])
+    expect(run).toMatchObject({ status: "succeeded", progress: { sourceRowsRead: 3 } })
+  })
+
+  // Red check: drop "cancelled" from `isSettled`; the job then fails, though someone stopped it.
+  test("a run cancelled while its lake read fails ends cancelled, and fails nothing", async () => {
+    const deps = createDeps()
+    const lakeStorage = new InterruptibleLakeStorage(deps.lakeStorage)
+    const sixb = createSixb(
+      { datasets: [roomsDataset], projections: [roomProjection] },
+      { ...deps, lakeStorage }
+    )
+    const version = await commitDatasetVersion(lakeStorage, roomsDataset, [
+      { room_id: "r1", room_name: "Kitchen", building_ref: null },
+    ])
+    const failures: unknown[] = []
+    const job = {
+      id: "projrun-cancelled-while-failing",
+      projectionId: roomProjection.id,
+      projectionKind: "object" as const,
+      datasetId: roomsDataset.id,
+      versionId: version.versionId,
+    }
+    lakeStorage.readRows = async function* () {
+      await createTestSixb(sixb).projections.runs.cancel(canonicalRunId(job.id))
+      yield* []
+      throw new Error("lake read interrupted")
+    }
+
+    const { run } = await runProjectionJob({
+      runtime: createRuntime(sixb),
+      job,
+      onRunFailed: (error) => failures.push(error),
+    })
+    expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
+    expect(failures).toEqual([])
+  })
+
   describe("telemetry from an append dataset", () => {
     const readings = defineDataset("canonical.growing-room-readings", {
       schema: [

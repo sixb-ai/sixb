@@ -225,7 +225,8 @@ export function createRunsRuntime(
         id: run.id,
         definitionId: run.identity.projectionId,
         ...activeTimes(run),
-        rowsRead: run.progress.sourceRowsRead,
+        // One that applies only what changed since the last version reads changes, not rows.
+        rowsRead: run.progress.sourceChangesRead ?? run.progress.sourceRowsRead,
         canCancel: projections.runs.canCancel(),
       })),
     }
