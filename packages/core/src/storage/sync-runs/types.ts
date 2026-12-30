@@ -11,6 +11,7 @@ import type {
   TakenRun,
 } from "../run-claim"
 import type { RequestedRun, RunJoinStorage } from "../run-joins"
+import type { RunSpan } from "../run-listing"
 
 export type SyncRunMode = DatasetWriteMode | "merge"
 
@@ -136,6 +137,9 @@ export interface ListSyncRunsInput {
   readonly order?: "asc" | "desc"
 }
 
+/** The runs a listing with the same filters returns, the newest `limit` of them. */
+export type ListSyncRunSpansInput = Omit<ListSyncRunsInput, "offset" | "order">
+
 export interface ListSyncRunsResult {
   readonly runs: readonly SyncRunRecord[]
   readonly hasMore: boolean
@@ -189,6 +193,8 @@ export interface SyncRunStorage {
   finish(input: FinishSyncRunInput): Promise<SyncRunRecord>
   getById(params: { projectId: string; id: string }): Promise<SyncRunRecord | null>
   list(input: ListSyncRunsInput): Promise<ListSyncRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
+  listSpans(input: ListSyncRunSpansInput): Promise<readonly RunSpan[]>
   listLatestBySyncIds(input: ListLatestSyncRunsInput): Promise<ListLatestSyncRunsResult>
   /** The latest run of each sync and connection, among runs that read one connection. */
   listLatestByConnection(

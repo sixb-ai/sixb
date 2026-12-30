@@ -54,6 +54,7 @@ import type {
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
+  ListWorkflowRunSpansInput,
   ListWorkflowRunsResult,
   LostWorkflowRunRecord,
   ParkedWorkflowRun,
@@ -71,6 +72,7 @@ import type {
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
+  RunSpan,
   StartWorkflowNodeRunInput,
   TakenRun,
   WakeWorkflowRunInput,
@@ -113,6 +115,7 @@ import {
   queryRunList,
   type SqliteValue,
 } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueConstraintError } from "./storage-errors"
 import {
   closeSqliteStoreConnection,
@@ -1412,53 +1415,14 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async list(input: ListWorkflowRunsInput): Promise<ListWorkflowRunsResult> {
-    if (hasEmptyStatuses(input) || input.workflowIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
-
-    const whereClauses = ["project_id = ?"]
-    const args: SqliteValue[] = [input.projectId]
-
-    if (input.workflowId) {
-      whereClauses.push("workflow_id = ?")
-      args.push(input.workflowId)
-    }
-
-    if (input.parentRunId === null) {
-      whereClauses.push("parent_run_id IS NULL")
-    } else if (input.parentRunId !== undefined) {
-      whereClauses.push("parent_run_id = ?")
-      args.push(input.parentRunId)
-    }
-
-    if (input.parentNodeRunId !== undefined) {
-      whereClauses.push("parent_node_run_id = ?")
-      args.push(input.parentNodeRunId)
-    }
-
-    if (input.workflowIds) {
-      whereClauses.push(`workflow_id IN (${input.workflowIds.map(() => "?").join(", ")})`)
-      args.push(...input.workflowIds)
-    }
-
-    if (input.excludeWorkflowIds && input.excludeWorkflowIds.length > 0) {
-      const placeholders = input.excludeWorkflowIds.map(() => "?").join(", ")
-      whereClauses.push(`workflow_id NOT IN (${placeholders})`)
-      args.push(...input.excludeWorkflowIds)
-    }
-
-    appendRunListFilters(whereClauses, args, input)
+    const filters = workflowRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = queryRunList<WorkflowRunDatabaseRow>({
       db: this.db,
       tableName: "workflow_runs",
       ...(input.parentNodeRunId === undefined ? {} : { orderColumn: "item_index" as const }),
-      whereClauses,
-      args,
+      ...filters,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -1469,6 +1433,17 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async listSpans(input: ListWorkflowRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = workflowRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      db: this.db,
+      tableName: "workflow_runs",
+      ...filters,
+      limit: input.limit,
+    })
   }
 
   async listLatestByWorkflowIds(
@@ -1514,6 +1489,48 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
     return rowToWorkflowRunRecord(record)
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function workflowRunFilters(input: ListWorkflowRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input) || input.workflowIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = ?"]
+  const args: SqliteValue[] = [input.projectId]
+
+  if (input.workflowId) {
+    whereClauses.push("workflow_id = ?")
+    args.push(input.workflowId)
+  }
+
+  if (input.parentRunId === null) {
+    whereClauses.push("parent_run_id IS NULL")
+  } else if (input.parentRunId !== undefined) {
+    whereClauses.push("parent_run_id = ?")
+    args.push(input.parentRunId)
+  }
+
+  if (input.parentNodeRunId !== undefined) {
+    whereClauses.push("parent_node_run_id = ?")
+    args.push(input.parentNodeRunId)
+  }
+
+  if (input.workflowIds) {
+    whereClauses.push(`workflow_id IN (${input.workflowIds.map(() => "?").join(", ")})`)
+    args.push(...input.workflowIds)
+  }
+
+  if (input.excludeWorkflowIds && input.excludeWorkflowIds.length > 0) {
+    const placeholders = input.excludeWorkflowIds.map(() => "?").join(", ")
+    whereClauses.push(`workflow_id NOT IN (${placeholders})`)
+    args.push(...input.excludeWorkflowIds)
+  }
+
+  appendRunListFilters(whereClauses, args, input)
+
+  return { whereClauses, args }
 }
 
 export class SqliteWorkflowRunJoinStorage implements WorkflowRunJoinStorage {

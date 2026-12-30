@@ -61,6 +61,7 @@ export type {
   ActionRunStatus,
   ActionRunStorage,
   ActionRunWritebackRecord,
+  ListActionRunSpansInput,
   ListActionRunsInput,
   ListActionRunsResult,
   RecordActionEffectsInput,
@@ -933,6 +934,7 @@ export type {
   FinishPipelineStepRunInput,
   ListLatestPipelineRunsInput,
   ListLatestPipelineRunsResult,
+  ListPipelineRunSpansInput,
   ListPipelineRunsInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
@@ -961,6 +963,7 @@ export type {
   LinkProjectionTarget,
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
+  ListProjectionRunSpansInput,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   ListTelemetryWritersInput,
@@ -1001,6 +1004,7 @@ export type {
   TakenRun,
 } from "./run-claim"
 export type { RecordRunJoinInput, RequestedRun, RunJoinRecord, RunJoinStorage } from "./run-joins"
+export type { RunSpan, RunSpanStatus } from "./run-listing"
 export type {
   AppendLogsInput,
   LogCursor,
@@ -1045,6 +1049,7 @@ export type {
   ListLatestSyncConnectionRunsInput,
   ListLatestSyncRunsInput,
   ListLatestSyncRunsResult,
+  ListSyncRunSpansInput,
   ListSyncRunsInput,
   ListSyncRunsResult,
   OldestQueuedSyncRunInput,
@@ -1069,6 +1074,7 @@ export type {
   FinishWebhookRunInput,
   FinishWebhookRunStatus,
   GetWebhookRunByDeliveryInput,
+  ListWebhookRunSpansInput,
   ListWebhookRunsInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,
@@ -1108,6 +1114,7 @@ export type {
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
+  ListWorkflowRunSpansInput,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
   LostWorkflowRunRecord,

@@ -6,9 +6,11 @@ import type {
   FinishWebhookRunInput,
   GetWebhookRunByDeliveryInput,
   ListWebhookRunsInput,
+  ListWebhookRunSpansInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,
   RestartWebhookRunInput,
+  RunSpan,
   StartWebhookRunInput,
   WebhookRunRecord,
   WebhookRunStorage,
@@ -20,6 +22,7 @@ import {
   queryRunList,
   type SqliteValue,
 } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueConstraintError } from "./storage-errors"
 import {
   closeSqliteStoreConnection,
@@ -214,34 +217,24 @@ export class SqliteWebhookRunStorage implements WebhookRunStorage {
   }
 
   async list(input: ListWebhookRunsInput): Promise<ListWebhookRunsResult> {
-    if (hasEmptyStatuses(input)) return { runs: [], hasMore: false, total: 0 }
-
-    const whereClauses = ["project_id = ?"]
-    const args: SqliteValue[] = [input.projectId]
-    if (input.connectorId) {
-      whereClauses.push("connector_id = ?")
-      args.push(input.connectorId)
-    }
-    if (input.webhookId) {
-      whereClauses.push("webhook_id = ?")
-      args.push(input.webhookId)
-    }
-    if (input.idempotencyKey) {
-      whereClauses.push("idempotency_key = ?")
-      args.push(input.idempotencyKey)
-    }
-    appendRunListFilters(whereClauses, args, input)
+    const filters = webhookRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = queryRunList<WebhookRunDatabaseRow>({
       db: this.db,
       tableName: "webhook_runs",
-      whereClauses,
-      args,
+      ...filters,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
     })
     return { runs: rows.map(rowToWebhookRunRecord), hasMore, total }
+  }
+
+  async listSpans(input: ListWebhookRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = webhookRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({ db: this.db, tableName: "webhook_runs", ...filters, limit: input.limit })
   }
 
   close(): void {
@@ -264,6 +257,29 @@ export class SqliteWebhookRunStorage implements WebhookRunStorage {
     }
     return rowToWebhookRunRecord(row)
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function webhookRunFilters(input: ListWebhookRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input)) return null
+
+  const whereClauses = ["project_id = ?"]
+  const args: SqliteValue[] = [input.projectId]
+  if (input.connectorId) {
+    whereClauses.push("connector_id = ?")
+    args.push(input.connectorId)
+  }
+  if (input.webhookId) {
+    whereClauses.push("webhook_id = ?")
+    args.push(input.webhookId)
+  }
+  if (input.idempotencyKey) {
+    whereClauses.push("idempotency_key = ?")
+    args.push(input.idempotencyKey)
+  }
+  appendRunListFilters(whereClauses, args, input)
+
+  return { whereClauses, args }
 }
 
 function rowToWebhookRunRecord(row: WebhookRunDatabaseRow): WebhookRunRecord {

@@ -10,6 +10,33 @@ export interface StartedAtRunRecord<TStatus extends string = string> {
   readonly queuedAt?: Date
 }
 
+/** Every status a run can have, whatever ran. */
+export type RunSpanStatus =
+  "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "superseded"
+
+/** When one run ran and how it ended, without the rest of its record. */
+export interface RunSpan {
+  /** What ran, such as a sync. A webhook is named with its connector: `github/push`. */
+  readonly definitionId: string
+  /** The account the run read, on a sync of an OAuth connector. */
+  readonly connectionId?: string
+  readonly status: RunSpanStatus
+  /** When it was queued, until it starts. */
+  readonly startedAt: Date
+  readonly finishedAt?: Date
+}
+
+/** A record's part of its span, for a store that holds whole records. */
+export function runSpanTimes(
+  record: StartedAtRunRecord<RunSpanStatus> & { readonly finishedAt?: Date }
+): Pick<RunSpan, "status" | "startedAt" | "finishedAt"> {
+  return {
+    status: record.status,
+    startedAt: new Date(effectiveStartedAt(record)),
+    ...(record.finishedAt === undefined ? {} : { finishedAt: new Date(record.finishedAt) }),
+  }
+}
+
 export function storageKey(projectId: string, id: string): string {
   return `${projectId}:${id}`
 }

@@ -9,6 +9,7 @@ export type {
   LinkProjectionTarget,
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
+  ListProjectionRunSpansInput,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   ListTelemetryWritersInput,

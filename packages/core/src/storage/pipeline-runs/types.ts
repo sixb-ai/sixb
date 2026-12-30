@@ -10,6 +10,7 @@ import type {
   TakenRun,
 } from "../run-claim"
 import type { RequestedRun, RunJoinStorage } from "../run-joins"
+import type { RunSpan } from "../run-listing"
 
 export type PipelineRunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled"
 export type PipelineStepRunStatus = Exclude<PipelineRunStatus, "queued">
@@ -140,6 +141,9 @@ export interface ListPipelineRunsInput {
   readonly order?: "asc" | "desc"
 }
 
+/** The runs a listing with the same filters returns, the newest `limit` of them. */
+export type ListPipelineRunSpansInput = Omit<ListPipelineRunsInput, "offset" | "order">
+
 export interface ListPipelineRunsResult {
   readonly runs: readonly PipelineRunRecord[]
   readonly hasMore: boolean
@@ -212,6 +216,8 @@ export interface PipelineRunStorage {
   finishStep(input: FinishPipelineStepRunInput): Promise<PipelineStepRunRecord>
   getById(params: { projectId: string; id: string }): Promise<PipelineRunRecord | null>
   list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
+  listSpans(input: ListPipelineRunSpansInput): Promise<readonly RunSpan[]>
   listLatestByPipelineIds(input: ListLatestPipelineRunsInput): Promise<ListLatestPipelineRunsResult>
   listSteps(input: ListPipelineStepRunsInput): Promise<ListPipelineStepRunsResult>
 

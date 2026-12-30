@@ -24,6 +24,7 @@ export type {
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
+  ListWorkflowRunSpansInput,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
   LostWorkflowRunRecord,

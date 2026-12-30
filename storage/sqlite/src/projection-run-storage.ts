@@ -38,6 +38,7 @@ import type {
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
+  ListProjectionRunSpansInput,
   ListProjectionRunsResult,
   ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
@@ -51,6 +52,7 @@ import type {
   RecordProjectionMissingTargetInput,
   RenewRunInput,
   RunExecution,
+  RunSpan,
   TakenRun,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
@@ -63,6 +65,8 @@ import {
   renewSqliteRun,
   type SqliteRunTable,
 } from "./run-claim-sql"
+import type { SqliteValue } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import {
   closeSqliteStoreConnection,
   openSqliteStoreConnection,
@@ -303,62 +307,10 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   }
 
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
-    assertProjectionRunNonEmpty(input.projectId, "projectId")
+    const filters = projectionRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
-    if (input.statuses?.length === 0 || input.errorCodes?.length === 0) {
-      return { runs: [], hasMore: false, total: 0 }
-    }
-
-    const whereClauses = ["project_id = ?"]
-    const args: (string | number)[] = [input.projectId]
-
-    if (input.projectionId) {
-      whereClauses.push("projection_id = ?")
-      args.push(input.projectionId)
-    }
-    if (input.projectionKind) {
-      whereClauses.push("projection_kind = ?")
-      args.push(input.projectionKind)
-    }
-    if (input.datasetId) {
-      whereClauses.push("dataset_id = ?")
-      args.push(input.datasetId)
-    }
-    if (input.datasetVersionId) {
-      whereClauses.push("dataset_version_id = ?")
-      args.push(input.datasetVersionId)
-    }
-    if (input.objectTypeIds) {
-      if (input.objectTypeIds.length === 0) {
-        return { runs: [], hasMore: false, total: 0 }
-      }
-      const placeholders = input.objectTypeIds.map(() => "?").join(", ")
-      whereClauses.push(
-        `(object_type_id IN (${placeholders})` +
-          ` OR (source_object_type_id IN (${placeholders})` +
-          ` AND target_object_type_id IN (${placeholders})))`
-      )
-      args.push(...input.objectTypeIds, ...input.objectTypeIds, ...input.objectTypeIds)
-    }
-    if (input.statuses) {
-      whereClauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`)
-      args.push(...input.statuses)
-    }
-    if (input.errorCodes) {
-      whereClauses.push(
-        `json_extract(error, '$.code') IN (${input.errorCodes.map(() => "?").join(", ")})`
-      )
-      args.push(...input.errorCodes)
-    }
-    if (input.startedAfter) {
-      whereClauses.push("COALESCE(started_at, queued_at) >= ?")
-      args.push(input.startedAfter.toISOString())
-    }
-    if (input.startedBefore) {
-      whereClauses.push("COALESCE(started_at, queued_at) <= ?")
-      args.push(input.startedBefore.toISOString())
-    }
-
+    const { whereClauses, args } = filters
     const where = `WHERE ${whereClauses.join(" AND ")}`
     const order = input.order === "asc" ? "ASC" : "DESC"
     const offset = input.offset ?? 0
@@ -389,6 +341,17 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
     const rows = this.db.query(query).all(...queryArgs) as DatabaseRow[]
     const runs = rows.map(rowToProjectionRunRecord)
     return { runs, hasMore: offset + runs.length < totalRow.count, total: totalRow.count }
+  }
+
+  async listSpans(input: ListProjectionRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = projectionRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      db: this.db,
+      tableName: "projection_runs",
+      ...filters,
+      limit: input.limit,
+    })
   }
 
   async findSupersedingRun(
@@ -593,6 +556,67 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
     if (!row) throw projectionRunNotFound(projectId, id)
     return row
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function projectionRunFilters(input: ListProjectionRunsInput): RunFilters | null {
+  assertProjectionRunNonEmpty(input.projectId, "projectId")
+
+  if (input.statuses?.length === 0 || input.errorCodes?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = ?"]
+  const args: SqliteValue[] = [input.projectId]
+
+  if (input.projectionId) {
+    whereClauses.push("projection_id = ?")
+    args.push(input.projectionId)
+  }
+  if (input.projectionKind) {
+    whereClauses.push("projection_kind = ?")
+    args.push(input.projectionKind)
+  }
+  if (input.datasetId) {
+    whereClauses.push("dataset_id = ?")
+    args.push(input.datasetId)
+  }
+  if (input.datasetVersionId) {
+    whereClauses.push("dataset_version_id = ?")
+    args.push(input.datasetVersionId)
+  }
+  if (input.objectTypeIds) {
+    if (input.objectTypeIds.length === 0) {
+      return null
+    }
+    const placeholders = input.objectTypeIds.map(() => "?").join(", ")
+    whereClauses.push(
+      `(object_type_id IN (${placeholders})` +
+        ` OR (source_object_type_id IN (${placeholders})` +
+        ` AND target_object_type_id IN (${placeholders})))`
+    )
+    args.push(...input.objectTypeIds, ...input.objectTypeIds, ...input.objectTypeIds)
+  }
+  if (input.statuses) {
+    whereClauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`)
+    args.push(...input.statuses)
+  }
+  if (input.errorCodes) {
+    whereClauses.push(
+      `json_extract(error, '$.code') IN (${input.errorCodes.map(() => "?").join(", ")})`
+    )
+    args.push(...input.errorCodes)
+  }
+  if (input.startedAfter) {
+    whereClauses.push("COALESCE(started_at, queued_at) >= ?")
+    args.push(input.startedAfter.toISOString())
+  }
+  if (input.startedBefore) {
+    whereClauses.push("COALESCE(started_at, queued_at) <= ?")
+    args.push(input.startedBefore.toISOString())
+  }
+
+  return { whereClauses, args }
 }
 
 const PROJECTION_RUNS: SqliteRunTable<

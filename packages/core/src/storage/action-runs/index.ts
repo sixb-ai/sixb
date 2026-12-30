@@ -12,6 +12,7 @@ export type {
   ActionRunStatus,
   ActionRunStorage,
   ActionRunWritebackRecord,
+  ListActionRunSpansInput,
   ListActionRunsInput,
   ListActionRunsResult,
   RecordActionEffectsInput,

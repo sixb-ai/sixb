@@ -1,4 +1,5 @@
 import type { ExecutionStorage } from "../executions"
+import { paginate, type RunSpan, runSpanTimes } from "../run-listing"
 import { ActionRunError } from "./errors"
 import { actionSubjectsEqual } from "./idempotency"
 import { assertActionRunExecution } from "./provider"
@@ -7,6 +8,7 @@ import type {
   ActionRunRecord,
   ActionRunStorage,
   ListActionRunsInput,
+  ListActionRunSpansInput,
   ListActionRunsResult,
   RecordActionEffectsInput,
   RecordActionRunInput,
@@ -129,48 +131,60 @@ export class InMemoryActionRunStorage implements ActionRunStorage {
 
   async list(input: ListActionRunsInput): Promise<ListActionRunsResult> {
     return this.runRootOperation(() => {
-      if (input.actionIds?.length === 0) {
-        return { runs: [], hasMore: false, total: 0 }
-      }
+      const { page, total, hasMore } = paginate(this.matching(input), input)
 
-      const order = input.order ?? "desc"
-      const offset = input.offset ?? 0
-      const limit = input.limit ?? this.rows.size
-      const actionIds = input.actionIds ? new Set(input.actionIds) : null
-      const objectTypeIds = input.objectTypeIds ? new Set(input.objectTypeIds) : null
-      const statuses = input.statuses ? new Set(input.statuses) : null
-
-      const filtered = [...this.rows.values()]
-        .filter((record) => record.projectId === input.projectId)
-        .filter((record) => (input.actionId ? record.actionId === input.actionId : true))
-        .filter((record) => (actionIds ? actionIds.has(record.actionId) : true))
-        .filter((record) =>
-          objectTypeIds
-            ? record.subject.kind !== "object" || objectTypeIds.has(record.subject.objectTypeId)
-            : true
-        )
-        .filter((record) =>
-          input.subject ? actionSubjectsEqual(record.subject, input.subject) : true
-        )
-        .filter((record) =>
-          input.objectTypeId
-            ? record.subject.kind === "object" && record.subject.objectTypeId === input.objectTypeId
-            : true
-        )
-        .filter((record) =>
-          input.primaryId
-            ? record.subject.kind === "object" && record.subject.primaryId === input.primaryId
-            : true
-        )
-        .filter((record) => (statuses ? statuses.has(record.status) : true))
-        .filter((record) => (input.startedAfter ? record.startedAt >= input.startedAfter : true))
-        .filter((record) => (input.startedBefore ? record.startedAt <= input.startedBefore : true))
-        .sort((a, b) => compareRuns(a, b, order))
-
-      const total = filtered.length
-      const runs = filtered.slice(offset, offset + limit).map(cloneActionRunRecord)
-      return { runs, hasMore: offset + runs.length < total, total }
+      return { runs: page.map(cloneActionRunRecord), hasMore, total }
     })
+  }
+
+  async listSpans(input: ListActionRunSpansInput): Promise<readonly RunSpan[]> {
+    return this.runRootOperation(() =>
+      this.matching(input)
+        .slice(0, input.limit)
+        .map((run) => ({
+          definitionId: run.actionId,
+          ...runSpanTimes(run),
+        }))
+    )
+  }
+
+  /** The runs `input` matches, in its order and before its page. */
+  private matching(input: ListActionRunsInput): readonly ActionRunRecord[] {
+    if (input.actionIds?.length === 0) {
+      return []
+    }
+
+    const order = input.order ?? "desc"
+    const actionIds = input.actionIds ? new Set(input.actionIds) : null
+    const objectTypeIds = input.objectTypeIds ? new Set(input.objectTypeIds) : null
+    const statuses = input.statuses ? new Set(input.statuses) : null
+
+    return [...this.rows.values()]
+      .filter((record) => record.projectId === input.projectId)
+      .filter((record) => (input.actionId ? record.actionId === input.actionId : true))
+      .filter((record) => (actionIds ? actionIds.has(record.actionId) : true))
+      .filter((record) =>
+        objectTypeIds
+          ? record.subject.kind !== "object" || objectTypeIds.has(record.subject.objectTypeId)
+          : true
+      )
+      .filter((record) =>
+        input.subject ? actionSubjectsEqual(record.subject, input.subject) : true
+      )
+      .filter((record) =>
+        input.objectTypeId
+          ? record.subject.kind === "object" && record.subject.objectTypeId === input.objectTypeId
+          : true
+      )
+      .filter((record) =>
+        input.primaryId
+          ? record.subject.kind === "object" && record.subject.primaryId === input.primaryId
+          : true
+      )
+      .filter((record) => (statuses ? statuses.has(record.status) : true))
+      .filter((record) => (input.startedAfter ? record.startedAt >= input.startedAfter : true))
+      .filter((record) => (input.startedBefore ? record.startedAt <= input.startedBefore : true))
+      .sort((a, b) => compareRuns(a, b, order))
   }
 }
 

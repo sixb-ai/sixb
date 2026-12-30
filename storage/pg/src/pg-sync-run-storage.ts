@@ -13,12 +13,14 @@ import type {
   ListLatestSyncRunsResult,
   ListLostRunsInput,
   ListSyncRunsInput,
+  ListSyncRunSpansInput,
   ListSyncRunsResult,
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
   RenewRunInput,
   RequestedRun,
+  RunSpan,
   SyncRunRecord,
   SyncRunStorage,
   TakenRun,
@@ -42,6 +44,7 @@ import {
 } from "./run-claim-sql"
 import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
 
@@ -247,65 +250,15 @@ export class PgSyncRunStorage implements SyncRunStorage {
   }
 
   async list(input: ListSyncRunsInput): Promise<ListSyncRunsResult> {
-    if (hasEmptyStatuses(input) || input.syncIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
-
-    const whereClauses = ["project_id = $1"]
-    const params: SqlParameter[] = [input.projectId]
-    let index = 2
-
-    if (input.syncId) {
-      whereClauses.push(`sync_id = $${index++}`)
-      params.push(input.syncId)
-    }
-
-    if (input.syncIds) {
-      const placeholders = input.syncIds.map(() => `$${index++}`)
-      whereClauses.push(`sync_id IN (${placeholders.join(", ")})`)
-      params.push(...input.syncIds)
-    }
-
-    if (input.connectionId === null) {
-      whereClauses.push("connection_id IS NULL")
-    } else if (input.connectionId !== undefined) {
-      whereClauses.push(`connection_id = $${index++}`)
-      params.push(input.connectionId)
-    }
-
-    if (input.visibleConnectionIds) {
-      whereClauses.push(
-        visibleConnectionsClause(input.visibleConnectionIds, (value) => {
-          params.push(value)
-          return `$${index++}`
-        })
-      )
-    }
-
-    if (input.datasetId) {
-      whereClauses.push(`dataset_id = $${index++}`)
-      params.push(input.datasetId)
-    }
-
-    index = appendRunListFilters(
-      whereClauses,
-      params,
-      index,
-      input,
-      "COALESCE(started_at, queued_at)"
-    )
+    const filters = syncRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = await queryRunList<DatabaseRow>({
       sql: this.sql,
       tableName: "sync_runs",
       selectList: "*, checkpoint IS NOT NULL AS checkpoint_present",
-      whereClauses,
-      params,
-      nextIndex: index,
+      ...filters,
+      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -316,6 +269,12 @@ export class PgSyncRunStorage implements SyncRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async listSpans(input: ListSyncRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = syncRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({ sql: this.sql, tableName: "sync_runs", ...filters, limit: input.limit })
   }
 
   async oldestQueued(input: OldestQueuedSyncRunInput): Promise<SyncRunRecord | null> {
@@ -411,6 +370,53 @@ export class PgSyncRunStorage implements SyncRunStorage {
 
     return { runs: rows.map(rowToSyncRunRecord) }
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function syncRunFilters(input: ListSyncRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input) || input.syncIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = $1"]
+  const params: SqlParameter[] = [input.projectId]
+  let index = 2
+
+  if (input.syncId) {
+    whereClauses.push(`sync_id = $${index++}`)
+    params.push(input.syncId)
+  }
+
+  if (input.syncIds) {
+    const placeholders = input.syncIds.map(() => `$${index++}`)
+    whereClauses.push(`sync_id IN (${placeholders.join(", ")})`)
+    params.push(...input.syncIds)
+  }
+
+  if (input.connectionId === null) {
+    whereClauses.push("connection_id IS NULL")
+  } else if (input.connectionId !== undefined) {
+    whereClauses.push(`connection_id = $${index++}`)
+    params.push(input.connectionId)
+  }
+
+  if (input.visibleConnectionIds) {
+    whereClauses.push(
+      visibleConnectionsClause(input.visibleConnectionIds, (value) => {
+        params.push(value)
+        return `$${index++}`
+      })
+    )
+  }
+
+  if (input.datasetId) {
+    whereClauses.push(`dataset_id = $${index++}`)
+    params.push(input.datasetId)
+  }
+
+  appendRunListFilters(whereClauses, params, index, input, "COALESCE(started_at, queued_at)")
+
+  return { whereClauses, params }
 }
 
 /** `visibleConnectionIds` as a condition: runs of those connections, and runs that read none. */

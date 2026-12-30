@@ -26,6 +26,8 @@ import {
   latestStartedAtByOwnerId,
   matchesRunListDateFilters,
   paginate,
+  type RunSpan,
+  runSpanTimes,
   toStatusSet,
 } from "../run-listing"
 import { SyncRunError } from "./errors"
@@ -37,6 +39,7 @@ import type {
   ListLatestSyncRunsInput,
   ListLatestSyncRunsResult,
   ListSyncRunsInput,
+  ListSyncRunSpansInput,
   ListSyncRunsResult,
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
@@ -247,19 +250,32 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
   }
 
   async list(input: ListSyncRunsInput): Promise<ListSyncRunsResult> {
+    const { page, total, hasMore } = paginate(this.matching(input), input)
+
+    return { runs: page.map(cloneSyncRunRecord), hasMore, total }
+  }
+
+  async listSpans(input: ListSyncRunSpansInput): Promise<readonly RunSpan[]> {
+    return this.matching(input)
+      .slice(0, input.limit)
+      .map((run) => ({
+        definitionId: run.syncId,
+        ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
+        ...runSpanTimes(run),
+      }))
+  }
+
+  /** The runs `input` matches, in its order and before its page. */
+  private matching(input: ListSyncRunsInput): readonly SyncRunRecord[] {
     if (hasEmptyStatuses(input) || input.syncIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
+      return []
     }
 
     const order = input.order ?? "desc"
     const statuses = toStatusSet(input.statuses)
     const syncIds = input.syncIds ? new Set(input.syncIds) : null
 
-    const filtered = [...this.rows.values()]
+    return [...this.rows.values()]
       .filter((record) => record.projectId === input.projectId)
       .filter((record) => (input.syncId ? record.syncId === input.syncId : true))
       .filter((record) => (syncIds ? syncIds.has(record.syncId) : true))
@@ -278,14 +294,6 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
         })
       )
       .sort((left, right) => compareStartedAt(left, right, order))
-
-    const { page, total, hasMore } = paginate(filtered, input)
-
-    return {
-      runs: page.map(cloneSyncRunRecord),
-      hasMore,
-      total,
-    }
   }
 
   async listLatestBySyncIds(input: ListLatestSyncRunsInput): Promise<ListLatestSyncRunsResult> {

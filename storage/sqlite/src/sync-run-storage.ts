@@ -14,12 +14,14 @@ import type {
   ListLatestSyncRunsResult,
   ListLostRunsInput,
   ListSyncRunsInput,
+  ListSyncRunSpansInput,
   ListSyncRunsResult,
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
   RenewRunInput,
   RequestedRun,
+  RunSpan,
   SyncRunRecord,
   SyncRunStorage,
   TakenRun,
@@ -45,6 +47,7 @@ import {
   queryRunList,
   type SqliteValue,
 } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import {
   closeSqliteStoreConnection,
   openSqliteStoreConnection,
@@ -277,52 +280,13 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
   }
 
   async list(input: ListSyncRunsInput): Promise<ListSyncRunsResult> {
-    if (hasEmptyStatuses(input) || input.syncIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
-
-    const whereClauses = ["project_id = ?"]
-    const args: SqliteValue[] = [input.projectId]
-
-    if (input.syncId) {
-      whereClauses.push("sync_id = ?")
-      args.push(input.syncId)
-    }
-
-    if (input.syncIds) {
-      whereClauses.push(`sync_id IN (${input.syncIds.map(() => "?").join(", ")})`)
-      args.push(...input.syncIds)
-    }
-
-    if (input.connectionId === null) {
-      whereClauses.push("connection_id IS NULL")
-    } else if (input.connectionId !== undefined) {
-      whereClauses.push("connection_id = ?")
-      args.push(input.connectionId)
-    }
-
-    if (input.visibleConnectionIds) {
-      const visible = visibleConnectionsFilter(input.visibleConnectionIds)
-      whereClauses.push(visible.clause)
-      args.push(...visible.args)
-    }
-
-    if (input.datasetId) {
-      whereClauses.push("dataset_id = ?")
-      args.push(input.datasetId)
-    }
-
-    appendRunListFilters(whereClauses, args, input, "COALESCE(started_at, queued_at)")
+    const filters = syncRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = queryRunList<DatabaseRow>({
       db: this.db,
       tableName: "sync_runs",
-      whereClauses,
-      args,
+      ...filters,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -333,6 +297,12 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async listSpans(input: ListSyncRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = syncRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({ db: this.db, tableName: "sync_runs", ...filters, limit: input.limit })
   }
 
   async oldestQueued(input: OldestQueuedSyncRunInput): Promise<SyncRunRecord | null> {
@@ -421,6 +391,48 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
   close(): void {
     closeSqliteStoreConnection(this.connection)
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function syncRunFilters(input: ListSyncRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input) || input.syncIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = ?"]
+  const args: SqliteValue[] = [input.projectId]
+
+  if (input.syncId) {
+    whereClauses.push("sync_id = ?")
+    args.push(input.syncId)
+  }
+
+  if (input.syncIds) {
+    whereClauses.push(`sync_id IN (${input.syncIds.map(() => "?").join(", ")})`)
+    args.push(...input.syncIds)
+  }
+
+  if (input.connectionId === null) {
+    whereClauses.push("connection_id IS NULL")
+  } else if (input.connectionId !== undefined) {
+    whereClauses.push("connection_id = ?")
+    args.push(input.connectionId)
+  }
+
+  if (input.visibleConnectionIds) {
+    const visible = visibleConnectionsFilter(input.visibleConnectionIds)
+    whereClauses.push(visible.clause)
+    args.push(...visible.args)
+  }
+
+  if (input.datasetId) {
+    whereClauses.push("dataset_id = ?")
+    args.push(input.datasetId)
+  }
+
+  appendRunListFilters(whereClauses, args, input, "COALESCE(started_at, queued_at)")
+
+  return { whereClauses, args }
 }
 
 /** `visibleConnectionIds` as a condition: runs of those connections, and runs that read none. */

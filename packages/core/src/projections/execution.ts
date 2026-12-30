@@ -4,9 +4,11 @@ import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
+  ListProjectionRunSpansInput,
   ListProjectionRunsResult,
   ProjectionRunRecord,
 } from "../storage/projection-runs"
+import type { RunSpan } from "../storage/run-listing"
 import type { ProjectionDefinitionCatalog } from "./registry"
 import type {
   LinkProjectionDefinition,
@@ -20,6 +22,10 @@ export interface ProjectionRunsRuntime {
   list(
     input?: Omit<ListProjectionRunsInput, "projectId" | "objectTypeIds">
   ): Promise<ListProjectionRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first. */
+  listSpans(
+    input?: Omit<ListProjectionRunSpansInput, "projectId" | "objectTypeIds">
+  ): Promise<readonly RunSpan[]>
   listLatest(projectionIds: readonly string[]): Promise<ListLatestProjectionRunsResult>
 }
 
@@ -61,6 +67,9 @@ export function createProjectionsRuntime(
         return true
     }
   }
+  /** The object types whose runs a listing shows, every one when unrestricted. */
+  const viewableObjectTypeIds = () =>
+    authority.type === "principal" ? [...authority.context.grants["view:object"]] : undefined
   const visibleIds = (projectionIds: readonly string[]) =>
     projectionIds.filter((projectionId) => {
       const projection = source.getById(projectionId)
@@ -118,12 +127,18 @@ export function createProjectionsRuntime(
         if (!storage) return Promise.resolve({ runs: [], hasMore: false, total: 0 })
         return storage.list({
           ...input,
-          objectTypeIds:
-            authority.type === "principal"
-              ? [...authority.context.grants["view:object"]]
-              : undefined,
+          objectTypeIds: viewableObjectTypeIds(),
           projectId: runtime.projectId,
         })
+      },
+      listSpans: async (input = {}) => {
+        if (authority.type === "denied" || authority.type === "delegated") return []
+        const spans = await runtime.storage.projectionRuns?.listSpans({
+          ...input,
+          objectTypeIds: viewableObjectTypeIds(),
+          projectId: runtime.projectId,
+        })
+        return spans ?? []
       },
       listLatest: (projectionIds) => {
         switch (authority.type) {

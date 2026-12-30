@@ -14,6 +14,7 @@ import type {
   ListLatestPipelineRunsResult,
   ListLostRunsInput,
   ListPipelineRunsInput,
+  ListPipelineRunSpansInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
@@ -24,6 +25,7 @@ import type {
   QueuePipelineRunInput,
   RenewRunInput,
   RequestedRun,
+  RunSpan,
   StartPipelineStepRunInput,
   TakenRun,
 } from "@sixb/core/storage"
@@ -46,6 +48,7 @@ import {
 } from "./run-claim-sql"
 import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
+import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
@@ -357,43 +360,14 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
   }
 
   async list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult> {
-    if (hasEmptyStatuses(input) || input.pipelineIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
-    }
-
-    const whereClauses = ["project_id = $1"]
-    const params: SqlParameter[] = [input.projectId]
-    let index = 2
-
-    if (input.pipelineId) {
-      whereClauses.push(`pipeline_id = $${index++}`)
-      params.push(input.pipelineId)
-    }
-
-    if (input.pipelineIds) {
-      const placeholders = input.pipelineIds.map(() => `$${index++}`).join(", ")
-      whereClauses.push(`pipeline_id IN (${placeholders})`)
-      params.push(...input.pipelineIds)
-    }
-
-    index = appendRunListFilters(
-      whereClauses,
-      params,
-      index,
-      input,
-      "COALESCE(started_at, queued_at)"
-    )
+    const filters = pipelineRunFilters(input)
+    if (!filters) return { runs: [], hasMore: false, total: 0 }
 
     const { rows, total, hasMore } = await queryRunList<PipelineRunDatabaseRow>({
       sql: this.sql,
       tableName: "pipeline_runs",
-      whereClauses,
-      params,
-      nextIndex: index,
+      ...filters,
+      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -405,6 +379,17 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async listSpans(input: ListPipelineRunSpansInput): Promise<readonly RunSpan[]> {
+    const filters = pipelineRunFilters(input)
+    if (!filters) return []
+    return queryRunSpans({
+      sql: this.sql,
+      tableName: "pipeline_runs",
+      ...filters,
+      limit: input.limit,
+    })
   }
 
   async listLatestByPipelineIds(
@@ -513,6 +498,32 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
       total,
     }
   }
+}
+
+/** The runs `input` matches, before its page. Null when it can match none. */
+function pipelineRunFilters(input: ListPipelineRunsInput): RunFilters | null {
+  if (hasEmptyStatuses(input) || input.pipelineIds?.length === 0) {
+    return null
+  }
+
+  const whereClauses = ["project_id = $1"]
+  const params: SqlParameter[] = [input.projectId]
+  let index = 2
+
+  if (input.pipelineId) {
+    whereClauses.push(`pipeline_id = $${index++}`)
+    params.push(input.pipelineId)
+  }
+
+  if (input.pipelineIds) {
+    const placeholders = input.pipelineIds.map(() => `$${index++}`).join(", ")
+    whereClauses.push(`pipeline_id IN (${placeholders})`)
+    params.push(...input.pipelineIds)
+  }
+
+  appendRunListFilters(whereClauses, params, index, input, "COALESCE(started_at, queued_at)")
+
+  return { whereClauses, params }
 }
 
 function staleExecution(id: string): PipelineRunError {

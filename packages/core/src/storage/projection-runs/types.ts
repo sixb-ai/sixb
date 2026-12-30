@@ -19,6 +19,7 @@ import type {
   RunExecution,
   TakenRun,
 } from "../run-claim"
+import type { RunSpan } from "../run-listing"
 
 export type { ProjectionRunFailureCode } from "../../projections/types"
 export { PROJECTION_RUN_FAILURE_CODES } from "../../projections/types"
@@ -279,6 +280,9 @@ export interface ListProjectionRunsInput {
   readonly order?: "asc" | "desc"
 }
 
+/** The runs a listing with the same filters returns, the newest `limit` of them. */
+export type ListProjectionRunSpansInput = Omit<ListProjectionRunsInput, "offset" | "order">
+
 export interface ListProjectionRunsResult {
   readonly runs: readonly ProjectionRunRecord[]
   readonly hasMore: boolean
@@ -359,6 +363,8 @@ export interface ProjectionRunStorage {
   ): Promise<readonly TelemetryProjectionRunRecord[]>
   getById(params: { projectId: string; id: string }): Promise<ProjectionRunRecord | null>
   list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult>
+  /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
+  listSpans(input: ListProjectionRunSpansInput): Promise<readonly RunSpan[]>
   /** Superseded runs are skipped: the run that superseded them is the one that matters. */
   listLatestByProjectionIds(
     input: ListLatestProjectionRunsInput

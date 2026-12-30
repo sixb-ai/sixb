@@ -27,6 +27,8 @@ import {
   latestStartedAtByOwnerId,
   matchesRunListDateFilters,
   paginate,
+  type RunSpan,
+  runSpanTimes,
   storageKey,
   toStatusSet,
 } from "../run-listing"
@@ -39,6 +41,7 @@ import type {
   ListLatestPipelineRunsInput,
   ListLatestPipelineRunsResult,
   ListPipelineRunsInput,
+  ListPipelineRunSpansInput,
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
@@ -311,18 +314,30 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
   }
 
   async list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult> {
+    const { page, total, hasMore } = paginate(this.matching(input), input)
+
+    return { runs: page.map(cloneRecord), hasMore, total }
+  }
+
+  async listSpans(input: ListPipelineRunSpansInput): Promise<readonly RunSpan[]> {
+    return this.matching(input)
+      .slice(0, input.limit)
+      .map((run) => ({
+        definitionId: run.pipelineId,
+        ...runSpanTimes(run),
+      }))
+  }
+
+  /** The runs `input` matches, in its order and before its page. */
+  private matching(input: ListPipelineRunsInput): readonly PipelineRunRecord[] {
     if (hasEmptyStatuses(input) || input.pipelineIds?.length === 0) {
-      return {
-        runs: [],
-        hasMore: false,
-        total: 0,
-      }
+      return []
     }
 
     const order = input.order ?? "desc"
     const statuses = toStatusSet(input.statuses)
     const pipelineIds = input.pipelineIds ? new Set(input.pipelineIds) : null
-    const filtered = [...this.runs.values()]
+    return [...this.runs.values()]
       .filter((record) => record.projectId === input.projectId)
       .filter((record) => (input.pipelineId ? record.pipelineId === input.pipelineId : true))
       .filter((record) => (pipelineIds ? pipelineIds.has(record.pipelineId) : true))
@@ -334,14 +349,6 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
         })
       )
       .sort((left, right) => compareStartedAt(left, right, order))
-
-    const { page, total, hasMore } = paginate(filtered, input)
-
-    return {
-      runs: page.map(cloneRecord),
-      hasMore,
-      total,
-    }
   }
 
   async listLatestByPipelineIds(

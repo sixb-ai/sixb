@@ -5,6 +5,7 @@ export type {
   ListLatestSyncConnectionRunsInput,
   ListLatestSyncRunsInput,
   ListLatestSyncRunsResult,
+  ListSyncRunSpansInput,
   ListSyncRunsInput,
   ListSyncRunsResult,
   OldestQueuedSyncRunInput,
