@@ -147,6 +147,14 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
       outputDataset,
       expectedLatestVersionId,
       resolvedInputs,
+      // Refused once the run was cancelled: whatever it computed then never reaches the lake.
+      beforeCommit: async () => {
+        await runtime.pipelineRunsStorage.prepareStepCommit({
+          projectId: runtime.id,
+          id: stepRunId,
+          executionToken: job.executionToken,
+        })
+      },
     })
     committedVersion = execution.version
     rowsWritten = execution.rowsWritten
@@ -288,6 +296,7 @@ async function executeStep(input: {
   readonly outputDataset: DatasetDefinition
   readonly expectedLatestVersionId: string | null
   readonly resolvedInputs: readonly ResolvedStepInput[]
+  readonly beforeCommit: () => Promise<void>
 }): Promise<StepExecutionResult> {
   switch (input.step.executor.kind) {
     case "run":

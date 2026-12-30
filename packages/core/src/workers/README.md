@@ -175,9 +175,29 @@ the run failed, and if the lake cannot say, the run stays open for the next clai
   version left. A resumed run looks for its commit once more after taking the guard, so a commit it
   misses lands after the guard. If another writer wins that race, nothing was written, and the run
   goes round again.
-- A **pipeline step** does the same with the guard it always had. A step that loses it to the commit
-  it was redoing records that commit instead of failing. Steps are found on record by step id, so a
+- A **pipeline step** does the same: a fenced write just before the commit (`prepareStepCommit`), then
+  the guard. A step that loses the guard to the commit it was redoing records that commit instead of
+  failing. Steps are found on record by step id, so a
   deploy that moves a step does not run it again; a step the deploy removed ends `cancelled`.
+
+### Cancelling a run
+
+A person's cancel (`runs/cancel.ts`) ends a run whoever holds it, and must never end one whose rows
+then land. That is what the write just before a commit is for: the cancel and it take the same row, so
+one of them comes first.
+
+| Run | While it reads or computes | Once its commit is prepared |
+|---|---|---|
+| Sync | `cancelled`; its commit is refused | `saving`: it is left to finish |
+| Pipeline | `cancelled` with the step it is at; the steps before keep their versions | `saving`, until that step is recorded |
+| Projection | `cancelled`; what it committed stays, as after a failure, and the next run goes on from there | `saving` only once its last commit landed |
+
+- A run that prepared a commit stays `saving` while a later attempt reads again: the commit may have
+  landed, and only that attempt finds out.
+- The worker holding a cancelled run stops at its next renewal, at most 20 s later, or at its next
+  fenced write. It says nothing: the run did not fail, and its lease was not lost.
+- A cancel by a person carries `requested` in its failure's details. The `triggers` pass does not run
+  such a pipeline again for what had changed by then. A run the sweeper ended does run again.
 
 ### One run of a sync or a pipeline at a time
 

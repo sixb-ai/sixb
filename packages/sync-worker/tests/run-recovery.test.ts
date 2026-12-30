@@ -14,7 +14,12 @@ import {
   type SyncDefinition,
 } from "@sixb/core"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { claimTestRun, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
+import {
+  claimTestRun,
+  createTestSixb,
+  RecoveryGate,
+  runRunRecoveryContractSuite,
+} from "@sixb/core/testing"
 import { SyncWorker } from "../src"
 
 const projectId = "sync-recovery"
@@ -541,6 +546,72 @@ describe("SyncWorker recovery", () => {
     expect(await runStatus(host)).toBe("cancelled")
     expect(await readRows(host)).toEqual([])
 
+    await worker.stop()
+  })
+
+  test("a run cancelled while it reads writes nothing, says nothing, and lets the next one in", async () => {
+    const gate = new RecoveryGate()
+    const sync = defineSync("orders-sync", { mode: "append" })
+      .from(erpDb)
+      .read(async function* (_client, { signal }) {
+        yield { id: "order-1" }
+        await gate.wait(signal)
+      })
+      .intoDataset(orders)
+    const reported: unknown[] = []
+    const host = createHost(sync, (error) => void reported.push(error))
+    await queueRun(host)
+    const said = [spyOn(console, "warn"), spyOn(console, "error")]
+
+    const worker = new WatchedSyncWorker(host)
+    await worker.start()
+    await gate.reached
+    const result = await createTestSixb(host).syncs.runs.cancel(runId)
+    gate.open()
+    await worker.ended
+    const lines = said.flatMap((spy) => spy.mock.calls)
+    for (const spy of said) spy.mockRestore()
+
+    expect(result).toMatchObject({ outcome: "cancelled" })
+    expect(await runStatus(host)).toBe("cancelled")
+    expect(await readRows(host)).toEqual([])
+    expect(lines).toEqual([])
+    expect(reported).toEqual([])
+
+    await queueRun(host, "next")
+    await waitFor(async () => {
+      const next = await host.storage.syncRuns!.getById({ projectId, id: "next" })
+      return next?.status === "succeeded"
+    })
+    expect(await readRows(host)).toHaveLength(1)
+    await worker.stop()
+  })
+
+  // Never cancelled with its rows written: the commit was on its way when the cancel came. Answer
+  // `cancelled` from `planRunCancel` whatever `commitPreparedAt` says to watch exactly that.
+  test("a run cancelled while it commits is left to finish", async () => {
+    const sync = defineSync("orders-sync", { mode: "append" })
+      .from(erpDb)
+      .read(async function* () {
+        yield { id: "order-1" }
+      })
+      .intoDataset(orders)
+    const host = createHost(sync)
+    await queueRun(host)
+    const committed = dieAfterCommit(host)
+    const worker = new WatchedSyncWorker(host)
+    await worker.start()
+    await committed.reached
+
+    expect(await createTestSixb(host).syncs.runs.cancel(runId)).toMatchObject({
+      outcome: "saving",
+      run: { status: "running" },
+    })
+
+    committed.open()
+    await worker.ended
+    expect(await runStatus(host)).toBe("succeeded")
+    expect(await readRows(host)).toHaveLength(1)
     await worker.stop()
   })
 

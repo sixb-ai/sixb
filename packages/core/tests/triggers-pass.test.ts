@@ -16,7 +16,12 @@ import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import { ORPHANED_RUN_AFTER_MS } from "@sixb/core/internal/storage"
 import { endLostRuns } from "@sixb/core/internal/workers"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
-import { queueTestPipelineRun, startTestPipelineRun, startTestRun } from "@sixb/core/testing"
+import {
+  createTestSixb,
+  queueTestPipelineRun,
+  startTestPipelineRun,
+  startTestRun,
+} from "@sixb/core/testing"
 import { LakeChangeFeed } from "../src/maintenance/passes/lake-change-feed"
 import {
   type DatasetTrigger,
@@ -199,6 +204,7 @@ function createScene() {
   }
 
   return {
+    host,
     storage,
     lakeStorage,
     dispatcher,
@@ -448,6 +454,26 @@ describe("triggersPass", () => {
 
       await scene.createPass().run(signal, scene.later())
 
+      expect(await queuedRuns(scene.storage)).toHaveLength(1)
+    })
+
+    // Red check: drop `wasCancelledByRequest` from `countsAsRead`; the run someone stopped comes
+    // back at the next pass.
+    test("cancelled by a person: it stays stopped, until the dataset changes again", async () => {
+      const scene = createScene()
+      const read = await scene.commit("order-1")
+      await scene.run("finished", "succeeded", [read])
+      const unread = await scene.commit("order-2")
+      await scene.run("stopped", "running", [unread])
+      tick()
+      await createTestSixb(scene.host).pipelines.runs.cancel("stopped")
+      const pass = scene.createPass()
+
+      await pass.run(signal, scene.later())
+      expect(await queuedRuns(scene.storage)).toEqual([])
+
+      await scene.commit("order-3")
+      await pass.run(signal, scene.later())
       expect(await queuedRuns(scene.storage)).toHaveLength(1)
     })
 

@@ -1,5 +1,6 @@
-import { canViewProjection, canViewProjectionRun } from "../authorization"
+import { assertAuthorized, canViewProjection, canViewProjectionRun } from "../authorization"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
+import { cancelProjectionRun } from "../runs/cancel"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   ListLatestProjectionRunsResult,
@@ -8,6 +9,7 @@ import type {
   ListProjectionRunsResult,
   ProjectionRunRecord,
 } from "../storage/projection-runs"
+import type { CancelRunResult } from "../storage/run-claim"
 import type { RunSpan } from "../storage/run-listing"
 import type { ProjectionDefinitionCatalog } from "./registry"
 import type {
@@ -27,6 +29,13 @@ export interface ProjectionRunsRuntime {
     input?: Omit<ListProjectionRunSpansInput, "projectId" | "objectTypeIds">
   ): Promise<readonly RunSpan[]>
   listLatest(projectionIds: readonly string[]): Promise<ListLatestProjectionRunsResult>
+  /**
+   * Ends a run that is queued or running, for those who manage the project's sources: a projection
+   * runs by itself. What the run saved so far stays, and the projection's next run brings the rest.
+   * One that just saved the last of it is left to finish, and answers `saving`. Null for a run the
+   * caller may not see.
+   */
+  cancel(runId: string): Promise<CancelRunResult<ProjectionRunRecord> | null>
 }
 
 export interface ProjectionsRuntime {
@@ -76,6 +85,19 @@ export function createProjectionsRuntime(
       return projection !== null && visible(projection)
     })
 
+  const getRun = async (runId: string) => {
+    if (authority.type === "denied" || authority.type === "delegated") return null
+    const run =
+      (await runtime.storage.projectionRuns?.getById({
+        projectId: runtime.projectId,
+        id: runId,
+      })) ?? null
+    if (!run) return null
+    return authority.type === "unrestricted" || canViewProjectionRun(authority.context, run.target)
+      ? run
+      : null
+  }
+
   return {
     list: () => listVisible(() => source.list()),
     listObjects: () => listVisible(() => source.listObjects()),
@@ -94,25 +116,13 @@ export function createProjectionsRuntime(
       return projection && visible(projection) ? projection : null
     },
     runs: {
-      getById: async (runId) => {
-        switch (authority.type) {
-          case "denied":
-          case "delegated":
-            return null
-          case "principal":
-          case "unrestricted":
-            break
-        }
-        const run =
-          (await runtime.storage.projectionRuns?.getById({
-            projectId: runtime.projectId,
-            id: runId,
-          })) ?? null
+      getById: getRun,
+      cancel: async (runId) => {
+        const run = await getRun(runId)
         if (!run) return null
-        return authority.type === "unrestricted" ||
-          canViewProjectionRun(authority.context, run.target)
-          ? run
-          : null
+
+        assertAuthorized(runtime, { kind: "source.manage" })
+        return cancelProjectionRun(runtime, run)
       },
       list: (input = {}) => {
         switch (authority.type) {

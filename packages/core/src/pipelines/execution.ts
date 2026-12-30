@@ -1,6 +1,7 @@
 import { assertAuthorized, canViewPipelineRun, isRuntimeAllowed } from "../authorization"
 import type { ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
+import { cancelPipelineRun } from "../runs/cancel"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   ListLatestPipelineRunsResult,
@@ -11,6 +12,7 @@ import type {
   ListPipelineStepRunsResult,
   PipelineRunRecord,
 } from "../storage/pipeline-runs"
+import type { CancelRunResult } from "../storage/run-claim"
 import type { RunSpan } from "../storage/run-listing"
 import { PipelineError } from "./errors"
 import {
@@ -34,6 +36,12 @@ export interface PipelineRunsRuntime {
     runId: string,
     input?: Omit<ListPipelineStepRunsInput, "projectId" | "pipelineRunId">
   ): Promise<ListPipelineStepRunsResult | null>
+  /**
+   * Ends a run that is queued or running, with the grant that starts one. The steps it finished
+   * keep their versions; the one it is at writes none. A run whose step is already saving its rows
+   * is left to finish it, and answers `saving`. Null for a run the caller may not see.
+   */
+  cancel(runId: string): Promise<CancelRunResult<PipelineRunRecord> | null>
 }
 
 export interface PipelinesRuntime {
@@ -94,6 +102,13 @@ export function createPipelinesRuntime(
     },
     runs: {
       getById: getRun,
+      cancel: async (runId) => {
+        const run = await getRun(runId)
+        if (!run) return null
+
+        assertAuthorized(runtime, { kind: "pipeline.run", pipelineId: run.pipelineId })
+        return cancelPipelineRun(runtime, run, source.getById(run.pipelineId))
+      },
       list: (input = {}) => {
         if (authority.type === "denied" || authority.type === "delegated") {
           return Promise.resolve({ runs: [], hasMore: false, total: 0 })

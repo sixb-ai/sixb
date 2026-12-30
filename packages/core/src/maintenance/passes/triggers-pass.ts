@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { DatasetVersion, LakeStorage } from "../../lake-storage"
 import type { PipelineRunDispatchPort } from "../../pipelines/run-dispatch"
+import { wasCancelledByRequest } from "../../runs/cancel"
 import type { PipelineRunRecord, PipelineRunStorage, PipelineStepRunRecord } from "../../storage"
 import type { MaintenancePass } from "../loop"
 import type { LakeChangeFeed, LakeChangeReader } from "./lake-change-feed"
@@ -38,7 +39,7 @@ interface DatasetChange {
 interface PipelineReads {
   /** The newest run, whatever became of it. */
   readonly latest: PipelineRunRecord
-  /** The newest run that was not cancelled: what counts as having read. */
+  /** The newest run that counts as having read. */
   readonly counted: PipelineRunRecord | undefined
   readonly stepsOfCounted: readonly PipelineStepRunRecord[]
   /** Set when the newest run found inputs with no version. */
@@ -66,6 +67,8 @@ interface MissedInputs {
  * | inputs not ready   | Fires once the inputs it missed have a version. Until then,  |
  * |                    | it read what existed when it started, and is looked at again. |
  * | cancelled          | Does not count: the run before it decides.                   |
+ * | cancelled by a     | Covers what there was when it ended: whoever stopped it did  |
+ * | person             | not ask for it again.                                        |
  * | none               | Nothing: a first run stays the user's or the next event's.   |
  *
  * A pass reads the change feed, which costs no pipeline anything when nothing moved. The triggers
@@ -351,7 +354,7 @@ function firesUpdated(version: DatasetVersion): boolean {
  * latest run, `excludedStatus` skips it with the other cancelled runs, which costs one run at most.
  */
 function countsAsRead(run: PipelineRunRecord): boolean {
-  return run.status !== "cancelled" || endedNotReady(run)
+  return run.status !== "cancelled" || endedNotReady(run) || wasCancelledByRequest(run)
 }
 
 function endedNotReady(run: PipelineRunRecord): boolean {
@@ -393,9 +396,10 @@ function hasRead(
   change: DatasetChange
 ): boolean {
   const pins = pinnedVersionIds(steps, trigger.datasetId)
-  if (pins.length > 0) return pins.every((versionId) => change.sameRows.has(versionId))
+  if (pins.length > 0 && !wasCancelledByRequest(run))
+    return pins.every((versionId) => change.sameRows.has(versionId))
 
-  return existedAtStart(change.version, run)
+  return isCovered(change.version, run)
 }
 
 /** Of `versions`, newest first, those the pipeline's last run did not read, as `hasRead` counts. */
@@ -407,7 +411,9 @@ function unreadVersions(
   if (!counted) return versions
 
   const pins = pinnedVersionIds(stepsOfCounted, datasetId)
-  if (pins.length === 0) return versions.filter((version) => !existedAtStart(version, counted))
+  if (pins.length === 0 || wasCancelledByRequest(counted)) {
+    return versions.filter((version) => !isCovered(version, counted))
+  }
 
   // The oldest of them: a change every step must have seen is unread as long as one has not.
   const read = Math.max(
@@ -425,8 +431,10 @@ function pinnedVersionIds(
   )
 }
 
-function existedAtStart(version: DatasetVersion, run: PipelineRunRecord): boolean {
-  return version.createdAt <= (run.startedAt ?? run.queuedAt)
+/** Whether the version was there when the run started, or when someone cancelled it. */
+function isCovered(version: DatasetVersion, run: PipelineRunRecord): boolean {
+  const seenUntil = wasCancelledByRequest(run) ? run.finishedAt : run.startedAt
+  return version.createdAt <= (seenUntil ?? run.queuedAt)
 }
 
 /**
