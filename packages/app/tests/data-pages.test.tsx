@@ -26,18 +26,20 @@ import type { FileRef } from "@sixb/core/blob-storage"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { type ReactNode, useLayoutEffect } from "react"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { SyncButton } from "../src"
 import {
   ConsoleConnectorPage,
   ConsoleDatasetPage,
-  ConsoleLakeHealthPage,
+  ConsoleDatasetsPage,
+  ConsoleLakeHealthRedirect,
   ConsoleSyncPage,
   ConsoleSyncsPage,
   SectionsProvider,
 } from "../src/pages"
 import { DatasetCell, datasetColumnNames } from "../src/pages/console/data/datasets"
 import { projectionRunsPollInterval } from "../src/pages/console/data/projections"
+import { DatasetStorageFacts } from "../src/pages/console/data/storage"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
 
@@ -724,184 +726,201 @@ describe("a dataset version's details", () => {
   })
 })
 
-describe("Lake health", () => {
+describe("Datasets storage", () => {
   const cleanup: GetLakeHealthResponse["cleanup"] = {
     state: "ok",
     lastRequestedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     lastRunAt: new Date(Date.now() - 4 * 60_000).toISOString(),
     keepVersionsFor: "7d",
-    deleteFilesAfter: "7d",
+    deleteFilesAfter: "3d",
     cleanupEvery: "1h",
   }
 
-  function renderHealth(health: GetLakeHealthResponse) {
-    return renderPage(<ConsoleLakeHealthPage />, {
-      path: "/console/lake-health",
-      data: [[getLakeHealthQueryKey(), health]],
-    })
+  function stored(
+    datasetId: string,
+    storage: Partial<GetLakeHealthResponse["datasets"][number]> = {}
+  ): GetLakeHealthResponse["datasets"][number] {
+    return {
+      datasetId,
+      materialized: true,
+      rowCount: 0,
+      dataFiles: 0,
+      smallDataFiles: 0,
+      dataBytes: 0,
+      deleteFiles: 0,
+      inlinedRows: 0,
+      retainedSnapshots: 0,
+      partitionBy: [],
+      warnings: [],
+      ingest: null,
+      ...storage,
+    }
   }
 
-  // Reproduce: list inlined rows at zero, or drop the warnings list, in lake-health.tsx.
-  test("shows each dataset's storage, its warnings, and what cleanup does", () => {
-    const { view } = renderHealth({
-      available: true,
-      cleanup,
+  function renderStorage(health: Partial<GetLakeHealthResponse>) {
+    return renderPage(<ConsoleDatasetsPage />, {
+      path: "/console/datasets?view=storage",
+      data: [[getLakeHealthQueryKey(), { available: true, cleanup, datasets: [], ...health }]],
+    }).view
+  }
+
+  test("lists what each dataset takes, largest first, and sorts by any column", () => {
+    const view = renderStorage({
       datasets: [
-        {
-          datasetId: "raw.events",
-          materialized: true,
+        stored("raw.drafts", { materialized: false }),
+        stored("raw.people", { rowCount: 9_000, dataFiles: 1, dataBytes: 2_048 }),
+        stored("raw.events", {
           rowCount: 1_200,
           dataFiles: 12,
-          smallDataFiles: 9,
-          dataBytes: 48_000,
-          deleteFiles: 2,
-          inlinedRows: 0,
+          dataBytes: 5 * 1024 * 1024,
           retainedSnapshots: 31,
-          partitionBy: ["region"],
           warnings: [
             { code: "partitioned-small-dataset", message: "Partitioned below a million rows." },
           ],
-          ingest: null,
-        },
-        {
-          datasetId: "raw.drafts",
-          materialized: false,
-          rowCount: 0,
-          dataFiles: 0,
-          smallDataFiles: 0,
-          dataBytes: 0,
-          deleteFiles: 0,
-          inlinedRows: 0,
-          retainedSnapshots: 0,
-          partitionBy: [],
-          warnings: [],
-          ingest: null,
-        },
+        }),
       ],
     })
+    const names = () =>
+      view.getAllByRole("link", { name: /^raw\./ }).map((link) => link.textContent)
+    const size = view.getByRole("columnheader", { name: "Size" })
 
-    expect(view.getByText("Healthy")).toBeDefined()
-    expect(view.getByText("1 hour")).toBeDefined()
-    expect(view.getAllByText("7 days")).toHaveLength(2)
-    expect(view.getByText("5 minutes ago")).toBeDefined()
-    expect(view.getByText("4 minutes ago")).toBeDefined()
+    expect(names()).toEqual(["raw.events", "raw.people", "raw.drafts"])
+    expect(size.getAttribute("aria-sort")).toBe("descending")
+    expect(view.getByText("5 MB")).toBeDefined()
+    expect(view.getByText("Partitioned below a million rows.")).toBeDefined()
+    expect(view.getByText("Not written yet")).toBeDefined()
     expect(view.getByRole("link", { name: "raw.events" }).getAttribute("href")).toBe(
       "/console/datasets/raw.events"
     )
-    expect(view.getByText("12 files (9 small)")).toBeDefined()
-    expect(view.getByText("2 delete files")).toBeDefined()
-    expect(view.queryByText(/^\d+ inlined rows?$/)).toBeNull()
-    expect(view.getByText("Partitioned by region")).toBeDefined()
-    expect(view.getByText("1 warning")).toBeDefined()
-    expect(view.getByText("Partitioned below a million rows.")).toBeDefined()
-    expect(view.getByText("Not written yet")).toBeDefined()
+
+    fireEvent.click(view.getByRole("button", { name: "Rows" }))
+    expect(names()).toEqual(["raw.people", "raw.events", "raw.drafts"])
+    fireEvent.click(view.getByRole("button", { name: "Dataset" }))
+    expect(names()).toEqual(["raw.drafts", "raw.events", "raw.people"])
   })
 
-  // Reproduce: drop `IngestWaiting` from the dataset row in lake-health.tsx.
-  test("shows the ingested changes that wait for a flush, and how long", () => {
-    const { view } = renderHealth({
-      available: true,
-      cleanup,
+  test("says what cleanup does and when it last ran", () => {
+    const view = renderStorage({})
+
+    for (const fact of [
+      "Cleaned up 4 minutes ago",
+      "Interval: 1 hour",
+      "Replaced versions kept 7 days",
+      "Unread files deleted after 3 days",
+    ]) {
+      expect(view.getByText(fact)).toBeDefined()
+    }
+    expect(view.queryByRole("status")).toBeNull()
+  })
+
+  // Reproduce: return null for every state in CleanupProblem. The page then says cleanup is on while
+  // the lake grows.
+  test("names what is missing instead of claiming that cleanup runs", () => {
+    const expected = [
+      ["not-requested", "Cleanup is not running", "the orchestrator is not running"],
+      ["no-worker", "Cleanup is waiting for a lake worker", "no lake worker has run it"],
+      ["failing", "Cleanup is failing", "The last attempt failed"],
+    ] as const
+
+    for (const [state, title, note] of expected) {
+      const view = renderStorage({ cleanup: { ...cleanup, state, lastRunAt: null } })
+
+      expect(view.getByText(title)).toBeDefined()
+      expect(view.getByText(new RegExp(note))).toBeDefined()
+      expect(view.getByText("Last requested 5 minutes ago")).toBeDefined()
+      expect(view.getByText("Never cleaned up")).toBeDefined()
+
+      view.unmount()
+    }
+  })
+
+  test("says when cleanup is off, without the settings it does not follow", () => {
+    const view = renderStorage({ cleanup: { ...cleanup, state: "off" } })
+
+    expect(view.getByText(/^Cleanup is off\./)).toBeDefined()
+    expect(view.queryByText("Interval: 1 hour")).toBeNull()
+  })
+
+  test("says so when the lake storage has no maintenance", () => {
+    const view = renderStorage({ available: false })
+
+    expect(view.getByText("This lake storage has no maintenance")).toBeDefined()
+    expect(view.queryByText("Interval: 1 hour")).toBeNull()
+  })
+
+  // Reproduce: drop `IngestWaiting` from DatasetNotes in storage.tsx.
+  test("shows the ingested changes that wait for a flush, and the deliveries refused", () => {
+    const view = renderStorage({
       datasets: [
-        {
-          datasetId: "raw.crm.people",
+        stored("raw.crm.people", {
           materialized: false,
-          rowCount: 0,
-          dataFiles: 0,
-          smallDataFiles: 0,
-          dataBytes: 0,
-          deleteFiles: 0,
-          inlinedRows: 0,
-          retainedSnapshots: 0,
-          partitionBy: [],
-          warnings: [],
           ingest: {
             pendingDeliveries: 12,
             pendingChanges: 1_250,
             oldestReceivedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
             rejectedDeliveries: 0,
           },
-        },
-      ],
-    })
-
-    expect(view.getByText("1,250 ingested changes waiting")).toBeDefined()
-    expect(view.getByText("oldest received 3 minutes ago")).toBeDefined()
-  })
-
-  // Reproduce: leave `messages.rejected` out of IngestWaiting in lake-health.tsx.
-  test("says when deliveries were refused, with nothing waiting", () => {
-    const { view } = renderHealth({
-      available: true,
-      cleanup,
-      datasets: [
-        {
-          datasetId: "raw.crm.people",
-          materialized: false,
-          rowCount: 0,
-          dataFiles: 0,
-          smallDataFiles: 0,
-          dataBytes: 0,
-          deleteFiles: 0,
-          inlinedRows: 0,
-          retainedSnapshots: 0,
-          partitionBy: [],
-          warnings: [],
+        }),
+        stored("raw.crm.deals", {
           ingest: {
             pendingDeliveries: 0,
             pendingChanges: 0,
             oldestReceivedAt: null,
             rejectedDeliveries: 2,
           },
-        },
+        }),
       ],
     })
 
+    expect(view.getByText("1,250 ingested changes waiting")).toBeDefined()
+    expect(view.getByText("oldest received 3 minutes ago")).toBeDefined()
     expect(
       view.getByText("2 deliveries refused, kept for a week: sixb lake rejected")
     ).toBeDefined()
   })
 
-  test("says so when the lake storage has no maintenance", () => {
-    const { view } = renderHealth({ available: false, cleanup, datasets: [] })
-
-    expect(view.getByText("This lake storage has no maintenance")).toBeDefined()
-    expect(view.queryByText("Automatic cleanup")).toBeNull()
-  })
-
-  test("says when automatic cleanup is off", () => {
-    const { view } = renderHealth({
-      available: true,
-      cleanup: { ...cleanup, state: "off", lastRequestedAt: null, lastRunAt: null },
-      datasets: [],
+  test("shows a dataset's own storage in its details, leaving out what is at zero", () => {
+    const { view } = renderPage(<DatasetStorageFacts datasetId="raw.events" />, {
+      path: "/",
+      data: [
+        [
+          getLakeHealthQueryKey(),
+          {
+            available: true,
+            cleanup,
+            datasets: [
+              stored("raw.events", {
+                dataFiles: 12,
+                smallDataFiles: 9,
+                deleteFiles: 2,
+                retainedSnapshots: 31,
+                partitionBy: ["region"],
+              }),
+            ],
+          },
+        ],
+      ],
     })
 
-    expect(view.getByText("Off")).toBeDefined()
-    expect(view.getAllByText("Never")).toHaveLength(2)
-    expect(view.getByText("No datasets")).toBeDefined()
+    const row = (label: string) => view.getByText(label).parentElement?.textContent
+    expect(row("Files")).toBe("Files12 files (9 small)")
+    expect(row("Delete files")).toBe("Delete files2")
+    expect(row("Partitioned by")).toBe("Partitioned byregion")
+    expect(view.queryByText("Inlined rows")).toBeNull()
   })
 
-  // Reproduce: show `states.ok` for every state in lake-health.tsx. The page then says cleanup runs
-  // while the lake grows.
-  test("names what is missing instead of claiming that cleanup runs", () => {
-    const expected = [
-      ["not-requested", "Not running", "the orchestrator is not running"],
-      ["no-worker", "Waiting for a lake worker", "no lake worker has run it"],
-      ["failing", "Failing", "The last attempt failed"],
-    ] as const
+  test("opens from the address of the Lake health page it replaces", () => {
+    const { view } = renderPage(<LakeHealthAddress />, {
+      path: "/console/lake-health",
+      data: [[getLakeHealthQueryKey(), { available: true, cleanup, datasets: [] }]],
+    })
 
-    for (const [state, label, note] of expected) {
-      const { view } = renderHealth({
-        available: true,
-        cleanup: { ...cleanup, state },
-        datasets: [],
-      })
-
-      expect(view.getByText(label)).toBeDefined()
-      expect(view.getByText(new RegExp(note))).toBeDefined()
-      expect(view.queryByText("Healthy")).toBeNull()
-
-      view.unmount()
-    }
+    expect(view.getByText("/console/datasets?view=storage")).toBeDefined()
   })
 })
+
+function LakeHealthAddress() {
+  const { pathname, search } = useLocation()
+  if (pathname === "/console/lake-health") return <ConsoleLakeHealthRedirect />
+  return <output>{`${pathname}${search}`}</output>
+}

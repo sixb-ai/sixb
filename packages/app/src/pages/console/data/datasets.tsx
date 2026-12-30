@@ -48,6 +48,7 @@ import {
   humanize,
   IconTile,
   MetaDot,
+  PageTabs,
   Panel,
   PanelEmpty,
   PanelRow,
@@ -61,14 +62,35 @@ import { useDatasetLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
 import { DatasetProducerLabel, DatasetVersionInputs } from "./producer"
 import { SchemaPanel } from "./schema"
+import { DatasetsStorage, DatasetStorageFacts } from "./storage"
 
 const pageSize = 100
 const numericTypes = new Set(["int64", "float64", "decimal"])
 
 type Row = Record<string, unknown>
 
-/** Console › Datasets: the project's versioned tables. */
+/** Console › Datasets: the project's versioned tables, or what they take (`?view=storage`). */
 export function ConsoleDatasetsPage() {
+  const messages = useDataMessages().datasets
+  const [params, setParams] = useSearchParams()
+  const view = params.get("view") === "storage" ? "storage" : "tables"
+  const views = (
+    <PageTabs
+      variant="segmented"
+      className="mt-0 self-center"
+      label={messages.views.label}
+      tabs={[
+        { id: "tables", label: messages.views.tables },
+        { id: "storage", label: messages.views.storage },
+      ]}
+      value={view}
+      onChange={(next) => setParams(next === "storage" ? { view: next } : {})}
+    />
+  )
+  return view === "storage" ? <DatasetsStorage views={views} /> : <DatasetTables views={views} />
+}
+
+function DatasetTables({ views }: { readonly views: ReactNode }) {
   const messages = useDataMessages()
   const format = useFormat()
   const numbers = useNumbers()
@@ -81,7 +103,14 @@ export function ConsoleDatasetsPage() {
   })
 
   return (
-    <SectionPage section="console" page="datasets" {...browser.frame}>
+    <SectionPage
+      section="console"
+      page="datasets"
+      // As wide as the other view, so the tabs stay under the pointer.
+      width="wide"
+      actions={views}
+      {...browser.frame}
+    >
       {datasetsQuery.isSuccess && datasetsQuery.data.length > 0 ? (
         <FolderContents browser={browser} rootLabel={messages.datasets.title}>
           {(datasets) => (
@@ -447,6 +476,7 @@ function DatasetDetail({ datasetId }: { readonly datasetId: string }) {
                   <Panel>
                     <Facts items={facts} />
                   </Panel>
+                  <DatasetStorageFacts datasetId={dataset.id} />
                   <SchemaPanel dataset={dataset} />
                 </div>
               </SheetContent>

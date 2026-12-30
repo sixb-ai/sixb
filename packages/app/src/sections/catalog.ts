@@ -73,13 +73,10 @@ export const sectionCatalog: readonly SectionDefinition[] = [
         path: "/console/datasets",
         exportName: "ConsoleDatasetsPage",
         group: "data",
-        details: [{ path: "/console/datasets/:datasetId", exportName: "ConsoleDatasetPage" }],
-      },
-      {
-        id: "lake-health",
-        path: "/console/lake-health",
-        exportName: "ConsoleLakeHealthPage",
-        group: "data",
+        details: [
+          { path: "/console/datasets/:datasetId", exportName: "ConsoleDatasetPage" },
+          { path: "/console/lake-health", exportName: "ConsoleLakeHealthRedirect" },
+        ],
       },
       {
         id: "pipelines",

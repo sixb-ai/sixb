@@ -183,7 +183,7 @@ export const sixb = createSixb({
 - The orchestrator requests cleanup and the worker runs it, so `sixb serve orchestrator` and `sixb serve worker` must both be running. `sixb dev` runs both. `sixb check` and the Console say when nothing has cleaned up.
 - Reads running in the same process delay file deletion by about half a minute at most: past that, cleanup leaves the files to its next run.
 - Small files are merged by the lake provider itself after the writes that leave them.
-- Console › Lake health shows when cleanup was last requested and last started, says which of the two is missing when one is, and shows how each dataset is stored, with warnings such as a partitioned small dataset.
+- **Storage** in Console › Datasets shows the size, rows, files and snapshots of every dataset, with warnings such as a partitioned small dataset. It says when cleanup last ran, and what is missing when it does not run. A dataset's **Details** show how it is stored.
 - `sixb lake cleanup` cleans up now, with the settings above unless its flags say otherwise. `--dry-run` measures what one pass would remove.
 - Cleanup needs a lake provider that supports it, such as DuckLake. Otherwise nothing runs.
 

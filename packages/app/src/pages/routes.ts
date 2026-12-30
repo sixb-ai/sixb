@@ -56,6 +56,9 @@ export function syncHref(syncId: string): string {
   return `/console/syncs/${encodeURIComponent(syncId)}`
 }
 
+/** What each dataset takes in the lake, in Console › Datasets. */
+export const datasetsStorageHref = "/console/datasets?view=storage"
+
 /** A dataset's rows in Console › Datasets, at one version when given. */
 export function datasetHref(datasetId: string, versionId?: string): string {
   const query = versionId ? `?${new URLSearchParams({ version: versionId })}` : ""
