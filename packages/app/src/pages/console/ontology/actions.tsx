@@ -41,6 +41,7 @@ import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition
 import { useDefinitionMessages } from "../definitions/messages"
 import { useRunDay } from "../definitions/run-day"
 import { useRunFigures } from "../definitions/run-figures"
+import { useActionMessages } from "./action-messages"
 import { ACTION_RUNS_HREF, ActionRuns } from "./action-runs"
 import { ActionParamNullControl } from "./components/action-param-null-control"
 import { ArtifactPicker } from "./components/artifact-picker"
@@ -71,6 +72,7 @@ const REQUEST_PARAM = "request"
  * run (`?view=runs`), to find one that failed and open it.
  */
 export function ConsoleActionsPage() {
+  const messages = useActionMessages()
   const [params, setParams] = useSearchParams()
   if (params.get("view") !== "runs") return <ActionList />
 
@@ -78,8 +80,8 @@ export function ConsoleActionsPage() {
     <SectionPage
       section="console"
       page="actions"
-      title="Action runs"
-      back={{ href: "/console/actions", label: "Actions" }}
+      title={messages.runsTitle}
+      back={{ href: "/console/actions", label: messages.title }}
       width="wide"
     >
       <ActionRuns
@@ -103,7 +105,9 @@ export function ConsoleActionsPage() {
 }
 
 function ActionList() {
+  const messages = useActionMessages()
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const day = useRunDay("action")
   const figures = useRunFigures(day)
   const { data, error } = useQuery({ ...listActionsOptions(), retry: false })
@@ -126,7 +130,7 @@ function ActionList() {
     <DefinitionList
       page="actions"
       kind="action"
-      title="Actions"
+      title={messages.title}
       columns={figures.columns}
       items={items}
       error={error}
@@ -134,8 +138,8 @@ function ActionList() {
       runsHref={ACTION_RUNS_HREF}
       empty={{
         icon: SquareActivity,
-        title: "No actions registered",
-        description: "Define actions to request changes to the project's objects.",
+        title: messages.emptyTitle,
+        description: messages.emptyDescription,
       }}
       panel={(id) => <ActionPanel action={data?.find((action) => action.id === id)} />}
     >
@@ -150,7 +154,8 @@ function ActionList() {
                 current.delete(REQUEST_PARAM)
                 return current
               },
-              { replace: true }
+              // The panel under the form still closes by going back.
+              { replace: true, state: location.state }
             )
           }
         />
@@ -162,7 +167,8 @@ function ActionList() {
 function ActionPanel({ action }: { action: ActionCatalogItem | undefined }) {
   const [, setParams] = useSearchParams()
   const location = useLocation()
-  const messages = useDefinitionMessages()
+  const { allRuns } = useDefinitionMessages()
+  const messages = useActionMessages()
   const actionId = action?.id ?? ""
   const runs = useQuery({
     ...listActionRunsOptions({ query: { actionId, limit: PANEL_RUNS, order: "desc" } }),
@@ -183,18 +189,18 @@ function ActionPanel({ action }: { action: ActionCatalogItem | undefined }) {
   return (
     <DefinitionPanel
       open={{
-        label: messages.allRuns,
+        label: allRuns,
         href: `${ACTION_RUNS_HREF}&action=${encodeURIComponent(action.id)}`,
       }}
       action={
         <Button type="button" variant="outline" size="sm" onClick={request}>
           <Play />
-          Request
+          {messages.request}
         </Button>
       }
       facts={[
-        ...(action.description ? [{ label: "Description", value: action.description }] : []),
-        { label: "Object type", value: action.objectTypeId ?? "None" },
+        ...(action.description ? [{ label: messages.description, value: action.description }] : []),
+        { label: messages.objectType, value: action.objectTypeId ?? messages.noObjectType },
       ]}
       runs={runs}
       runHref={actionRunHref}

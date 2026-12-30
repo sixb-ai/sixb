@@ -169,7 +169,7 @@ export function ObjectTypesMap({
 
       {typesQuery.isPending ? (
         <MapBoardSkeleton />
-      ) : typesQuery.isError ? (
+      ) : typesQuery.isError && !typesQuery.data ? (
         <PanelEmpty
           tone="error"
           icon={LayoutGrid}
