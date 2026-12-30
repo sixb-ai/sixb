@@ -34,6 +34,16 @@ export interface RunLogSessionOptions {
   readonly run: LoggedRun
   readonly provider: LoggerProvider
   readonly capture?: RunLogCaptureOptions
+  /** Called as its last lines are written: it takes no more. */
+  readonly onClose?: () => void
+}
+
+/** Why a run failed, as its logs tell it. */
+export interface RunFailureLine {
+  readonly message: string
+  readonly fields: LogFields
+  /** Set when one phase failed and the run did not, such as an action's effects. */
+  readonly phase?: string
 }
 
 type EmitLog = (
@@ -62,6 +72,7 @@ export class RunLogSession {
   private flushPromise: Promise<void> | undefined
   private flushTimer: ReturnType<typeof setTimeout> | undefined
   private captureClosed = false
+  private failure: LogRecord | undefined
   private providerFailureReported = false
   private publisherFailureReported = false
 
@@ -76,6 +87,30 @@ export class RunLogSession {
   /** Derive a handler logger with immutable framework-owned metadata. */
   withContext(context: Omit<LogContext, "run">): Logger {
     return new ContextLogger(this.emitFromContext, {}, { ...context })
+  }
+
+  /**
+   * Keep why the run failed, to write as its last line: after whatever it still logs while it ends,
+   * and whatever its limits dropped. The output provider is not told: `onError` already is.
+   */
+  fail({ message, fields, phase }: RunFailureLine): void {
+    const capture = this.options.capture
+    if (!capture) return
+
+    this.failure = sanitizeRecord(
+      {
+        level: "error",
+        message,
+        fields,
+        at: new Date().toISOString(),
+        context: { ...(phase === undefined ? {} : { phase }), run: this.options.run },
+      },
+      {
+        maxBytes: capture.maxRecordBytes,
+        redactPaths: capture.redactPaths,
+        redactCensor: capture.redactCensor,
+      }
+    )
   }
 
   /** Flush this execution's capture. It never flushes or closes the process provider. */
@@ -139,11 +174,13 @@ export class RunLogSession {
 
   private async flushCapture(): Promise<void> {
     this.captureClosed = true
+    this.options.onClose?.()
 
     // Drain ordinary records first so the truncation marker cannot exceed the hard buffer bound.
     this.startPump()
     await this.drain()
     this.enqueueTruncationMarker()
+    this.enqueueFailure()
     this.startPump()
     await this.drain()
   }
@@ -204,6 +241,15 @@ export class RunLogSession {
       return
     }
     this.pending.push({ record: marker, bytes })
+    this.pendingBytes += bytes
+    this.bufferedBytes += bytes
+  }
+
+  private enqueueFailure(): void {
+    if (!this.failure) return
+
+    const bytes = serializedBytes(this.failure)
+    this.pending.push({ record: this.failure, bytes })
     this.pendingBytes += bytes
     this.bufferedBytes += bytes
   }

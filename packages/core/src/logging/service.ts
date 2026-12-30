@@ -12,7 +12,7 @@ import {
   DEFAULT_MAX_LINES_PER_EXECUTION,
   DEFAULT_MAX_LOG_RECORD_BYTES,
 } from "./limits"
-import { RunLogSession } from "./run-logger"
+import { type RunFailureLine, RunLogSession } from "./run-logger"
 import type {
   LoggedRun,
   LoggerProvider,
@@ -110,6 +110,8 @@ export class LoggingService {
   private readonly redactPaths: readonly string[]
   private readonly redactCensor: JsonValue
   private readonly followers = new Set<LogFollower>()
+  /** What each run is logging through, until it is flushed. */
+  private readonly sessions = new Map<string, RunLogSession>()
 
   constructor(options: LoggingServiceOptions) {
     const config = options.observability ?? {}
@@ -146,7 +148,8 @@ export class LoggingService {
   /** Start the single logger session owned by one worker execution. */
   startExecution(run: LoggedRun): RunLogSession {
     const writer = this.writer
-    return new RunLogSession({
+    const key = `${run.kind}:${run.id}`
+    const session: RunLogSession = new RunLogSession({
       run,
       provider: this.provider,
       capture: writer
@@ -163,7 +166,28 @@ export class LoggingService {
             redactCensor: this.redactCensor,
           }
         : undefined,
+      onClose: () => {
+        if (this.sessions.get(key) === session) this.sessions.delete(key)
+      },
     })
+    this.sessions.set(key, session)
+    return session
+  }
+
+  /**
+   * Write why a run failed as its last line: through the session it still logs in, which its worker
+   * flushes, or on its own when it has none. Resolves once its own line is stored.
+   */
+  async recordFailure(run: LoggedRun, failure: RunFailureLine): Promise<void> {
+    const open = this.sessions.get(`${run.kind}:${run.id}`)
+    if (open) {
+      open.fail(failure)
+      return
+    }
+
+    const session = this.startExecution(run)
+    session.fail(failure)
+    await session.flush()
   }
 
   async read(input: LogsReadInput = {}): Promise<LogsPage> {

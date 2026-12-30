@@ -20,7 +20,7 @@ import { translateActionPhaseError } from "../src/actions/run/normalize"
 import { runAction } from "../src/actions/run/run-action"
 import { ACTION_TIMEOUT_MS, ActionRunSignals } from "../src/actions/run/signals"
 import type { ActionRunContext, PendingActionRun } from "../src/actions/run/types"
-import { attachSixbErrorReporter } from "../src/error-reporting/internal"
+import { attachSixbErrorReporter, flushSixbErrors } from "../src/error-reporting/internal"
 import { bindDurablePrimitiveExecution } from "../src/execution/primitive"
 import {
   defineLanguageModel,
@@ -1091,6 +1091,35 @@ describe("runAction", () => {
         run: { kind: "action", id: "act_log", definitionId: "noteStatus" },
       },
     })
+  })
+
+  test("logs why a run failed after what its phases logged", async () => {
+    const sendInvoice = defineAction("sendInvoice")
+      .params({})
+      .writeback(({ logger }) => {
+        logger.info("Sending")
+        throw new Error("mail refused")
+      })
+    const { host } = createSixb([sendInvoice])
+    await prepareActionRun(host, {
+      id: "act_failed",
+      actionId: "sendInvoice",
+      subject: { kind: "none" },
+      params: {},
+    })
+
+    await executePreparedRun({ host, runId: "act_failed" })
+    await flushSixbErrors(host)
+
+    const { lines } = await host.storage.logs.read({
+      projectId: host.id,
+      run: { kind: "action", id: "act_failed" },
+      limit: 10,
+    })
+    expect(lines.map(({ level, message }) => [level, message])).toEqual([
+      ["info", "Sending"],
+      ["error", "mail refused"],
+    ])
   })
 
   test("hands stored date and timestamp params to handlers as Dates, and null as null", async () => {

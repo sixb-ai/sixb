@@ -94,6 +94,15 @@ function createSixbForSync(sync: SyncDefinition, onError?: SixbErrorHandler) {
   })
 }
 
+async function loggedBy(sixb: Pick<SixbHost, "id" | "storage">, runId: string) {
+  const { lines } = await sixb.storage.logs.read({
+    projectId: sixb.id,
+    run: { kind: "sync", id: runId },
+    limit: 10,
+  })
+  return lines.map(({ message }) => message)
+}
+
 /** Queues a run as dispatch does: the run itself is the work a worker claims. */
 async function queueSyncRun(
   sixb: Pick<SixbHost, "id" | "storage" | "definitions">,
@@ -142,7 +151,8 @@ describe("SyncWorker", () => {
     const dataset = makeDataset("raw.erp.failed-orders")
     const sync = defineSync("sync-failed-orders")
       .from(erpDb)
-      .read(() => {
+      .read((_client, { logger }) => {
+        logger.info("Reading orders")
         throw originalError
       })
       .intoDataset(dataset)
@@ -197,6 +207,7 @@ describe("SyncWorker", () => {
       id: "run-failed",
     })
     if (!failedRun) throw new Error("Expected the failed sync run to be persisted.")
+    expect(await loggedBy(sixb, "run-failed")).toEqual(["Reading orders", "sync source failed"])
     const events = await sixb.events.read({ types: ["sync.run.finished"] })
     expect(events).toHaveLength(1)
     expect(events[0]?.payload).toEqual({

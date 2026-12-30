@@ -257,8 +257,14 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     // and a host on a branch runs only on providers opened on it (see `resolveHostBranch`). First
     // thing, so no provider is used and every report below already knows.
     this.branch = resolveHostBranch(options)
-    const errorReporter = attachSixbErrorReporter(this, options.onError, this.branch)
     this.projectId = options.id ?? "default"
+    this.logging = new LoggingService({
+      projectId: this.projectId,
+      storage: options.storage,
+      logger: options.logger,
+      observability: options.observability?.logs,
+    })
+    const errorReporter = attachSixbErrorReporter(this, options.onError, this.branch, this.logging)
     this.locale = resolveProjectLocale(options.locale)
     this.timeZone = resolveProjectTimeZone(options.timeZone)
     const transportId = this.branch && branchTransportId(this.projectId, this.branch)
@@ -271,12 +277,6 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       outboxUpgrade: () => this.ontologyMaintenance.moveOutboxToEventLog(),
     })
     this.events = this.eventService
-    this.logging = new LoggingService({
-      projectId: this.projectId,
-      storage: options.storage,
-      logger: options.logger,
-      observability: options.observability?.logs,
-    })
     this.storage = options.storage
     this.activity = new ActivityService(this.projectId, this.storage.activity, options.activity)
     this.storageReadiness = new StorageReadiness(this.storage)
