@@ -18,7 +18,7 @@ const limits: ObjectReadExecutionLimits = {
 }
 
 describe("PgObjectStorage selected reader compilation", () => {
-  test("serializes a large compiled scope into one bounded statement parameter", () => {
+  test("binds a large compiled scope once, and its types, whatever its number of roots", () => {
     const scope = compileSelectedObjectReadScope({
       kind: "selected",
       roots: Array.from({ length: 400 }, (_, index) => rootSelection(`root-${index}`)),
@@ -26,10 +26,12 @@ describe("PgObjectStorage selected reader compilation", () => {
     const source = compilePgSelectedObjectReadSource(projectId, scope, Number.MAX_SAFE_INTEGER)
     const statement = compilePgObjectStatement("SELECT ?::text AS terminal", ["value"], source)
 
-    expect(statement.args).toHaveLength(3)
+    // The document, the roots' project, one type named twice by each of four joins, and the value.
+    expect(statement.args).toHaveLength(1 + 1 + 2 * 4 + 1)
     expect(statement.args[0]).toBeString()
     expect(statement.args[1]).toBe(projectId)
-    expect(statement.args[2]).toBe("value")
+    expect(statement.args.slice(2, -1).every((arg) => arg === RootType)).toBe(true)
+    expect(statement.args.at(-1)).toBe("value")
     expect(statement.sql.match(/\$1::text::jsonb/g)).toHaveLength(1)
     expect(highestPlaceholder(statement.sql)).toBe(statement.args.length)
     expect(source.traversalProbe.args.at(-1)).toBe(BigInt(Number.MAX_SAFE_INTEGER) + 1n)

@@ -217,7 +217,7 @@ export function compilePgObjectQuery(
       compiled = { ...compiled, ...source.wrapStatement(rows.sql, rows.args) }
     }
   }
-  const traversal = !options.correlatedTraversal && boundedTraversal(query)
+  const traversal = !options.correlatedTraversal && !source.looksUpByHash && boundedTraversal(query)
   const traversalProbe = traversal ? compileTraversalProbe(projectId, traversal, source) : undefined
   return {
     ...compiled,
@@ -254,6 +254,12 @@ export interface PgObjectQuerySource {
    */
   readonly linksBetweenVisibleObjectsTable?: string
   readonly objectPropertyPermissionsTable?: string
+  /**
+   * Whether traversals and set operations look objects up in hashes built once. The relations of a
+   * selected scope have no statistics, so PostgreSQL expects one row of each and joins them in
+   * nested loops: 300 linked objects compared 13 million rows. Stored tables have indexes instead.
+   */
+  readonly looksUpByHash?: boolean
   /**
    * Where to read one concrete type's objects, when the source can say it more precisely than
    * `objectsTable`: a table and that type's own filter over its `properties`. A statement that
@@ -920,6 +926,26 @@ function compileTraversalRelation(
   const endpoint = incoming ? "source" : "target"
   const endpointType = compileEndpointTypes("selected", linkEndpointObjectTypeIds(traversal))
 
+  // `IS TRUE` keeps each IN a lookup in a hash: a bare one becomes a join again.
+  if (source.looksUpByHash) {
+    return {
+      sql: `FROM ${source.objectsTable} AS selected
+        WHERE selected.project_id = ?
+        ${endpointType.sql}
+        ${endpointPredicate ? `AND (${endpointPredicate})` : ""}
+        AND ((selected.object_type_id, selected.primary_id) IN (
+          SELECT edge.${endpoint}_type_id, edge.${endpoint}_id
+          FROM ${source.linksTable} AS edge
+          WHERE edge.project_id = ?
+            AND edge.link_id = ?
+            AND ((edge.${parent}_type_id, edge.${parent}_id) IN (
+              SELECT input.object_type_id, input.primary_id FROM (${input.sql}) AS input
+            )) IS TRUE
+        )) IS TRUE`,
+      args: [projectId, ...endpointType.args, projectId, traversal.linkId, ...input.args],
+    }
+  }
+
   // The input rows were read through the source and `selected` is too, so both ends of every
   // edge read here are visible.
   return {
@@ -1263,19 +1289,16 @@ function compileSet(
   const identities = compileSetIdentities(op, compiledInputs)
   const order = compileOrder(identityOrderFields())
   const selectedOrder = compileOrder(identityOrderFields(), "selected")
+  const members = compileSetMembers(projectId, identities, ctx.source)
   const sql = `
     SELECT selected.*
-    FROM (${identities.sql}) AS ids
-    JOIN ${ctx.source.objectsTable} AS selected
-      ON selected.project_id = ?
-     AND selected.object_type_id = ids.object_type_id
-     AND selected.primary_id = ids.primary_id
+    ${members.sql}
     ORDER BY ${selectedOrder.sql}
   `
 
   return {
     sql,
-    args: [...identities.args, projectId, ...selectedOrder.args],
+    args: [...members.args, ...selectedOrder.args],
     totalSql: `SELECT COUNT(*)::bigint AS total FROM (${identities.sql}) AS ids`,
     totalArgs: identities.args,
     order,
@@ -1455,7 +1478,7 @@ function compileAggregateTraversal(
   const input = compileAggregateSource(projectId, traversal.input, source)
   const endpoints = linkEndpointObjectTypeIds(traversal)
   const sourceObjectTypeId = endpoints?.length === 1 ? endpoints[0] : undefined
-  if (direction === "incoming" && sourceObjectTypeId !== undefined) {
+  if (!source.looksUpByHash && direction === "incoming" && sourceObjectTypeId !== undefined) {
     // Deduplicate endpoint identities before fetching objects. Bounded arrays let PostgreSQL
     // visit primary keys in groups instead of doing one random B-tree descent per edge.
     // Each array contains at most 1024 IDs; larger traversals can spill their sort/group work.
@@ -1505,17 +1528,13 @@ function compileAggregateSet(
   }
 
   const compiledInputs = inputs.map((input) => compileAggregateSource(projectId, input, source))
-  const identities = compileSetIdentities(op, compiledInputs)
+  const members = compileSetMembers(projectId, compileSetIdentities(op, compiledInputs), source)
   return {
     sql: `
       SELECT selected.project_id, selected.object_type_id, selected.primary_id, selected.properties
-      FROM (${identities.sql}) AS ids
-      JOIN ${source.objectsTable} AS selected
-        ON selected.project_id = ?
-       AND selected.object_type_id = ids.object_type_id
-       AND selected.primary_id = ids.primary_id
+      ${members.sql}
     `,
-    args: [...identities.args, projectId],
+    args: members.args,
   }
 }
 
@@ -1573,6 +1592,35 @@ function compileSetIdentities(
   return {
     sql: identitySqls.join(` ${operator} `),
     args: inputs.flatMap((input) => input.args),
+  }
+}
+
+/** The objects a set operation keeps, as `selected`. Its identities hold each object once. */
+function compileSetMembers(
+  projectId: string,
+  identities: CompiledPredicate,
+  source: PgObjectQuerySource
+): CompiledPredicate {
+  if (source.looksUpByHash) {
+    return {
+      sql: `
+        FROM ${source.objectsTable} AS selected
+        WHERE selected.project_id = ?
+          AND ((selected.object_type_id, selected.primary_id) IN (${identities.sql})) IS TRUE
+      `,
+      args: [projectId, ...identities.args],
+    }
+  }
+
+  return {
+    sql: `
+      FROM (${identities.sql}) AS ids
+      JOIN ${source.objectsTable} AS selected
+        ON selected.project_id = ?
+       AND selected.object_type_id = ids.object_type_id
+       AND selected.primary_id = ids.primary_id
+    `,
+    args: [...identities.args, projectId],
   }
 }
 

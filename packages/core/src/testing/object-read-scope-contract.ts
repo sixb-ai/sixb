@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { JsonValue } from "../json"
-import { executeObjectQuery, type ObjectQuery } from "../objects/query"
+import { executeObjectQuery, type ObjectQuery, type ObjectQueryTraverse } from "../objects/query"
 import { defineObjectType, link, OntologyRegistry, prop } from "../ontology"
 import {
   compileSelectedObjectReadScope,
@@ -81,6 +81,7 @@ const Proposal = defineObjectType({
     link.self("related"),
     link("aPrivate", Product),
     link("zVisible", Product),
+    link("attachments", [LineItem, Product]),
   ],
   search: { defaultText: ["title"] },
 })
@@ -675,6 +676,138 @@ export function runObjectReadScopeContractSuite<TStorage extends Storage>(
       })
     })
 
+    test("follows several roots, cycles and links to several types, each by its own path", async () => {
+      await withHarness(async ({ harness, fixture }) => {
+        const toSecond = linkRow(Proposal.id, "proposal-1", "related", Proposal.id, "proposal-2")
+        await fixture.seed({
+          objects: [
+            object(Proposal.id, "proposal-3", {
+              id: "proposal-3",
+              title: "Hidden title",
+              category: "far",
+            }),
+            object(LineItem.id, "item-far", { id: "item-far", name: "One link too far" }),
+            // Shares its id with the linked product, and nothing links to it.
+            object(LineItem.id, "product-review", { id: "product-review" }),
+          ],
+          links: [
+            toSecond,
+            linkRow(Proposal.id, "proposal-2", "related", Proposal.id, "proposal-1"),
+            linkRow(Proposal.id, "proposal-2", "related", Proposal.id, "proposal-3"),
+            linkRow(Proposal.id, "proposal-2", "attachments", LineItem.id, "item-hidden"),
+            linkRow(Proposal.id, "proposal-2", "attachments", Product.id, "product-review"),
+            linkRow(Proposal.id, "proposal-3", "attachments", LineItem.id, "item-far"),
+          ],
+        })
+
+        // Two roots found, two links from the first proposal, four from the two it links to, and
+        // the two attachments.
+        const facts = 10
+        const reader = createReader(harness.objectReadScopeFactory, cyclicScope(), {
+          ...limits,
+          maxTraversalFacts: facts,
+        })
+        const visible = async () =>
+          (await reader.list({ projectId, orderBy: "primaryId", order: "asc" })).objects.map(
+            (row) => [row.objectTypeId, row.primaryId, row.properties]
+          )
+
+        expect(await visible()).toEqual([
+          [LineItem.id, "item-hidden", { id: "item-hidden" }],
+          [Product.id, "product-1", { internal: "hidden" }],
+          [Product.id, "product-review", { name: "Product outside selected path" }],
+          [
+            Proposal.id,
+            "proposal-1",
+            { id: "proposal-1", title: "Visible proposal", category: "visible" },
+          ],
+          [Proposal.id, "proposal-2", { title: "Hidden proposal", category: "hidden" }],
+          [Proposal.id, "proposal-3", { category: "far" }],
+        ])
+        await expect(
+          createReader(harness.objectReadScopeFactory, cyclicScope(), {
+            ...limits,
+            maxTraversalFacts: facts - 1,
+          }).list({ projectId })
+        ).rejects.toMatchObject({ metric: "traversalFacts", limit: facts - 1 })
+
+        const proposals: ObjectQuery = { kind: "start", objectTypeId: Proposal.id }
+        expect(await reader.countObjects?.({ projectId, query: proposals })).toEqual({ count: 3 })
+        // The third proposal's title is stored, and not selected.
+        expect(
+          await reader.countObjects?.({
+            projectId,
+            query: { kind: "text", input: proposals, query: "hidden", fields: ["title"] },
+          })
+        ).toEqual({ count: 1 })
+        const facets = await reader.facetObjects?.({
+          projectId,
+          query: proposals,
+          facets: [{ propertyId: "title", limit: 10 }],
+        })
+        expect(facets?.facets[0]?.buckets).toHaveLength(2)
+
+        const { links } = await reader.queryLinks({
+          projectId,
+          objectRefs: ["proposal-2", "proposal-3"].map((primaryId) => ({
+            objectTypeId: Proposal.id,
+            primaryId,
+          })),
+          direction: "outgoing",
+          limit: 10,
+        })
+        expect(links.map((row) => row.targetId)).toEqual([
+          "item-hidden",
+          "product-review",
+          "proposal-1",
+          "proposal-3",
+        ])
+
+        // Rows and counts, which providers may read in different ways.
+        const reached = async (
+          traversal: Omit<ObjectQueryTraverse, "kind" | "input">,
+          from: string
+        ) => {
+          const query: ObjectQuery = {
+            kind: "traverse",
+            input: { kind: "start", objectTypeId: from },
+            ...traversal,
+          }
+          const rows = await reader.queryObjects?.({ projectId, query })
+          const ids = (rows?.objects ?? []).map((row) => row.primaryId).sort()
+          expect(await reader.countObjects?.({ projectId, query })).toEqual({ count: ids.length })
+          return ids
+        }
+
+        expect(await reached({ direction: "outgoing", linkId: "related" }, Proposal.id)).toEqual([
+          "proposal-1",
+          "proposal-2",
+          "proposal-3",
+        ])
+        const attachments = { direction: "outgoing", linkId: "attachments" } as const
+        expect(await reached(attachments, Proposal.id)).toEqual(["item-hidden", "product-review"])
+        expect(
+          await reached({ ...attachments, endpointObjectTypeIds: [Product.id] }, Proposal.id)
+        ).toEqual(["product-review"])
+
+        const fromProposals = { direction: "incoming", sourceObjectTypeId: Proposal.id } as const
+        expect(await reached({ ...fromProposals, linkId: "related" }, Proposal.id)).toEqual([
+          "proposal-1",
+          "proposal-2",
+        ])
+        expect(await reached({ ...fromProposals, linkId: "attachments" }, LineItem.id)).toEqual([
+          "proposal-2",
+        ])
+        expect(await reached({ ...fromProposals, linkId: "attachments" }, Proposal.id)).toEqual([])
+
+        await fixture.commit([{ id: "unlink-second", kind: "link.delete", ref: toSecond.ref }])
+        expect((await visible()).map(([, primaryId]) => primaryId)).toEqual([
+          "product-1",
+          "proposal-1",
+        ])
+      })
+    })
+
     test("enforces facet, traversal, and complete batch-output budgets independently", async () => {
       await withHarness(async ({ harness }) => {
         const traversalBound = createReader(harness.objectReadScopeFactory, proposalScope(), {
@@ -812,6 +945,63 @@ function proposalScope(): SelectedObjectReadScope {
             },
           ],
         },
+      },
+    ],
+  }
+}
+
+/**
+ * A proposal, the proposals it links to with their attachments, and the proposals those link to;
+ * beside it a product, and an item that does not exist, though a proposal has its id.
+ */
+function cyclicScope(): SelectedObjectReadScope {
+  const link = (linkId: string, targetObjectTypeIds: readonly string[]) => [
+    { sourceObjectTypeId: Proposal.id, linkId, targetObjectTypeIds, propertyIds: [] },
+  ]
+
+  return {
+    kind: "selected",
+    roots: [
+      {
+        anchor: { objectTypeId: Proposal.id, primaryId: "proposal-1" },
+        node: {
+          objects: [{ objectTypeId: Proposal.id, propertyIds: ["id"] }],
+          links: [
+            {
+              definitions: link("related", [Proposal.id]),
+              target: {
+                objects: [{ objectTypeId: Proposal.id, propertyIds: ["title"] }],
+                links: [
+                  {
+                    definitions: link("related", [Proposal.id]),
+                    target: {
+                      objects: [{ objectTypeId: Proposal.id, propertyIds: ["category"] }],
+                      links: [],
+                    },
+                  },
+                  {
+                    definitions: link("attachments", [LineItem.id, Product.id]),
+                    target: {
+                      objects: [
+                        { objectTypeId: LineItem.id, propertyIds: ["id"] },
+                        { objectTypeId: Product.id, propertyIds: ["name"] },
+                      ],
+                      links: [],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      {
+        anchor: { objectTypeId: Product.id, primaryId: "product-1" },
+        node: { objects: [{ objectTypeId: Product.id, propertyIds: ["internal"] }], links: [] },
+      },
+      {
+        anchor: { objectTypeId: LineItem.id, primaryId: "proposal-2" },
+        node: { objects: [{ objectTypeId: LineItem.id, propertyIds: ["id"] }], links: [] },
       },
     ],
   }

@@ -21,8 +21,10 @@ export interface PgSelectedObjectReadSource extends PgObjectQuerySource {
  * Prepare one immutable selected scope as live, path-sensitive PostgreSQL relations.
  *
  * The complete compiled scope is serialized once. Every statement receives that one JSONB
- * document and the bound project id, keeping the parameter count constant as selections grow.
- * Group property grants after resolving paths so redaction reads only each object's own grants.
+ * document and the bound project id, plus the types its objects can have: the parameter count grows
+ * with those types, never with the selection.
+ * Group property grants after resolving paths, so redaction reads only the grants of each object
+ * and each link. Link grants are materialized: inlined, an expansion resolves them for every parent.
  */
 export function compilePgSelectedObjectReadSource(
   projectId: string,
@@ -34,10 +36,11 @@ export function compilePgSelectedObjectReadSource(
     objects: scope.objects,
     steps: scope.steps,
   })
-  const relations = compileSelectedReadScopeCte(scopeJson, projectId)
+  const relations = compileSelectedReadScopeCte(scopeJson, projectId, scopeObjectTypes(scope))
   const source: PgSelectedObjectReadSource = {
     ...scopedQuerySource(() => relations),
     objectPropertyPermissionsTable: "_sixb_scope_object_permissions",
+    looksUpByHash: true,
     traversalProbe: { sql: "", args: [] },
   }
 
@@ -273,7 +276,104 @@ function compileConditionalReadScopeRelations(
   ]
 }
 
-function compileSelectedReadScopeCte(scopeJson: string, projectId: string): CompiledReadScopeCte {
+interface ScopeObjectTypes {
+  readonly roots: readonly string[]
+  /** Every type an object of the scope can have: its roots' and its links' targets'. */
+  readonly all: readonly string[]
+}
+
+function scopeObjectTypes(scope: CompiledSelectedObjectReadScope): ScopeObjectTypes {
+  const roots = new Set(scope.roots.map((root) => root.objectTypeId))
+  const targets = scope.steps.map((step) => step.targetObjectTypeId)
+
+  return { roots: [...roots], all: [...new Set([...roots, ...targets])] }
+}
+
+/** The SQL of the key an object is read by, over the relations before it in the FROM clause. */
+interface ObjectKey {
+  readonly projectId: { readonly sql: string; readonly args: readonly unknown[] }
+  readonly objectTypeId: string
+  readonly primaryId: string
+}
+
+/**
+ * The object at a key whose type is only known as the query runs, for a LATERAL join: one branch
+ * per type it can have, each naming that type.
+ *
+ * `objects` is partitioned by type. Joined on the key alone, PostgreSQL plans and locks every
+ * partition with its indexes: on 80 types, 57 ms and 1,454 locks for one read by id, and a few
+ * dozen reads at once filled the server's lock table. A branch reads one partition, and only for
+ * the rows of its type. A list of the types on the join plans as little, but PostgreSQL goes
+ * through the whole list again for every row.
+ *
+ * A key has one object. Without the LIMIT, PostgreSQL expects one from each branch and picks its
+ * joins for that many: 31 types and 9,000 objects read slower than with every partition planned.
+ *
+ * `columns` is `project_id` where the object only has to exist: the primary key answers that alone.
+ * With every column, on a table without statistics yet, PostgreSQL took a smaller index and read
+ * all the objects of the type for each key.
+ *
+ * `types` must hold each type once and every type the key can have, or its objects do not come
+ * back. A type it holds for nothing widens nothing: each branch matches the whole key.
+ */
+function objectAtKey(
+  types: readonly string[],
+  key: ObjectKey,
+  columns: "project_id" | "*"
+): CompiledReadScopeCte {
+  // A scope without roots has no type. No object has the empty one, so naming it opens the default
+  // partition alone, where `WHERE false` would open them all.
+  const named = types.length > 0 ? types : [""]
+
+  const branch = `
+    SELECT typed.${columns}
+    FROM objects AS typed
+    WHERE typed.project_id = ${key.projectId.sql}
+      AND typed.object_type_id = ?::text
+      AND typed.primary_id = ${key.primaryId}
+      AND ${key.objectTypeId} = ?::text
+  `
+  return {
+    sql: `${named.map(() => branch).join(" UNION ALL ")} LIMIT 1`,
+    args: named.flatMap((type) => [...key.projectId.args, type, type]),
+  }
+}
+
+function compileSelectedReadScopeCte(
+  scopeJson: string,
+  projectId: string,
+  types: ScopeObjectTypes
+): CompiledReadScopeCte {
+  const anchor = objectAtKey(
+    types.roots,
+    {
+      projectId: { sql: "?", args: [projectId] },
+      objectTypeId: "root.object_type_id",
+      primaryId: "root.primary_id",
+    },
+    "project_id"
+  )
+  // Every type of the scope, not the targets' alone: a scope without links has none, and joining
+  // nothing would still open every partition.
+  const target = objectAtKey(
+    types.all,
+    {
+      projectId: { sql: "edge.project_id", args: [] },
+      objectTypeId: "edge.target_type_id",
+      primaryId: "edge.target_id",
+    },
+    "project_id"
+  )
+  const stored = objectAtKey(
+    types.all,
+    {
+      projectId: { sql: "grants.project_id", args: [] },
+      objectTypeId: "grants.object_type_id",
+      primaryId: "grants.primary_id",
+    },
+    "*"
+  )
+
   return {
     sql: `
       WITH RECURSIVE
@@ -293,10 +393,7 @@ function compileSelectedReadScopeCte(scopeJson: string, projectId: string): Comp
       _sixb_scope_root_facts(project_id, root_id, node_id, object_type_id, primary_id) AS (
         SELECT anchor.project_id, root.root_id, root.node_id, root.object_type_id, root.primary_id
         FROM _sixb_scope_roots AS root
-        JOIN objects AS anchor
-          ON anchor.project_id = ?
-         AND anchor.object_type_id = root.object_type_id
-         AND anchor.primary_id = root.primary_id
+        CROSS JOIN LATERAL (${anchor.sql}) AS anchor
       ),
       _sixb_scope_object_selections(node_id, object_type_id, property_ids) AS (
         SELECT
@@ -344,10 +441,7 @@ function compileSelectedReadScopeCte(scopeJson: string, projectId: string): Comp
          AND edge.source_id = parent.primary_id
          AND edge.link_id = selection.link_id
          AND edge.target_type_id = selection.target_object_type_id
-        JOIN objects AS target
-          ON target.project_id = edge.project_id
-         AND target.object_type_id = edge.target_type_id
-         AND target.primary_id = edge.target_id
+        CROSS JOIN LATERAL (${target.sql}) AS target
       ),
       _sixb_scope_object_permissions(project_id, object_type_id, primary_id, property_id) AS (
         SELECT DISTINCT
@@ -385,7 +479,7 @@ function compileSelectedReadScopeCte(scopeJson: string, projectId: string): Comp
           ), '{}'::jsonb) AS properties,
           stored.created_at, stored.updated_at, stored.version, stored.last_commit_id
         FROM _sixb_scope_object_grants AS grants
-        JOIN objects AS stored
+        JOIN LATERAL (${stored.sql}) AS stored
           ON stored.project_id = grants.project_id
          AND stored.object_type_id = grants.object_type_id
          AND stored.primary_id = grants.primary_id
@@ -423,48 +517,28 @@ function compileSelectedReadScopeCte(scopeJson: string, projectId: string): Comp
          AND edge.source_id = parent.primary_id
          AND edge.link_id = selection.link_id
          AND edge.target_type_id = selection.target_object_type_id
-        JOIN objects AS target
-          ON target.project_id = edge.project_id
-         AND target.object_type_id = edge.target_type_id
-         AND target.primary_id = edge.target_id
+        CROSS JOIN LATERAL (${target.sql}) AS target
       ),
-      _sixb_scope_link_permissions(
-        project_id,
-        source_type_id,
-        source_id,
-        link_id,
-        target_type_id,
-        target_id,
-        property_id
-      ) AS (
-        SELECT DISTINCT
+      _sixb_scope_link_grants AS MATERIALIZED (
+        SELECT
           reached.project_id,
           reached.source_type_id,
           reached.source_id,
           reached.link_id,
           reached.target_type_id,
           reached.target_id,
-          selected_property.value
+          array_agg(DISTINCT selected_property.value)
+            FILTER (WHERE selected_property.value IS NOT NULL) AS property_ids
         FROM _sixb_scope_reached_links AS reached
-        CROSS JOIN LATERAL jsonb_array_elements_text(reached.property_ids)
-          AS selected_property(value)
-      ),
-      _sixb_scope_link_ids(
-        project_id,
-        source_type_id,
-        source_id,
-        link_id,
-        target_type_id,
-        target_id
-      ) AS (
-        SELECT DISTINCT
-          project_id,
-          source_type_id,
-          source_id,
-          link_id,
-          target_type_id,
-          target_id
-        FROM _sixb_scope_reached_links
+        LEFT JOIN LATERAL jsonb_array_elements_text(reached.property_ids)
+          AS selected_property(value) ON true
+        GROUP BY
+          reached.project_id,
+          reached.source_type_id,
+          reached.source_id,
+          reached.link_id,
+          reached.target_type_id,
+          reached.target_id
       ),
       _sixb_scope_links AS (
         SELECT
@@ -474,37 +548,25 @@ function compileSelectedReadScopeCte(scopeJson: string, projectId: string): Comp
           stored.link_id,
           stored.target_type_id,
           stored.target_id,
-          CASE
-            WHEN stored.properties IS NULL THEN NULL
-            ELSE NULLIF(
-              (
-                SELECT jsonb_object_agg(property.key, property.value)
-                FROM jsonb_each(stored.properties) AS property(key, value)
-                JOIN _sixb_scope_link_permissions AS permission
-                  ON permission.project_id = stored.project_id
-                 AND permission.source_type_id = stored.source_type_id
-                 AND permission.source_id = stored.source_id
-                 AND permission.link_id = stored.link_id
-                 AND permission.target_type_id = stored.target_type_id
-                 AND permission.target_id = stored.target_id
-                 AND permission.property_id = property.key
-              ),
-              '{}'::jsonb
-            )
-          END AS properties,
+          (
+            SELECT jsonb_object_agg(property.key, property.value)
+            FROM jsonb_each(stored.properties) AS property(key, value)
+            WHERE property.key = ANY(grants.property_ids)
+          ) AS properties,
           stored.created_at,
           stored.updated_at,
           stored.last_commit_id
-        FROM links AS stored
-        JOIN _sixb_scope_link_ids AS visible
-          ON visible.project_id = stored.project_id
-         AND visible.source_type_id = stored.source_type_id
-         AND visible.source_id = stored.source_id
-         AND visible.link_id = stored.link_id
-         AND visible.target_type_id = stored.target_type_id
-         AND visible.target_id = stored.target_id
+        FROM _sixb_scope_link_grants AS grants
+        JOIN links AS stored
+          ON stored.project_id = grants.project_id
+         AND stored.source_type_id = grants.source_type_id
+         AND stored.source_id = grants.source_id
+         AND stored.link_id = grants.link_id
+         AND stored.target_type_id = grants.target_type_id
+         AND stored.target_id = grants.target_id
       )
     `,
-    args: [scopeJson, projectId],
+    // In the order they appear: the recursive step's targets, the objects, the reached links'.
+    args: [scopeJson, ...anchor.args, ...target.args, ...stored.args, ...target.args],
   }
 }
