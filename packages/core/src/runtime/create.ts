@@ -110,7 +110,7 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   /**
    * Where the project's code lives, such as `{ repository: "acme/operations" }`: production follows
    * its git branches there. It says when a push is not deployed yet, and drops a deleted branch's
-   * copies.
+   * copies. A private repository takes an `auth`, such as `githubApp(...)`.
    */
   source?: ProjectSource
   projectRoot?: string

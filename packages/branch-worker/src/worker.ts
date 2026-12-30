@@ -70,7 +70,7 @@ export class BranchWorker extends Worker {
 
     this.branches = host.storage.hostedBranches as HostedBranchStorage
     this.copies = new BranchCopyWorker(host, options.concurrency)
-    this.mirror = host.source ? new BranchMirror(host, this.branches) : null
+    this.mirror = host.source ? new BranchMirror(host, host.source, this.branches) : null
   }
 
   override async start(): Promise<void> {

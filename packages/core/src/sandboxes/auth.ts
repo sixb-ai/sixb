@@ -59,3 +59,13 @@ export interface SandboxSourceAuth {
   /** A thrown error is reported to onError: it and its causes must never contain a credential. */
   authorize(input: SandboxSourceAuthInput): Promise<SandboxSourceCredentials>
 }
+
+/**
+ * Its `authorize` alone, bound: what the project does to its own object later changes nothing here.
+ * `refuse` says what to fix when there is none.
+ */
+export function captureSourceAuth(auth: unknown, refuse: () => Error): SandboxSourceAuth {
+  const { authorize } = (auth ?? {}) as Partial<SandboxSourceAuth>
+  if (typeof authorize !== "function") throw refuse()
+  return Object.freeze({ authorize: authorize.bind(auth) })
+}

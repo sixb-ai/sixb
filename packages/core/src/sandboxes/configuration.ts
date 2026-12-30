@@ -4,7 +4,7 @@ import { assertValidSchema } from "../ontology/validation/definition"
 import type { Sixb } from "../runtime/sixb"
 import type { InferParams, ParamsConfig } from "../shared/params/types"
 import { coerceParamsToTyped, normalizeParams } from "../shared/params/validation"
-import type { SandboxSourceAuth } from "./auth"
+import { captureSourceAuth, type SandboxSourceAuth } from "./auth"
 import { SandboxError } from "./errors"
 import type { SandboxNetworkPolicy } from "./sandbox"
 
@@ -74,9 +74,8 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
       throw new SandboxError("[Sixb] Unknown sandbox configuration field.")
     }
   }
-  if (config.auth !== undefined && typeof config.auth?.authorize !== "function") {
-    throw new SandboxError("[Sixb] sandboxes.auth requires an authorize function.")
-  }
+  const auth =
+    config.auth === undefined ? undefined : captureSourceAuth(config.auth, sandboxAuthInvalid)
   if (config.params !== undefined && config.resolve === undefined) {
     throw new SandboxError("[Sixb] Sandbox params require a resolve function.")
   }
@@ -117,11 +116,10 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
   // Capture the function too: later mutation of application config must not change this host.
   // Erase inference only after capturing its schema; every invocation validates and coerces below.
   const resolve = config.resolve as SandboxConfig["resolve"]
-  const authorize = config.auth?.authorize.bind(config.auth)
   deepFreeze(params)
   return Object.freeze({
     params,
-    ...(authorize ? { auth: Object.freeze({ authorize }) } : {}),
+    ...(auth ? { auth } : {}),
     resolve: async ({ params: input, sixb }: SandboxResolveContext) => {
       const binding = normalizeParams(ontology.getValueTypesById(), params, input, {
         kind: "sandbox",
@@ -139,6 +137,9 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
     },
   })
 }
+
+export const sandboxAuthInvalid = () =>
+  new SandboxError("[Sixb] sandboxes.auth requires an authorize function.")
 
 /** What the credential rule reads: the provider's capability and one recipe's source. */
 interface SandboxCredentialRuleInput {

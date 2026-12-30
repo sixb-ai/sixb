@@ -1,15 +1,14 @@
 import type { ParamsConfig } from "../shared/params/types"
-import { type SandboxConfig, staticSandboxRecipe } from "./configuration"
+import { captureSourceAuth } from "./auth"
+import { sandboxAuthInvalid, type SandboxConfig, staticSandboxRecipe } from "./configuration"
 import { SandboxError } from "./errors"
 
 /** Extract only the common recipe; provider credentials and infrastructure stay on the factory. */
 export function sandboxConfig<TParams extends ParamsConfig>(
   options: SandboxConfig<TParams>
 ): SandboxConfig<TParams> {
-  if (options.auth !== undefined && typeof options.auth?.authorize !== "function") {
-    throw new SandboxError("[Sixb] sandboxes.auth requires an authorize function.")
-  }
-  const authorize = options.auth?.authorize.bind(options.auth)
+  const auth =
+    options.auth === undefined ? undefined : captureSourceAuth(options.auth, sandboxAuthInvalid)
   if (options.params !== undefined && options.resolve === undefined) {
     throw new SandboxError("[Sixb] Sandbox params require a resolve function.")
   }
@@ -24,7 +23,7 @@ export function sandboxConfig<TParams extends ParamsConfig>(
   }
   const environment = staticSandboxRecipe(options)
   return Object.freeze({
-    ...(authorize ? { auth: Object.freeze({ authorize }) } : {}),
+    ...(auth ? { auth } : {}),
     ...environment,
     ...(options.params === undefined ? {} : { params: structuredClone(options.params) }),
     ...(options.resolve === undefined ? {} : { resolve: options.resolve }),

@@ -6,7 +6,11 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
-import type { SandboxSourceAuthInput } from "@sixb/core/sandboxes"
+import type {
+  SandboxFactory,
+  SandboxSourceAuth,
+  SandboxSourceAuthInput,
+} from "@sixb/core/sandboxes"
 import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import { BranchMirror, gitCredentialEnv } from "../src/mirror"
 import { gitRepository } from "./helpers/git"
@@ -22,8 +26,10 @@ afterEach(async () => {
 
 async function setup(
   options: {
-    /** Hears of each credential asked for, and throws to refuse one. */
+    /** The source's `auth`: what it is asked, and it throws to refuse. */
     readonly authorized?: (input: SandboxSourceAuthInput) => void
+    /** The agents' sandboxes, whose access is their own. */
+    readonly sandboxes?: SandboxFactory
     /** The repository production names, when not the one on disk. */
     readonly source?: string
   } = {}
@@ -32,39 +38,22 @@ async function setup(
   cleanups.push(() => repository.remove())
 
   const storage = new InMemoryStorage()
+  const { authorized } = options
   const host = new SixbHost({
     id: projectId,
     ontology: [],
-    source: { repository: options.source ?? repository.path },
-    ...(options.authorized
-      ? {
-          sandboxes: {
-            supportsRequestCredentials: true,
-            configuration: {
-              auth: {
-                authorize: async (input: SandboxSourceAuthInput) => {
-                  options.authorized?.(input)
-                  return {
-                    requests: [],
-                    expiresAt: new Date(Date.now() + 60 * 60_000),
-                    revoke: async () => {},
-                  }
-                },
-              },
-            },
-            create: async () => {
-              throw new Error("No sandbox here.")
-            },
-          },
-        }
-      : {}),
+    source: {
+      repository: options.source ?? repository.path,
+      ...(authorized ? { auth: sourceAuth(authorized) } : {}),
+    },
+    ...(options.sandboxes ? { sandboxes: options.sandboxes } : {}),
     storage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
   const branches = storage.hostedBranches
-  const mirror = new BranchMirror(host, branches)
+  const mirror = new BranchMirror(host, host.source!, branches)
   cleanups.push(() => mirror.close())
   const check = () => mirror.check(new AbortController().signal)
   const row = (name: string) => branches.get({ projectId, name })
@@ -122,10 +111,7 @@ describe("the read of the remote", () => {
 
     const moved = await gitRepository()
     cleanups.push(() => moved.remove())
-    const mirror = new BranchMirror(
-      Object.create(host, { source: { value: { repository: moved.path } } }),
-      branches
-    )
+    const mirror = new BranchMirror(host, { repository: moved.path }, branches)
     const checkMoved = () => mirror.check(new AbortController().signal)
     await checkMoved()
     expect((await copy())?.wanted).toBe("kept")
@@ -184,67 +170,54 @@ describe("the read of the remote", () => {
     expect(said.mock.calls).toEqual([
       [
         expect.stringMatching(
-          /^\[SixbBranchWorker\] Could not read the branches of \/no\/such\/repository\.git, so none ends with its remote branch: git ls-remote failed: .+\. A private repository needs the sandbox factory's `auth`, such as `githubApp\(\.\.\.\)`\.$/s
+          /^\[SixbBranchWorker\] Could not read the branches of \/no\/such\/repository\.git, so none ends with its remote branch: git ls-remote failed: .+\. A private repository needs `source\.auth`, such as `githubApp\(\.\.\.\)`\.$/s
         ),
       ],
     ])
     expect((await copy())?.wanted).toBe("kept")
   })
 
-  // An OAuth source reads with the connection it names, as an agent's workspace does: without the
-  // resolver, or without a person to read as, `githubOAuth` failed every read. Guard check: drop
-  // `connectionToken` from `authorizeSourceRead` (`source-auth.ts`), or `requestedBy` from the
-  // mirror's `authorize`.
-  test("reads as a branch's creator, through the connections an OAuth source names", async () => {
+  // The project's own access, whoever made the branches: nobody asks for this read. Guard check:
+  // pass `requestedBy` in the mirror's `authorize`.
+  test("asks the source's auth to read the repository, for no person", async () => {
     const inputs: SandboxSourceAuthInput[] = []
-    const { repository, check, open } = await setup({ authorized: (input) => inputs.push(input) })
-    await repository.branch("feature/a")
-    await open("feature/a")
-
-    await check()
-
-    expect(inputs).toHaveLength(1)
-    expect(typeof inputs[0]?.connectionToken).toBe("function")
-    expect(inputs[0]?.requestedBy).toEqual({ type: "user", id: "usr_ada" })
-  })
-
-  // A service account connects no account of its own: `githubOAuth` has none to read with. Guard
-  // check: drop the types from `rank` in `readersOf`.
-  test("reads as a person rather than as the service account that deploys previews", async () => {
-    const inputs: SandboxSourceAuthInput[] = []
-    const { repository, check, open } = await setup({
+    const { repository, check, row, open } = await setup({
       authorized: (input) => inputs.push(input),
     })
     await repository.branch("feature/a")
-    await repository.branch("feature/b")
-    await open("feature/a", { type: "serviceAccount", id: "svc_ci" })
-    await open("feature/b")
+    await open("feature/a")
 
     await check()
 
-    expect(inputs[0]?.requestedBy).toEqual({ type: "user", id: "usr_ada" })
+    expect(inputs).toEqual([
+      {
+        source: { type: "git", url: repository.path, access: "read" },
+        signal: expect.any(AbortSignal),
+      },
+    ])
+    expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
   })
 
-  // One person's account must not keep everyone's branches from ending. Guard check: read as the
-  // first of `readersOf` alone in `headsFor`.
-  test("reads as someone else when a creator's account no longer can", async () => {
-    const askedAs: string[] = []
+  // What agents may reach is theirs. Guard check: read with `host.sandboxDefinition.auth` in the
+  // mirror's `authorize`.
+  test("never asks the agents' sandbox auth", async () => {
+    let asked = 0
     const { repository, check, row, open } = await setup({
-      authorized: ({ requestedBy }) => {
-        askedAs.push(requestedBy!.id)
-        if (requestedBy!.id === "usr_ada") throw new Error("Ada disconnected GitHub.")
+      sandboxes: {
+        supportsRequestCredentials: true,
+        configuration: { auth: sourceAuth(() => (asked += 1)) },
+        create: async () => {
+          throw new Error("No sandbox here.")
+        },
       },
     })
-    await repository.branch("feature/b")
+    await repository.branch("feature/a")
     await open("feature/a")
-    await open("feature/b", { type: "user", id: "usr_bo" })
 
     await check()
-    expect((await row("feature/b"))?.remoteCommit).toBe(await repository.head("feature/b"))
 
-    // The one who could is asked first from then on.
-    await check()
-    expect(askedAs).toEqual(["usr_ada", "usr_bo"])
+    expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
+    expect(asked).toBe(0)
   })
 
   // Guard check: authorize on every check in `authorize`.
@@ -277,6 +250,19 @@ test("hands each source credential to git for its origin, through its environmen
     GIT_CONFIG_VALUE_0: "Authorization: Basic dG9rZW4=",
   })
 })
+
+function sourceAuth(authorized: (input: SandboxSourceAuthInput) => void): SandboxSourceAuth {
+  return {
+    async authorize(input) {
+      authorized(input)
+      return {
+        requests: [],
+        expiresAt: new Date(Date.now() + 60 * 60_000),
+        revoke: async () => {},
+      }
+    },
+  }
+}
 
 const AT = new Date("2026-11-24T12:00:00.000Z")
 
