@@ -72,6 +72,16 @@ export const prepareCampaigns = definePipeline("prepare-campaigns")
 
 One run of a pipeline runs at a time: a new run waits for the one in progress, and triggers that arrive meanwhile join it. The run that waited reads the newest version of its inputs when it starts, so the output ends up to date. A step that never returns therefore keeps the later runs waiting until its worker restarts: steps have no timeout of their own, so give one to the calls they make, such as `fetch(url, { signal: AbortSignal.timeout(60_000) })`. Different pipelines run side by side.
 
+## Cancel a run
+
+Cancel a queued or running run from the [Console](../apps/overview.md#console), with
+`POST /api/pipeline-runs/:runId/cancel`, or with `sixb.pipelines.runs.cancel(runId)`. It takes
+`can.run` on the pipeline.
+
+The step under way writes nothing, and the steps after it do not run. Steps that are done keep what
+they wrote. A step that is already saving its rows can no longer be cancelled, and the API answers 409.
+A cancelled run counts as having read its inputs, so the pipeline waits for its next trigger.
+
 ## TypeScript steps
 
 Use `.run()` instead of `.sql()` when a transform needs your own code or a library.
