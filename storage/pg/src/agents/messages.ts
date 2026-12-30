@@ -14,6 +14,7 @@ import {
   type ListAgentMessagesResult,
   type ListAgentThreadIdsByArtifactContextInput,
 } from "@sixb/core/storage"
+import { jsonbText } from "../jsonb"
 import type { SQLClient, SqlParameter } from "../pg-client"
 import { isUniqueViolation } from "../storage-errors"
 import type { PgStoreClient } from "../transactions"
@@ -88,7 +89,7 @@ export class PgAgentMessageStore implements AgentMessageStore {
             ${input.authorPrincipal?.type ?? null},
             ${input.authorPrincipal?.id ?? null},
             ${Number(seqRow.next)},
-            ${JSON.stringify(input.parts)}::text::jsonb,
+            ${jsonbText(input.parts)}::text::jsonb,
             ${input.metadata === undefined ? null : JSON.stringify(input.metadata)}::text::jsonb,
             ${AGENT_MESSAGE_CONTENT_VERSION},
             ${createdAt},

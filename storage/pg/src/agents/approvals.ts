@@ -26,6 +26,7 @@ import {
   type StopAgentApprovalsInput,
   type StopAgentApprovalsResult,
 } from "@sixb/core/storage"
+import { jsonbText } from "../jsonb"
 import type { SQLClient } from "../pg-client"
 import { type PgStoreClient, runPgTransaction } from "../transactions"
 import { type AgentRunRow, rowToRunRecord } from "./rows"
@@ -129,7 +130,7 @@ export class PgAgentApprovalStore implements AgentApprovalStore {
   }): Promise<AgentApprovalRecord> {
     const [row] = await this.sql<AgentApprovalRow[]>`
       UPDATE agent_approvals
-      SET outcome = ${JSON.stringify(input.outcome)}::text::jsonb
+      SET outcome = ${jsonbText(input.outcome)}::text::jsonb
       WHERE project_id = ${input.projectId} AND id = ${input.id}
         AND status = 'approved' AND outcome IS NULL
       RETURNING *

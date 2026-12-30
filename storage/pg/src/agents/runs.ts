@@ -36,6 +36,7 @@ import {
   type StartAgentRunInput,
   type SubagentRunRecord,
 } from "@sixb/core/storage"
+import { jsonbText, replaceUnstorable } from "../jsonb"
 import { renewPgLease } from "../lease-renewal"
 import type { SQLClient, SqlParameter } from "../pg-client"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "../run-list-query"
@@ -233,7 +234,7 @@ export class PgAgentRunStore implements AgentRunStore {
             ${input.projectId}, ${input.trigger.id}, ${input.thread.id}, ${input.id}, ${"user"},
             (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_messages
               WHERE project_id = ${input.projectId} AND thread_id = ${input.thread.id}),
-            ${JSON.stringify(input.trigger.parts)}::text::jsonb,
+            ${jsonbText(input.trigger.parts)}::text::jsonb,
             ${input.trigger.metadata === undefined ? null : JSON.stringify(input.trigger.metadata)}::text::jsonb,
             ${AGENT_MESSAGE_CONTENT_VERSION}, ${createdAt}
           )
@@ -296,7 +297,7 @@ export class PgAgentRunStore implements AgentRunStore {
         UPDATE agent_runs
         SET
           status = ${input.status},
-          error = ${input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
+          error = ${input.error === undefined ? null : replaceUnstorable(serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES))}::text::jsonb,
           completed_at = ${completedAt}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
@@ -382,7 +383,7 @@ export class PgAgentRunStore implements AgentRunStore {
     const errorValue =
       input.status === "succeeded" || input.error === undefined
         ? null
-        : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)
+        : replaceUnstorable(serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES))
 
     return runConversationTransaction(this.sql, async (tx) => {
       const run = await this.lockRunning(tx, input.projectId, input.id)
@@ -412,7 +413,7 @@ export class PgAgentRunStore implements AgentRunStore {
           finish_reason = ${input.finishReason ?? null},
           error = ${errorValue}::text::jsonb,
           diagnostics = ${input.diagnostics === undefined ? null : JSON.stringify(input.diagnostics)}::text::jsonb,
-          result = ${input.status === "succeeded" && input.result !== undefined ? JSON.stringify(input.result) : null}::text::jsonb,
+          result = ${input.status === "succeeded" && input.result !== undefined ? jsonbText(input.result) : null}::text::jsonb,
           execution_token = ${null},
           execution_lease_expires_at = ${null},
           completed_at = ${completedAt}
