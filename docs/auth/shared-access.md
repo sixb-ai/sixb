@@ -117,7 +117,7 @@ Guests together write at most 200 of an artifact's 1,000 comments, so members al
 
 ## Know who used a link
 
-A link's recipient has no account, so an action they run has no [`requestedBy`](../actions/overview.md#know-who-requested-the-run). It still receives the [`client`](../actions/overview.md#know-where-the-request-came-from) the request came from: its IP address and user agent. Store them on an object when you need a record, such as the audit trail of a signature.
+A link's recipient has no account, so an action they run has no [`user`](../actions/overview.md#know-who-requested-the-run). It still receives the [`client`](../actions/overview.md#know-where-the-request-came-from) the request came from: its IP address and user agent. Store them on an object when you need a record, such as the audit trail of a signature.
 
 ## Revoke access
 

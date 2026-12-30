@@ -137,6 +137,7 @@ export function createBasePhaseContext(input: {
       input.runtime.sixb.objects.getValueTypesById()
     ),
     subject: run.subject,
+    user: input.runtime.user,
     requestedBy: input.runtime.requestedBy,
     client: input.runtime.client,
   }

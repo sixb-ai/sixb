@@ -195,8 +195,40 @@ Add your own items to the user menu with `UserMenu.Item`; they appear below the 
 </UserMenu>
 ```
 
-Read the signed-in user with `useCurrentUser()`, which returns `null` when nobody is signed in or
-authentication is off. `useSignOut()` returns a function that signs the user out.
+## Know who is signed in
+
+`useCurrentUser()` returns the signed-in user, or `null` when nobody is signed in or authentication
+is off: their `id`, `email`, `displayName`, `avatarUrl` and `groupIds`. It is the `user` an
+[action's handlers receive](../actions/overview.md#know-who-requested-the-run), so write a rule once,
+and use it in both:
+
+```ts
+// lib/tickets.ts
+import type { CurrentUser, GroupRef, UserRef } from "@sixb/core"
+import { managers } from "../security/groups/managers"
+
+interface TicketAccess {
+  readonly assignee?: UserRef | null
+  readonly team?: GroupRef | null
+}
+
+export function mayClose(user: CurrentUser | null, ticket: TicketAccess) {
+  if (!user) return false
+
+  return user.is(ticket.assignee) || user.inGroup(ticket.team) || user.inGroup(managers)
+}
+```
+
+```tsx
+const user = useCurrentUser()
+
+{mayClose(user, ticket.properties) && <Button onClick={close}>Close</Button>}
+```
+
+Hiding the button protects nothing by itself: call `mayClose(user, target.properties)` in the
+action's `.validate()` too.
+
+`useSignOut()` returns a function that signs the user out.
 
 ## Settings
 

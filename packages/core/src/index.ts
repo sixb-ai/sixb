@@ -463,6 +463,7 @@ export type {
 
 export type { UserStatus } from "./storage"
 export type {
+  CurrentUser,
   ListUsersInput,
   UserGroup,
   UserLookup,

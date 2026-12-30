@@ -11,6 +11,7 @@ import type { LoggingService } from "../../logging/service"
 import type { SixbDefinitions } from "../../runtime/definitions"
 import type { ActionRunStorage, Storage } from "../../storage"
 import type { ExecutionRecord } from "../../storage/executions"
+import type { CurrentUser } from "../../users/current-user"
 import { runAction } from "./run-action"
 import { ActionRunSignals } from "./signals"
 import type {
@@ -36,6 +37,8 @@ export interface ExecuteActionRunInput {
   /** Cancels the run before its irreversible boundary. */
   readonly signal?: AbortSignal
   readonly readSubjectAsRequester?: ReadSubjectAsRequester
+  /** The person who requested the run, as the requester's own authority shows them. */
+  readonly user: CurrentUser | null
   /** The artifacts the requester reaches, which the run's handlers reach as `sixb.artifacts`. */
   readonly artifactsAsRequester: ArtifactsRuntime
   /** The client of the HTTP request that requested the run directly. */
@@ -104,7 +107,10 @@ function buildActionContext(
   host: ActionRunHost,
   actionRunsStorage: ActionRunStorage,
   execution: BoundPrimitiveExecution,
-  input: Pick<ExecuteActionRunInput, "readSubjectAsRequester" | "artifactsAsRequester" | "client">
+  input: Pick<
+    ExecuteActionRunInput,
+    "readSubjectAsRequester" | "user" | "artifactsAsRequester" | "client"
+  >
 ): ActionRunContext {
   const { readSubjectAsRequester } = input
   const sixb = {
@@ -126,6 +132,7 @@ function buildActionContext(
     ontologyMutations: execution.ontologyMutations,
     sixb,
     actions: host.definitions.actions,
+    user: input.user,
     requestedBy: execution.sixb.execution.requestedBy,
     artifactsAsRequester: input.artifactsAsRequester,
     client: input.client,

@@ -89,6 +89,12 @@
       "import": "./dist/calendar.js",
       "default": "./dist/calendar.js"
     },
+    "./current-user": {
+      "types": "./dist/users/current-user.d.ts",
+      "bun": "./src/users/current-user.ts",
+      "import": "./dist/users/current-user.js",
+      "default": "./dist/users/current-user.js"
+    },
     "./deploy": {
       "types": "./dist/deploy/index.d.ts",
       "bun": "./src/deploy/index.ts",

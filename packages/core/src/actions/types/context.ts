@@ -20,6 +20,7 @@ import type { UserRef } from "../../ontology/user-ref"
 import type { ObjectReader } from "../../runtime/types"
 import type { TrustedSharesRuntime } from "../../shares/execution"
 import type { UsersRuntime } from "../../users"
+import type { CurrentUser } from "../../users/current-user"
 import type { ActionPrimitiveSchemaValues } from "./params"
 
 export type ActionTargetObject<TObjectType extends ObjectType = ObjectType> = {
@@ -223,12 +224,18 @@ export interface BaseActionPhaseContext<TParams extends Record<string, unknown>>
   readonly params: TParams
   readonly subject: ActionSubject
   /**
+   * The person the run happens for, as `requestedBy` names them: `user?.is(target.properties.owner)`
+   * and `user?.inGroup(managers)` decide a rule, and the object itself is a `ref.user()` value you
+   * can store. `null` when no person requested it, as for a service account, a schedule, an event or
+   * a shared link.
+   */
+  readonly user: CurrentUser | null
+  /**
    * On whose behalf the run happens: the user or service account that started the chain of
    * executions it belongs to, meaning the caller, or whoever started the workflow or agent run that
    * requested it. It does not mean they approved this exact request: an agent's request carries it
-   * too. `undefined` when no principal did, as for a schedule, an event or a shared link. Once
-   * narrowed with `requestedBy?.type === "user"`, it is a `ref.user()` value you can compare or
-   * store.
+   * too. `undefined` when no principal did, as for a schedule, an event or a shared link. To
+   * decide on a person, read `user`.
    */
   readonly requestedBy: AuthorizablePrincipal | undefined
   /**

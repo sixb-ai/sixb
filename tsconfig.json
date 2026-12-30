@@ -73,6 +73,7 @@
       "@sixb/core/blob-storage/server": ["./packages/core/src/blob-storage/index.ts"],
       "@sixb/core/broker": ["./packages/core/src/broker/index.ts"],
       "@sixb/core/calendar": ["./packages/core/src/calendar.ts"],
+      "@sixb/core/current-user": ["./packages/core/src/users/current-user.ts"],
       "@sixb/core/deploy": ["./packages/core/src/deploy/index.ts"],
       "@sixb/core/env": ["./packages/core/src/env/index.ts"],
       "@sixb/core/events/selectors": ["./packages/core/src/events/selectors/index.ts"],

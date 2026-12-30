@@ -2404,7 +2404,9 @@ function authSessionBody(
       email: session.user.email,
       displayName: session.user.displayName,
       avatarUrl: host.auth.avatarUrlOf(session.user),
-      groupIds: [...session.groupIds],
+      // Those the project defines, as an action's `user` has them: storage keeps the memberships of
+      // a group the code removed.
+      groupIds: session.groupIds.filter((id) => host.definitions.security.getGroupById(id)),
     },
     access: {
       members: capabilities.invite || capabilities.assignGroups || capabilities.suspend,

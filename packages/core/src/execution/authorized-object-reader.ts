@@ -63,6 +63,8 @@ import type {
   ObjectStorage,
 } from "../storage"
 import { assertObjectReadOutputWithinLimit, MAX_OBJECT_READ_FACETS } from "../storage"
+import { type CurrentUser, createCurrentUser } from "../users/current-user"
+import { toUserProfile } from "../users/execution"
 import { captureExecutionScope, resolveExecutionScopeAuthorization } from "./authorization"
 import type { Clearance } from "./object-reader-clearance"
 import { ObjectReaderOntology } from "./object-reader-ontology"
@@ -650,6 +652,26 @@ class AuthorizedObjectReaderImpl {
    */
   viewsThroughCondition(objectTypeId: string): boolean {
     return this.#security.viewsThroughCondition(objectTypeId)
+  }
+
+  /**
+   * The person who requested this reader's execution, with the groups `currentGroups()` stands for
+   * in its queries. `null` when no person did.
+   */
+  async requestingUser(): Promise<CurrentUser | null> {
+    const requester = this.#security.requestingUser
+    if (!requester || !this.#users) return null
+
+    const [record, groups] = await Promise.all([
+      this.#users.getById({ projectId: this.projectId, id: requester.id }),
+      this.#security.requestingGroups(),
+    ])
+    if (!record) return null
+
+    return createCurrentUser({
+      ...toUserProfile(record, this.#apiPublicOrigin?.()),
+      groupIds: groups.map((group) => group.id),
+    })
   }
 
   /** Refuse a type this reader views neither whole nor through a condition. */

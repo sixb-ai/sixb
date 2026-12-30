@@ -3,6 +3,7 @@ import {
   type ActionSimulationOf,
   type ActionWritebackOf,
   type AuthorizablePrincipal,
+  type CurrentUser,
   type DecimalValue,
   decimal,
   defineAction,
@@ -173,7 +174,8 @@ const Ticket = defineObjectType({
 defineAction("closeTicket")
   .on(Ticket)
   .params({})
-  .validate(({ target, requestedBy }) => {
+  .validate(({ target, user, requestedBy }) => {
+    type _user = Expect<Equal<typeof user, CurrentUser | null>>
     type _requestedBy = Expect<Equal<typeof requestedBy, AuthorizablePrincipal | undefined>>
     type _assignee = Expect<Equal<typeof target.properties.assignee, UserRef | null>>
     type _owner = Expect<Equal<typeof target.properties.owner, UserRef>>
@@ -209,7 +211,12 @@ defineAction("createTicket")
   .validate(({ requestedBy }) => {
     type _requestedBy = Expect<Equal<typeof requestedBy, AuthorizablePrincipal | undefined>>
   })
-  .edits(({ objects, params, requestedBy }) => {
+  .edits(({ objects, params, user, requestedBy }) => {
+    // @ts-expect-error no person may have requested the run: check user first
+    objects(Ticket).create({ id: params.title, owner: user })
+
+    if (user) objects(Ticket).create({ id: params.title, title: params.title, owner: user })
+
     if (requestedBy) {
       // @ts-expect-error a service account is not a user reference: check requestedBy.type first
       objects(Ticket).create({ id: params.title, owner: requestedBy })

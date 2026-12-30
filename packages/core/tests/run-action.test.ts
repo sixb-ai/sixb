@@ -123,6 +123,7 @@ async function createContext(
       shares: execution.sixb.shares,
     },
     actions: host.definitions.actions,
+    user: null,
     requestedBy: execution.sixb.execution.requestedBy,
     artifactsAsRequester: execution.sixb.artifacts,
     client: undefined,
@@ -185,6 +186,7 @@ async function executePreparedRun(input: {
     run,
     execution,
     signal: input.signal,
+    user: null,
     artifactsAsRequester: sixb.artifacts,
   })
   await outcome.effects?.()
