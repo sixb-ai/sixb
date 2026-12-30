@@ -143,6 +143,12 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
    */
   renewLease(leaseExpiresAt: string): Promise<void>
   /**
+   * Keep what the run did so far, as the messages it would finish with, each time in place of the
+   * last. Should its runner disappear, whoever ends the run finishes it with them (see
+   * endInterruptedAgentRun).
+   */
+  saveWork(messages: readonly AppendAgentMessageInput[]): Promise<void>
+  /**
    * End the run, with what it did appended first in the same transaction. Absorbs a transient
    * storage failure with a few short retries; see {@link AgentExecutionLostError} and
    * {@link AgentFinalizationError} for what it throws.
@@ -320,6 +326,8 @@ export interface ClaimAgentRunInput<TRun extends AgentRunRecord> {
   readonly modelId?: string
   /** When the claim's lease ends unless its runner renews it. */
   readonly leaseExpiresAt: string
+  /** The execution token to claim it under; a fresh one when absent. */
+  readonly executionToken?: string
   /** Other runs whose cancellation cancels this one: a child's parent. */
   readonly cancelWith?: readonly string[]
   /** Start it only as a computer's turn: see `StartAgentRunInput.onComputer`. */
@@ -615,6 +623,8 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         throw error
       }
     },
+    saveWork: (messages) =>
+      fenced(run.id, () => agents.runs.saveWork({ ...fence, messages }), { ended: true }),
     async finish(outcome, messages) {
       const finished = await finishWithRetries(
         host.storage,
@@ -823,6 +833,24 @@ async function openModelCalls(
   })
 }
 
+/**
+ * End a run, and say so live, its answer first: for whoever ends it without the runner that would
+ * announce it.
+ */
+export async function finishAndAnnounce(
+  session: AgentRunSession,
+  outcome: AgentRunOutcome,
+  messages: readonly AppendAgentMessageInput[] = []
+): Promise<AgentRunRecord> {
+  const finished = await session.finish(outcome, messages)
+  const answer = [...messages].reverse().find((message) => message.role === "assistant")
+  if (finished.kind === "conversation" && answer) {
+    await session.events.publishMessageFinalized({ run: finished, messageId: answer.id })
+  }
+  await session.events.publishRunFinished(finished)
+  return finished
+}
+
 /** A project's members and a run's authority, as the in-process session reads them. */
 export function agentRunPeople(
   host: Pick<AgentRunSessionHost, "projectId" | "security"> & {
@@ -926,7 +954,7 @@ async function startOrReclaim<TRun extends AgentRunRecord>(
 ): Promise<TRun | null> {
   const { run } = input
   const execution = {
-    token: createAgentRunExecutionToken(),
+    token: input.executionToken ?? createAgentRunExecutionToken(),
     leaseExpiresAt: new Date(input.leaseExpiresAt),
   }
   if (run.status !== "queued" && run.status !== "running") return null

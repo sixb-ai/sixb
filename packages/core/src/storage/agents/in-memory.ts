@@ -165,6 +165,7 @@ import type {
   RewindAgentApprovalsResult,
   SaveAgentMemoryInput,
   SaveAgentMemoryResult,
+  SaveAgentRunWorkInput,
   SearchAgentTurnVectorsInput,
   SearchAgentTurnVectorsResult,
   SettleAgentApprovalsInput,
@@ -241,6 +242,8 @@ interface AgentStoreState {
   /** By `[projectId, threadId, principalId]`. */
   readonly reads: Map<string, AgentThreadReadRecord>
   readonly runs: Map<string, AgentRunRecord>
+  /** By run key: what a running run did so far. */
+  readonly work: Map<string, readonly AppendAgentMessageInput[]>
   readonly messages: Map<string, AgentMessageRecord>
   readonly checkpoints: Map<string, AgentContextCheckpointRecord>
   readonly memory: Map<string, StoredAgentMemoryRepo>
@@ -293,6 +296,7 @@ export interface InMemoryAgentStorageSnapshot {
   readonly participants: Map<string, AgentThreadParticipantRecord[]>
   readonly reads: Map<string, AgentThreadReadRecord>
   readonly runs: Map<string, AgentRunRecord>
+  readonly work: Map<string, readonly AppendAgentMessageInput[]>
   readonly messages: Map<string, AgentMessageRecord>
   readonly checkpoints: Map<string, AgentContextCheckpointRecord>
   readonly memory: Map<string, StoredAgentMemoryRepo>
@@ -990,6 +994,24 @@ class InMemoryAgentRunStore implements AgentRunStore {
     return clone(next)
   }
 
+  async saveWork(input: SaveAgentRunWorkInput): Promise<void> {
+    const run = this.requireRunning(input.projectId, input.id)
+    if (run.execution?.token !== input.executionToken) {
+      throw new AgentStorageError(
+        "execution_lost",
+        `[Sixb] Execution token is no longer current on agent run '${input.id}'.`
+      )
+    }
+    this.state.work.set(key(input.projectId, input.id), clone(input.messages))
+  }
+
+  async getWork(params: {
+    projectId: string
+    id: string
+  }): Promise<readonly AppendAgentMessageInput[]> {
+    return clone(this.state.work.get(key(params.projectId, params.id)) ?? [])
+  }
+
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {
     const run = this.state.runs.get(key(input.projectId, input.id))
     if (!run) {
@@ -1035,6 +1057,7 @@ class InMemoryAgentRunStore implements AgentRunStore {
       completedAt,
     }
     this.state.runs.set(key(input.projectId, input.id), clone(next))
+    this.state.work.delete(key(input.projectId, input.id))
 
     this.releaseThread(run, completedAt)
     this.settleApprovals(run, input, completedAt)
@@ -2642,7 +2665,8 @@ class InMemoryAgentInboxStore implements AgentInboxStore {
       if (!principalsEqual(item.authorPrincipal, input.authorPrincipal)) continue
       if (
         item.claimedBy?.runId === input.runId &&
-        item.claimedBy.executionToken === input.executionToken
+        item.claimedBy.executionToken === input.executionToken &&
+        !claimedByThisRead(item.claimedBy, input)
       ) {
         continue
       }
@@ -2672,12 +2696,7 @@ class InMemoryAgentInboxStore implements AgentInboxStore {
     const now = new Date()
     const consumed: AgentInboxItemRecord[] = []
     for (const item of this.threadItems(input.projectId, input.threadId)) {
-      if (
-        item.claimedBy?.runId !== input.runId ||
-        item.claimedBy.executionToken !== input.executionToken
-      ) {
-        continue
-      }
+      if (item.claimedBy?.runId !== input.runId) continue
       const itemKey = key(item.projectId, item.id)
       if (persisted.has(item.messageId)) {
         this.state.inbox.delete(itemKey)
@@ -2742,6 +2761,17 @@ class InMemoryAgentInboxStore implements AgentInboxStore {
   }
 }
 
+/** Whether a claim of the run was made by the same read, asked again. */
+function claimedByThisRead(
+  claimedBy: NonNullable<AgentInboxItemRecord["claimedBy"]>,
+  read: TakeAgentInboxSteersInput
+): boolean {
+  return (
+    claimedBy.stepIndex === read.stepIndex &&
+    (claimedBy.afterAnswer ?? false) === (read.afterAnswer ?? false)
+  )
+}
+
 function inboxPriority(item: Pick<AgentInboxItemRecord, "immediate" | "mode">): number {
   if (item.immediate) return 0
   return item.mode === "steer" ? 1 : 2
@@ -2753,6 +2783,7 @@ export class InMemoryAgentStorage implements AgentStorage {
     participants: new Map(),
     reads: new Map(),
     runs: new Map(),
+    work: new Map(),
     messages: new Map(),
     checkpoints: new Map(),
     memory: new Map(),
@@ -2798,6 +2829,7 @@ export class InMemoryAgentStorage implements AgentStorage {
       participants: structuredClone(this.state.participants),
       reads: structuredClone(this.state.reads),
       runs: structuredClone(this.state.runs),
+      work: structuredClone(this.state.work),
       messages: structuredClone(this.state.messages),
       checkpoints: structuredClone(this.state.checkpoints),
       memory: structuredClone(this.state.memory),
@@ -2816,6 +2848,7 @@ export class InMemoryAgentStorage implements AgentStorage {
     replace(this.state.participants, snapshot.participants)
     replace(this.state.reads, snapshot.reads)
     replace(this.state.runs, snapshot.runs)
+    replace(this.state.work, snapshot.work)
     replace(this.state.messages, snapshot.messages)
     replace(this.state.checkpoints, snapshot.checkpoints)
     replace(this.state.memory, snapshot.memory)

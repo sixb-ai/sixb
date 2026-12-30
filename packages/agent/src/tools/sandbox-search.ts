@@ -1,6 +1,6 @@
 import { AgentToolPublicError, type CommandResult } from "@sixb/core"
 import { AgentToolExecutionError } from "../errors"
-import { type AgentSandboxHandle, contextPath } from "../sandbox-handle"
+import { agentPath, type AgentSandboxHandle, contextPath } from "../sandbox-handle"
 import { pathInput } from "./edit"
 import { publicError } from "./file-writes"
 import type { GlobSearchRequest, GrepSearchRequest, SearchErrorCode } from "./search/request"
@@ -32,6 +32,7 @@ export async function runSandboxSearch(
   const tool = request.tool
   const body = JSON.stringify({
     ...request,
+    ...(request.path === undefined ? {} : { path: agentPath(handle, request.path) }),
     contextDirectory: contextPath(handle),
     timeoutMs: SEARCH_DEADLINE_MS,
   })

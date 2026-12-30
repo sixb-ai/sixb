@@ -97,15 +97,14 @@ export class TurnInbox {
     afterSteps: number,
     options: { readonly afterAnswer?: boolean } = {}
   ): Promise<readonly ModelMessage[]> {
-    const items = await this.session.inbox.takeSteers({
-      stepIndex: afterSteps,
-      ...(options.afterAnswer ? { afterAnswer: true } : {}),
-    })
-    return this.#deliver(
-      afterSteps,
-      items,
-      options.afterAnswer ? await this.#unread() : await this.#paused()
-    )
+    const [items, questions] = await Promise.all([
+      this.session.inbox.takeSteers({
+        stepIndex: afterSteps,
+        ...(options.afterAnswer ? { afterAnswer: true } : {}),
+      }),
+      options.afterAnswer ? this.#unread() : this.#paused(),
+    ])
+    return this.#deliver(afterSteps, items, questions)
   }
 
   /**

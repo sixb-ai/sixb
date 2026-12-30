@@ -183,6 +183,10 @@ interface RunStream {
   reads: AgentRunStepsRead[]
   /** The index of the last chunk published. */
   lastChunkIndex: number | undefined
+  /** The index of the last chunk received: a runner that lost an answer sends its chunks again. */
+  receivedChunkIndex: number
+  /** The inbox messages published as read, which a runner asks for again likewise. */
+  readonly inboxRead: Set<string>
 }
 
 class BrokerStreamSink implements StreamSink {
@@ -254,6 +258,9 @@ class BrokerStreamSink implements StreamSink {
     }
 
     const stream = this.stream(input.run)
+    if (input.chunkIndex <= stream.receivedChunkIndex) return
+    stream.receivedChunkIndex = input.chunkIndex
+
     const pending = stream.pending
     if (pending && continuesDelta(pending.chunk, chunk)) {
       pending.chunk = mergeDeltas(pending.chunk, chunk)
@@ -280,6 +287,9 @@ class BrokerStreamSink implements StreamSink {
     readonly messages: readonly AgentInboxReadMessage[]
   }): Promise<void> {
     const stream = this.stream(input.run)
+    const messages = input.messages.filter((message) => !stream.inboxRead.has(message.id))
+    if (messages.length === 0) return
+    for (const message of messages) stream.inboxRead.add(message.id)
     void this.flush(stream)
 
     await this.enqueue(stream, async () => {
@@ -287,11 +297,11 @@ class BrokerStreamSink implements StreamSink {
       await this.publish({
         ...agentRunStreamEventBase(input.run),
         type: "agent.inbox.read",
-        messages: input.messages,
+        messages,
         ...(afterChunkIndex === undefined ? {} : { afterChunkIndex }),
       })
 
-      stream.reads.push({ at: stream.step.length, messages: input.messages })
+      stream.reads.push({ at: stream.step.length, messages })
     })
   }
 
@@ -337,6 +347,8 @@ class BrokerStreamSink implements StreamSink {
       step: [],
       reads: [],
       lastChunkIndex: undefined,
+      receivedChunkIndex: -1,
+      inboxRead: new Set(),
     }
     this.runs.set(run.id, stream)
     return stream

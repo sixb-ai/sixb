@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { InMemoryBroker, InMemoryStorage, type SecurityDefinitionCatalog } from "../src"
 import {
   type AgentRunPlanDefinitions,
@@ -11,6 +11,7 @@ import { createTestAgentExecution } from "../src/testing"
 
 const PROJECT_ID = "agent-run-liveness-tests"
 const LEASE_MS = 60_000
+const AVA = { type: "user", id: "ava" } as const
 
 function setup() {
   const storage = new InMemoryStorage()
@@ -111,5 +112,85 @@ describe("endLapsedAgentRuns", () => {
 
     expect(await endLapsedAgentRuns(host, { leaseMs: LEASE_MS })).toBe(1)
     expect((await read("run-lapsed")).status).toBe("cancelled")
+  })
+
+  /** A lapsed turn that read one message sent to it, between its two steps. */
+  const lapsedWithWork = async (steerId: string) => {
+    const seeded = setup()
+    const { storage, turn } = seeded
+    const run = await turn("run-lapsed", new Date(Date.now() - 1))
+    if (run.kind !== "conversation") throw new Error("Expected a turn.")
+    const executionToken = run.execution?.token ?? ""
+    const { threadId } = run
+    await storage.agents.inbox.enqueue({
+      id: "inbox-1",
+      projectId: PROJECT_ID,
+      threadId,
+      messageId: "message-steer",
+      authorPrincipal: AVA,
+      mode: "steer",
+      parts: [{ type: "text", text: "Only the west." }],
+    })
+    await storage.agents.inbox.takeSteers({
+      projectId: PROJECT_ID,
+      threadId,
+      runId: run.id,
+      authorPrincipal: AVA,
+      executionToken,
+      stepIndex: 1,
+    })
+    const said = (id: string, role: "user" | "assistant", text: string) => ({
+      id,
+      projectId: PROJECT_ID,
+      threadId,
+      runId: role === "assistant" ? run.id : null,
+      role,
+      parts: [{ type: "text" as const, text }],
+    })
+    await storage.agents.runs.saveWork({
+      projectId: PROJECT_ID,
+      id: run.id,
+      executionToken,
+      messages: [
+        said("step-1", "assistant", "Looking."),
+        said(steerId, "user", "Only the west."),
+        said("step-2", "assistant", "The west is up."),
+      ],
+    })
+    const thread = async () =>
+      (await storage.agents.messages.list({ projectId: PROJECT_ID, threadId })).messages.map(
+        (message) => message.id
+      )
+    return { ...seeded, thread }
+  }
+
+  // Guard proof: finish without getWork in endInterruptedAgentRun; a turn whose computer slept
+  // loses every step it had done, and the message it read waits to be answered again.
+  test("keeps the work the turn saved, with the messages it read", async () => {
+    const { host, read, storage, thread } = await lapsedWithWork("message-steer")
+
+    expect(await endLapsedAgentRuns(host, { leaseMs: LEASE_MS })).toBe(1)
+
+    expect((await read("run-lapsed")).status).toBe("cancelled")
+    expect(await thread()).toEqual(["step-1", "message-steer", "step-2"])
+    expect(
+      await storage.agents.inbox.list({ projectId: PROJECT_ID, threadId: "thread-run-lapsed" })
+    ).toEqual([])
+  })
+
+  // Guard proof: rethrow whatever finishing with the work throws; the turn runs forever, and
+  // nothing more is answered in its conversation.
+  test("ends the turn without work that cannot be kept", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const { host, read, thread } = await lapsedWithWork("message-nobody-sent")
+
+      expect(await endLapsedAgentRuns(host, { leaseMs: LEASE_MS })).toBe(1)
+      expect((await read("run-lapsed")).status).toBe("cancelled")
+      expect(await thread()).toEqual([])
+      expect(logged).toHaveBeenCalledTimes(1)
+    } finally {
+      logged.mockRestore()
+    }
   })
 })

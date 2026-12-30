@@ -36,7 +36,7 @@ import {
   createConversationAgentEnvironment,
   type OpenRunSandbox,
 } from "./run-environment"
-import { recordFate } from "./run-fate"
+import { recordFate, workKeeper } from "./run-fate"
 import { sandboxStopOf, sandboxStoppedError } from "./run-sandbox"
 import { SubagentCoordinator } from "./subagent-tools"
 import { type AgentTurnRuntime, createAgentTurnRuntime } from "./turn-runtime"
@@ -106,6 +106,7 @@ export async function runConversationTurn(input: {
   let delegation: SubagentCoordinator | undefined
   // The answer so far: a turn that fails keeps the steps it completed.
   let work: readonly AppendAgentMessageInput[] | undefined
+  const keepWork = workKeeper(session)
   // A user cancel joins the turn's abort sources, so it stops the model stream as a shutdown does.
   const turnSignal = AbortSignal.any([signal, session.cancelled])
 
@@ -189,6 +190,7 @@ export async function runConversationTurn(input: {
       },
       onWork: (messages) => {
         work = messages
+        keepWork(messages)
       },
     })
   } catch (caughtError) {
@@ -258,9 +260,8 @@ async function prepareConversationTurn(
   settings: AgentRunSettings
 ) {
   const { run } = session
-  const turn = await session.context()
+  const [turn, runPlan] = await Promise.all([session.context(), session.plan()])
   const { thread, execution, participants } = turn
-  const runPlan = await session.plan()
   const plan = resolveRunPlan(runPlan, {
     model: await session.models.language(runPlan.model),
     recordedModel: await session.models.language(runPlan.model, { measures: false }),

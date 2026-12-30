@@ -1,7 +1,7 @@
 import { posix } from "node:path"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
 import { agentToolErrorText } from "../model-adapters"
-import type { AgentSandboxHandle } from "../sandbox-handle"
+import { agentPath, type AgentSandboxHandle } from "../sandbox-handle"
 import { editText } from "./edit-text"
 import { commitSandboxFile, loadSandboxFile, publicError, type SeenFiles } from "./file-writes"
 
@@ -58,9 +58,10 @@ export function createEditTool(
     parseInput: parseEditInput,
     async execute(input, { signal, callId }): Promise<JsonValue> {
       const handle = await resolveSandbox()
-      const loaded = await loadSandboxFile(handle, { path: input.path, tool: "edit", signal })
+      const path = agentPath(handle, input.path)
+      const loaded = await loadSandboxFile(handle, { path, tool: "edit", signal })
       if (loaded.kind === "missing") {
-        throw publicError("edit", `'${input.path}' does not exist. Create it with write.`)
+        throw publicError("edit", `'${path}' does not exist. Create it with write.`)
       }
       const seen = seenFiles.get(loaded.realPath, callId)
       const stale = seen !== undefined && seen.fingerprint !== loaded.fingerprint
@@ -69,7 +70,7 @@ export function createEditTool(
       try {
         text = new TextDecoder("utf-8", { fatal: true }).decode(loaded.bytes)
       } catch {
-        throw publicError("edit", `'${input.path}' is not UTF-8 text.`)
+        throw publicError("edit", `'${path}' is not UTF-8 text.`)
       }
       const edited = editText(text, {
         old: input.old_string,
@@ -79,7 +80,7 @@ export function createEditTool(
       if (!edited.ok) throw publicError("edit", edited.reason)
 
       const written = await commitSandboxFile(handle, {
-        path: input.path,
+        path,
         loaded,
         bytes: new TextEncoder().encode(edited.text),
         tool: "edit",
@@ -89,12 +90,12 @@ export function createEditTool(
       // it whole, as it was.
       seenFiles.recordWrite(written.realPath, written.fingerprint, seen?.whole === true && !stale)
       return {
-        path: input.path,
+        path,
         replaced: edited.replaced,
         diff: edited.diff,
         added: edited.added,
         removed: edited.removed,
-        ...(stale ? { note: staleNote(input.path) } : {}),
+        ...(stale ? { note: staleNote(path) } : {}),
       } satisfies EditToolOutput
     },
     errorText: agentToolErrorText,

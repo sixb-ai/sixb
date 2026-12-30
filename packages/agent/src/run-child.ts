@@ -11,6 +11,7 @@ import type { SandboxNetworkPolicy } from "@sixb/core/sandboxes"
 import type {
   AgentRunRecord,
   AgentThreadRecord,
+  AppendAgentMessageInput,
   ExecutionRecord,
   SubagentRunRecord,
 } from "@sixb/core/storage"
@@ -27,9 +28,9 @@ import {
   createSubagentEnvironment,
   type OpenRunSandbox,
 } from "./run-environment"
-import { agentRunFailureDetails, recordFate } from "./run-fate"
+import { agentRunFailureDetails, recordFate, workKeeper } from "./run-fate"
 import { type RunSandbox, threadContextDirectory, withContextDirectory } from "./run-sandbox"
-import { runSubagent, type SubagentWork } from "./run-subagent"
+import { runSubagent } from "./run-subagent"
 import { SubagentInbox } from "./subagent-inbox"
 import { type AgentTurnRuntime, createAgentTurnRuntime } from "./turn-runtime"
 import type { AgentExecutionContext, AgentRunSettings } from "./types"
@@ -227,7 +228,8 @@ export class ChildRunner {
     let environment: AgentExecutionEnvironment | null = null
     let runtime: AgentTurnRuntime | null = null
     let releaseLease: (() => void) | undefined
-    const work: SubagentWork = {}
+    let work: readonly AppendAgentMessageInput[] | undefined
+    const keepWork = workKeeper(session)
 
     try {
       releaseLease = await parent.holdLease(session)
@@ -279,7 +281,10 @@ export class ChildRunner {
         session,
         thread,
         runtime,
-        work,
+        onWork: (messages) => {
+          work = messages
+          keepWork(messages)
+        },
         runFiles: environment.runFiles,
       })
     } catch (error) {
@@ -307,7 +312,7 @@ export class ChildRunner {
         session,
         aborted ? "cancelled" : "failed",
         interrupted ? interruptedError(run) : error,
-        work.messages
+        work
       )
       if (finalized) {
         if (finalized.run.status === "failed") {
@@ -358,7 +363,7 @@ export class ChildRunner {
   /** Everything a child needs before its first model call, read through its session. */
   private async prepare(session: AgentRunSession<SubagentRunRecord>) {
     const { run } = session
-    const child = await session.context()
+    const [child, runPlan] = await Promise.all([session.context(), session.plan()])
     if (child.kind !== "subagent") throw new Error(`[SixbAgent] Run '${run.id}' changed kind.`)
     const { parent, execution, thread } = child
     if (!parent || parent.kind !== "conversation" || !isActiveRun(parent)) {
@@ -384,7 +389,6 @@ export class ChildRunner {
         { details: agentRunFailureDetails(run) }
       )
     }
-    const runPlan = await session.plan()
     const configured = resolveRunPlan(runPlan, {
       model: await session.models.language(runPlan.model),
       recordedModel: await session.models.language(runPlan.model, { measures: false }),

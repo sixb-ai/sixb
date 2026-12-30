@@ -71,7 +71,9 @@ export type AgentRunStreamClientMessage =
   | AgentActivityStreamSubscribeMessage
 
 export type AgentRunStreamServerMessage =
-  | { readonly type: "connected"; readonly channel?: string }
+  /** `heartbeatMs`: how often the server says something from now on, a heartbeat if nothing else. */
+  | { readonly type: "connected"; readonly channel?: string; readonly heartbeatMs?: number }
+  | { readonly type: "heartbeat" }
   | { readonly type: "subscribed"; readonly runId: string; readonly afterCursor: string | null }
   | {
       readonly type: "replayed"
@@ -165,6 +167,11 @@ export function createAgentRunSocket(options: AgentRunSocketOptions): Reconnecti
       const message = parseAgentRunStreamServerMessage(data)
       if (!message) return
 
+      if (message.type === "connected") {
+        if (message.heartbeatMs !== undefined) sink.expectHeartbeat(message.heartbeatMs)
+        return
+      }
+
       if (message.type === "record") {
         latestCursor = message.record.cursor
         options.onEvent(message.record.payload, message.record.cursor)
@@ -203,6 +210,10 @@ export function createAgentActivitySocket(options: AgentActivitySocketOptions): 
     onMessage: (data, sink) => {
       const message = parseAgentRunStreamServerMessage(data)
       if (!message) return
+      if (message.type === "connected") {
+        if (message.heartbeatMs !== undefined) sink.expectHeartbeat(message.heartbeatMs)
+        return
+      }
       if (message.type === "activity") {
         const { event } = message
         if (event.type === "agent.run.activity") options.onActivity(event)
@@ -268,10 +279,13 @@ export function parseAgentRunStreamServerMessage(
 
   if (parsed.type === "unsubscribed.activity") return { type: parsed.type }
 
+  if (parsed.type === "heartbeat") return { type: parsed.type }
+
   if (parsed.type === "connected") {
     return {
       type: "connected",
       ...(typeof parsed.channel === "string" ? { channel: parsed.channel } : {}),
+      ...(typeof parsed.heartbeatMs === "number" ? { heartbeatMs: parsed.heartbeatMs } : {}),
     }
   }
 

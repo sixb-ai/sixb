@@ -10,7 +10,6 @@ import {
   type HttpAgentRunSessionInput,
 } from "@sixb/core/internal/agents"
 import type { ConversationAgentRunRecord } from "@sixb/core/storage"
-import { delay } from "./abort"
 import {
   BACKGROUND_DIRECTORY,
   BackgroundCommands,
@@ -103,7 +102,6 @@ const REPORTED_COMMAND_CHARS = 1_000
 /** How far ahead a lease is held, and how often it is renewed: a renewal also hears a cancel. */
 const LEASE_MS = 60_000
 const RENEW_MS = 10_000
-const CHILD_CLAIM_RETRIES = 5
 
 export class ComputerRunner {
   private readonly teardowns = new Set<Promise<void>>()
@@ -293,18 +291,21 @@ export class ComputerRunner {
       settings,
       capacity: this.options.childCapacity ?? 4,
       claim: async (run, { leaseExpiresAt, stop }) => {
-        for (let retry = 0; ; retry += 1) {
-          try {
-            return await claimAgentRunChildOverHttp(turn, { childRunId: run.id, leaseExpiresAt })
-          } catch (error) {
-            if (error instanceof AgentRunRefusedError || error instanceof AgentExecutionLostError) {
-              return null
-            }
-            if (retry >= CHILD_CLAIM_RETRIES) throw error
+        try {
+          return await claimAgentRunChildOverHttp(turn, {
+            childRunId: run.id,
+            leaseExpiresAt,
+            signal: stop,
+          })
+        } catch (error) {
+          if (
+            stop.aborted ||
+            error instanceof AgentRunRefusedError ||
+            error instanceof AgentExecutionLostError
+          ) {
+            return null
           }
-          if (stop.aborted) return null
-          await delay(1_000 * 2 ** retry, stop).catch(() => {})
-          if (stop.aborted) return null
+          throw error
         }
       },
       // A turn always lends its children its folder: this opens one of their own only for a child

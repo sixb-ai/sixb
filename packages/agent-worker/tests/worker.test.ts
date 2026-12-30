@@ -2745,6 +2745,8 @@ function withFlakyAgentFinishStorage(storage: Storage, failTimes: number): Stora
       finishQueued: (input) => agents.runs.finishQueued(input),
       reclaim: (input) => agents.runs.reclaim(input),
       confirmExecutionOwnership: (input) => agents.runs.confirmExecutionOwnership(input),
+      saveWork: (input) => agents.runs.saveWork(input),
+      getWork: (params) => agents.runs.getWork(params),
       requestCancel: (input) => agents.runs.requestCancel(input),
       getById: (params) => agents.runs.getById(params),
       getByIds: (params) => agents.runs.getByIds(params),
@@ -2798,6 +2800,8 @@ function withAlwaysFailingTransactionalFinish(storage: Storage): Storage {
       finishQueued: (input) => agents.runs.finishQueued(input),
       reclaim: (input) => agents.runs.reclaim(input),
       confirmExecutionOwnership: (input) => agents.runs.confirmExecutionOwnership(input),
+      saveWork: (input) => agents.runs.saveWork(input),
+      getWork: (params) => agents.runs.getWork(params),
       requestCancel: (input) => agents.runs.requestCancel(input),
       getById: (params) => agents.runs.getById(params),
       getByIds: (params) => agents.runs.getByIds(params),
@@ -13907,6 +13911,56 @@ describe("AgentWorker", () => {
     ).toMatchObject({ activeRunId: null })
   })
 
+  // Guard proof: drop onWork from onStepEnd in runAgentTurn, or in runSubagent; a runner that
+  // disappears, as a computer that goes to sleep, takes every step it finished with it.
+  test("keeps each step of a turn and of a child as it finishes", async () => {
+    const steppingModel = () => {
+      let calls = 0
+      return new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async (options) => {
+          calls += 1
+          if (calls > 2) return untilAborted(options)
+          return toolCallStream(`call_${calls}`, "bash", { command: "ls" })
+        },
+      })
+    }
+    const keptSteps = async (storage: AgentStorage, id: string) =>
+      JSON.stringify(await storage.runs.getWork({ projectId: PROJECT_ID, id }))
+    const bothSteps = (storage: AgentStorage, id: string) =>
+      waitFor(async () => (await keptSteps(storage, id)).includes("call_2") || null, {
+        label: "both steps kept",
+      })
+
+    const sixb = buildSixb(steppingModel(), new InMemoryBroker(), new RecordingSandboxFactory())
+    const storage = agentStorageOf(sixb)
+    const request = await requestAgent(sixb, { text: "go" })
+    const worker = new AgentWorker(sixb, workerOptions())
+    await worker.start()
+    try {
+      await bothSteps(storage, request.run.id)
+      expect(await keptSteps(storage, request.run.id)).toContain("call_1")
+    } finally {
+      await worker.stop()
+    }
+    // Its thread has them once it ended, and nothing keeps them twice.
+    expect(await keptSteps(storage, request.run.id)).toBe("[]")
+
+    const family = buildSixb(steppingModel(), new InMemoryBroker(), new RecordingSandboxFactory())
+    const {
+      children: [spawned],
+    } = await spawnChildOfRunningTurn(family, { text: "Delegate." })
+    if (!spawned) throw new Error("Expected the child.")
+    const stop = new AbortController()
+    const ran = runChildren(family, [spawned.runId], stop.signal)
+    try {
+      await bothSteps(agentStorageOf(family), spawned.runId)
+    } finally {
+      stop.abort(new DOMException("The worker stopped.", "AbortError"))
+      await ran
+    }
+  })
+
   test("drain lets a running turn finish as succeeded without claiming new turns", async () => {
     // Regression proof: have `drain()` call `stop()` directly; the first turn ends cancelled with
     // `finishReason: "interrupted"` instead of answering.
@@ -14201,7 +14255,8 @@ describe("AgentWorker", () => {
         1_000
       )
       expect(run).toMatchObject({ status: "failed", attempt: 1 })
-      expect(reads.count).toBe(MAX_AGENT_DELIVERY_ATTEMPTS)
+      // Each preparation reads the execution twice: for the turn's context, and for its plan.
+      expect(reads.count).toBe(2 * MAX_AGENT_DELIVERY_ATTEMPTS)
       expect(
         await storage.threads.getById({ projectId: PROJECT_ID, id: request.run.threadId })
       ).toMatchObject({ activeRunId: null })

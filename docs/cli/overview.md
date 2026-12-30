@@ -72,7 +72,8 @@ connects nothing; with `--json` it prints `{"type":"forgotten", …}`. Forgettin
 `sixb connect` holds also ends a turn running there.
 
 While a turn runs on your computer, it keeps a Mac awake, on battery too. Closing the lid still
-puts it to sleep, and a turn asleep for more than a minute ends interrupted.
+puts it to sleep, and a turn asleep for more than a minute ends interrupted, keeping the steps it
+finished: send `continue` to go on from there.
 `sixb connect --no-keep-awake` lets the computer sleep. On Linux and Windows, your computer's own
 sleep settings apply.
 

@@ -231,6 +231,43 @@ describe("read tool", () => {
     await expect(read({ path: join(other, "notes.md") })).rejects.toThrow("resolves outside")
   })
 
+  // Guard proof: return the path as it came from agentPath; a skill that names .sixb/agent/… then
+  // sends the agent to a folder no computer has. Drop its first check, and a cloud sandbox, or a
+  // folder that keeps its own, reads elsewhere than asked.
+  test("reads the run's files on a computer where a cloud sandbox has them", async () => {
+    const context = await tempRoot()
+    await writeFile(join(context, "notes.md"), "run file")
+    const computer = await createHarness(undefined, undefined, context)
+    expect(await computer.read({ path: ".sixb/agent/notes.md" })).toMatchObject({
+      path: join(context, "notes.md"),
+      content: "run file",
+    })
+    expect((await computer.read({ path: "./.sixb//agent/notes.md" })).content).toBe("run file")
+    await expect(computer.read({ path: ".sixb/agent/../../notes.md" })).rejects.toThrow(
+      "does not exist"
+    )
+
+    const cloud = await createHarness()
+    await mkdir(join(cloud.root, ".sixb/agent"), { recursive: true })
+    await writeFile(join(cloud.root, ".sixb/agent/notes.md"), "cloud file")
+    expect(await cloud.read({ path: ".sixb/agent/notes.md" })).toMatchObject({
+      path: ".sixb/agent/notes.md",
+      content: "cloud file",
+    })
+  })
+
+  // Guard proof: drop outsideRemedy from the refusal; the agent tries the same screenshot in /tmp
+  // again, or gives up on it.
+  test("says how to read a file it does not open", async () => {
+    const context = await tempRoot()
+    const { read } = await createHarness(undefined, undefined, context)
+    const elsewhere = join(await tempRoot(), "shot.txt")
+    await writeFile(elsewhere, "x")
+    await expect(read({ path: elsewhere })).rejects.toThrow(
+      `Copy it into ${context} with bash to read it.`
+    )
+  })
+
   test("passes unusual paths as command arguments and reports file errors clearly", async () => {
     const { root, read, sandbox } = await createHarness()
     const path = "notes/$draft 'one'.txt"

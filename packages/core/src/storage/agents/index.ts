@@ -125,6 +125,7 @@ export type {
   RewindAgentApprovalsResult,
   SaveAgentMemoryInput,
   SaveAgentMemoryResult,
+  SaveAgentRunWorkInput,
   SearchAgentTurnVectorsInput,
   SearchAgentTurnVectorsResult,
   SettleAgentApprovalsInput,

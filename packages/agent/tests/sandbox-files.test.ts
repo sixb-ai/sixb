@@ -60,6 +60,19 @@ describe("resolveSandboxPath", () => {
     expect(resolveSandboxPath(at("/workspace/"), "/workspace/a/../b.txt")).toBe("/workspace/b.txt")
   })
 
+  test("finds the run's files on a computer where a cloud sandbox has them", () => {
+    const computer = at("/Users/ava/site", "/tmp/sixb-agent/run-1")
+    expect(resolveSandboxPath(computer, ".sixb/agent/out/a.png")).toBe(
+      "/tmp/sixb-agent/run-1/out/a.png"
+    )
+    expect(resolveSandboxPath(computer, "out/a.png")).toBe("/Users/ava/site/out/a.png")
+    // Beside a turn's own files, inside the working directory, the path leads where it says.
+    const lent = at("/workspace", ".sixb/agent/threads/thr_1")
+    expect(resolveSandboxPath(lent, ".sixb/agent/out/a.png")).toBe(
+      "/workspace/.sixb/agent/out/a.png"
+    )
+  })
+
   test("rejects empty paths, the directory itself, and paths that leave it", () => {
     for (const [path, reason] of [
       ["", "invalid_path"],

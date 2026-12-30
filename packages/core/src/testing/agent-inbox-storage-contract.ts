@@ -461,6 +461,24 @@ export function runAgentInboxStorageContractSuite<
           afterAnswer: true,
         })
 
+        // The same read asked again answers the same steers, and another read of the run does not.
+        const read = {
+          projectId,
+          threadId: "thr_steer",
+          runId: "run_1",
+          executionToken: "tok_live",
+          stepIndex: 2,
+          authorPrincipal: alice,
+        }
+        const again = await storage.agents.inbox.takeSteers({ ...read, afterAnswer: true })
+        expect(again.map((item) => [item.id, item.claimedBy])).toEqual(
+          taken.map((item) => [item.id, item.claimedBy])
+        )
+        expect(await storage.agents.inbox.takeSteers(read)).toEqual([])
+        expect(
+          await storage.agents.inbox.takeSteers({ ...read, stepIndex: 3, afterAnswer: true })
+        ).toEqual([])
+
         // Unclaimed list excludes claimed steers while keeping the immediate item.
         const unclaimed = await storage.agents.inbox.list({
           projectId,

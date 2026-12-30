@@ -267,6 +267,10 @@ export class PgAgentInboxStore implements AgentInboxStore {
             claimed_by_run_id IS NULL
             OR claimed_by_run_id <> ${input.runId}
             OR claimed_by_token <> ${input.executionToken}
+            OR (
+              claimed_by_step = ${input.stepIndex}
+              AND COALESCE(claimed_after_answer, FALSE) = ${input.afterAnswer ?? false}
+            )
           )
           AND mode = 'steer'
           AND immediate = FALSE
@@ -290,7 +294,6 @@ export class PgAgentInboxStore implements AgentInboxStore {
         WHERE project_id = ${input.projectId}
           AND thread_id = ${input.threadId}
           AND claimed_by_run_id = ${input.runId}
-          AND claimed_by_token = ${input.executionToken}
         ORDER BY seq ASC
         FOR UPDATE
       `

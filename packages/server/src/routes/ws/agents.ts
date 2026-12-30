@@ -30,6 +30,12 @@ interface AgentStreamSubscriptionState {
   unsubscribe: (() => void) | null
 }
 
+/**
+ * How often an open socket says it is alive, whatever else it sends: a client reconnects one that
+ * went silent, such as after its computer slept.
+ */
+const HEARTBEAT_MS = 15_000
+
 const SubscribeSchema = z.object({
   type: z.literal("subscribe"),
   runId: z.string().min(1),
@@ -119,11 +125,16 @@ export async function canAccessAgentThreadActivity(
 
 export function registerAgentStreamRoutes(app: Elysia, server: SixbServer) {
   const states = new WeakMap<object, AgentStreamSubscriptionState>()
+  const heartbeats = new WeakMap<object, ReturnType<typeof setInterval>>()
 
   return app.ws("/ws/agents", {
     open(ws) {
       states.set(wsStateKey(ws), { channel: null, runId: null, unsubscribe: null })
-      safeSend(ws, { type: "connected", channel: "agents" })
+      safeSend(ws, { type: "connected", channel: "agents", heartbeatMs: HEARTBEAT_MS })
+      heartbeats.set(
+        wsStateKey(ws),
+        setInterval(() => safeSend(ws, { type: "heartbeat" }), HEARTBEAT_MS)
+      )
     },
 
     async message(ws, message) {
@@ -153,6 +164,8 @@ export function registerAgentStreamRoutes(app: Elysia, server: SixbServer) {
     },
 
     close(ws) {
+      clearInterval(heartbeats.get(wsStateKey(ws)))
+      heartbeats.delete(wsStateKey(ws))
       stopSubscription(states.get(wsStateKey(ws)))
       states.delete(wsStateKey(ws))
     },

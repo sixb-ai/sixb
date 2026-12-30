@@ -89,6 +89,20 @@ describe("glob", () => {
   })
 })
 
+// Guard proof: pass the request's path as it came, in runSandboxSearch; on a computer, a skill that
+// names .sixb/agent/… searches a folder the user does not have.
+test("both search the run's files where a cloud sandbox has them", async () => {
+  const context = await tempRoot({ "skills/slides/SKILL.md": "Pick a layout.\n" })
+  const { glob, grep } = await harness({}, { contextDirectory: context })
+
+  expect(await glob.text({ pattern: "*.md", path: ".sixb/agent/skills" })).toContain(
+    "slides/SKILL.md"
+  )
+  expect(await grep.text({ pattern: "layout", path: ".sixb/agent/skills" })).toContain(
+    "1: Pick a layout."
+  )
+})
+
 describe("grep", () => {
   test("finds text grouped by file, with line numbers and what each file holds more", async () => {
     const { grep } = await harness({

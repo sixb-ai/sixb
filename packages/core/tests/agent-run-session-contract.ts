@@ -209,14 +209,22 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
 }
 
 /** A queued turn, with the host a session works against. */
-export async function seedAgentRun(id = "run-1", storage = new InMemoryStorage()) {
+export async function seedAgentRun(
+  id = "run-1",
+  storage = new InMemoryStorage(),
+  requestedBy?: UserPrincipal
+) {
   const broker = new InMemoryBroker()
   await storage.agents.threads.create({
     id: `thread-${id}`,
     projectId: PROJECT_ID,
     ownerPrincipal: { type: "system", id: "system" },
   })
-  const executionId = await createTestAgentExecution(storage, { projectId: PROJECT_ID, runId: id })
+  const executionId = await createTestAgentExecution(storage, {
+    projectId: PROJECT_ID,
+    runId: id,
+    ...(requestedBy ? { requestedBy } : {}),
+  })
   const run = await storage.agents.runs.create({
     id,
     projectId: PROJECT_ID,
@@ -547,6 +555,38 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
         },
       ])
       session.close()
+    })
+
+    // Guard proof: drop the execution token from the store's saveWork; the runner that lost the run
+    // writes over what the one holding it saved.
+    test("keeps its work as it goes, until another runner holds the run", async () => {
+      const { host, storage, run } = await seedAgentRun()
+      const session = await claim(host, { run, leaseExpiresAt: LAPSED })
+      if (!session) throw new Error("Expected the run to be claimed.")
+      const step = (index: number) => ({
+        id: `message-step-${index}`,
+        projectId: PROJECT_ID,
+        threadId: run.threadId,
+        runId: run.id,
+        role: "assistant" as const,
+        parts: [{ type: "text" as const, text: `Step ${index}.` }],
+      })
+      const kept = async () =>
+        (await storage.agents.runs.getWork({ projectId: PROJECT_ID, id: run.id })).map(
+          (message) => message.id
+        )
+
+      await session.saveWork([step(0)])
+      await session.saveWork([step(0), step(1)])
+      expect(await kept()).toEqual(["message-step-0", "message-step-1"])
+
+      const next = await claim(host, { run: session.run, leaseExpiresAt: LEASE })
+      expect(await session.saveWork([step(2)]).catch((error) => error)).toBeInstanceOf(
+        AgentExecutionLostError
+      )
+      expect(await kept()).toEqual(["message-step-0", "message-step-1"])
+      session.close()
+      next?.close()
     })
 
     // Guard proof: return the recorded model from AgentRunSession.models without
@@ -1633,7 +1673,7 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
     })
 
     // Removal proof: drop publishInboxRead from the in-process takeSteers, and the read never
-    // reaches the stream; drop the flush from the HTTP session's takeSteers, and over HTTP it lands
+    // reaches the stream; send takeSteers without `live.take()` over HTTP, and there it lands
     // before the chunk the runner streamed first.
     test("tells the stream what a step read, after what streamed before it, from what was stored", async () => {
       const { thread, say, turn, open, storage, published } = await seedConversation(claim)

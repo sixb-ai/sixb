@@ -42,15 +42,6 @@ import type { AgentTurnRuntime } from "./turn-runtime"
 import type { AgentRunFiles, AgentTurnContext } from "./types"
 
 /**
- * What a child did so far, kept in its thread however its run ends: a failed or stopped child
- * keeps it as an interrupted turn does. Its steps, and each message its parent sent it where it
- * read it.
- */
-export interface SubagentWork {
-  messages?: readonly AppendAgentMessageInput[]
-}
-
-/**
  * Run one child in its thread. Its request is the thread's messages, the task dated at the thread's
  * creation; what it did is the thread's next message, written with its finish. A held call stops it
  * after that step: it pauses, and its thread's next run continues it once the call is decided.
@@ -78,8 +69,11 @@ export async function runSubagent(input: {
   readonly history: SubagentHistory
   /** Created by the worker before the run's tools, which share its signal and accounting. */
   readonly runtime: AgentTurnRuntime
-  /** Filled once the model loop returns, for the worker to keep when the run fails afterwards. */
-  readonly work?: SubagentWork
+  /**
+   * Handed what the child did so far after each step, and once its model loop returned: its steps,
+   * and each message its parent sent it where it read it. Its thread keeps it however its run ends.
+   */
+  readonly onWork?: (messages: readonly AppendAgentMessageInput[]) => void
   /** Where it finds the files its parent handed over, and leaves the ones it returns. */
   readonly runFiles: AgentRunFiles
   /**
@@ -138,6 +132,9 @@ export async function runSubagent(input: {
     sandboxReadiness.signal,
     ...(context.environmentFailureSignal ? [context.environmentFailureSignal] : []),
   ])
+  const workOf = (did: PausableModelLoopResult) =>
+    subagentWorkMessages(did, run, inbox.deliveries, guard.reducedFromStep(), context.outputFileOf)
+  const finishedSteps: ModelStep[] = []
   let chunkIndex = 0
   const generation = await runModelLoop({
     model: plan.model,
@@ -168,6 +165,10 @@ export async function runSubagent(input: {
       }
     },
     recoverStep: guard.recoverStep,
+    onStepEnd: (step) => {
+      finishedSteps.push(step)
+      input.onWork?.(workOf({ status: "paused", steps: finishedSteps }))
+    },
     // One that arrives as the child answers is read too: it writes its result again, after it.
     beforeComplete: async (_step, stepIndex) => {
       const mail = await inbox.take(stepIndex + 1, { afterAnswer: true })
@@ -185,14 +186,8 @@ export async function runSubagent(input: {
     context.environmentFailureSignal?.throwIfAborted()
     throw subagentContextFailure(error, run) ?? error
   })
-  const work = subagentWorkMessages(
-    generation,
-    run,
-    inbox.deliveries,
-    guard.reducedFromStep(),
-    context.outputFileOf
-  )
-  if (input.work) input.work.messages = work
+  const work = workOf(generation)
+  input.onWork?.(work)
 
   return settleSubagent({
     ...input,
