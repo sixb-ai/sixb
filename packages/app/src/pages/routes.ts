@@ -39,11 +39,6 @@ export function objectTypesMapHref(objectTypeId?: string): string {
   return `/console/object-types?${params}`
 }
 
-/** Console › Graph with one type selected. */
-export function graphTypeHref(objectTypeId: string): string {
-  return `/console/graph?type=${encodeURIComponent(objectTypeId)}`
-}
-
 /** A workflow's canvas in Console › Workflows. */
 export function workflowHref(workflowId: string): string {
   return `/console/workflows/${encodeURIComponent(workflowId)}`

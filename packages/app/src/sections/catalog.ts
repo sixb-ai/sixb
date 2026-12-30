@@ -22,7 +22,10 @@ export interface SectionPageDefinition {
   readonly group?: string
   /** A signed-in person sees the page when the session's `access` allows any of these. */
   readonly requires?: readonly SectionAccess[]
-  /** Pages for one item below this one, such as a single sync under Syncs. */
+  /**
+   * Pages the navigation leaves out: one item below this page, such as a single sync under Syncs, or
+   * an earlier address that redirects here.
+   */
   readonly details?: readonly { readonly path: string; readonly exportName: string }[]
   /** Only in production: a branch's app leaves it out. */
   readonly productionOnly?: boolean
@@ -101,6 +104,7 @@ export const sectionCatalog: readonly SectionDefinition[] = [
         group: "ontology",
         details: [
           { path: "/console/object-types/:objectTypeId", exportName: "ConsoleObjectTypePage" },
+          { path: "/console/graph", exportName: "ConsoleGraphRedirect" },
         ],
       },
       {
@@ -109,7 +113,6 @@ export const sectionCatalog: readonly SectionDefinition[] = [
         exportName: "ConsoleObjectsPage",
         group: "ontology",
       },
-      { id: "graph", path: "/console/graph", exportName: "ConsoleGraphPage", group: "ontology" },
       {
         id: "actions",
         path: "/console/actions",

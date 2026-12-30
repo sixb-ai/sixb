@@ -1,7 +1,7 @@
 /*
- * The built-in canvases (a pipeline's steps, the ontology graph, a workflow's steps): React Flow's
- * base styles, and its edges, handles and controls in the theme's tokens. The overrides stay on
- * these canvases, so a project's own React Flow keeps its look.
+ * The built-in canvases (a pipeline's steps, a workflow's steps): React Flow's base styles, and
+ * its edges, handles and controls in the theme's tokens. The overrides stay on these canvases, so a
+ * project's own React Flow keeps its look.
  */
 @import "@xyflow/react/dist/style.css";
 

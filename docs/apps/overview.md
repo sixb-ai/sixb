@@ -268,9 +268,8 @@ from the top bar. ⌘K searches there too. Colors and fonts your `globals.css` s
 | Data | Datasets | `/console/datasets` | Each dataset's rows at any version across the whole page; **Details** shows what writes it, what reads it, its schema, and the run that wrote the version shown and the versions it was computed from |
 | Data | Pipelines | `/console/pipelines` | Each pipeline as a canvas of datasets and steps; select a dataset to see its rows, open **Runs** for each run's step results, and **Run now** to start one |
 | Data | Projections | `/console/projections` | Which dataset columns fill each object, link, or telemetry field, and its runs |
-| Ontology | Object types | `/console/object-types` | Each type with its properties, links and actions, searchable by any of them |
+| Ontology | Object types | `/console/object-types` | Each type with its properties, links and actions, searchable by any of them; **Map** shows them all at once, by folder |
 | Ontology | Objects | `/console/objects` | The objects updated last and a card per type; one type's objects, searchable, filtered and sorted, as cards or a table |
-| Ontology | Graph | `/console/graph` | The types and the links between them; select one to inspect it |
 | Ontology | Actions | `/console/actions` | Each action with its latest run, applied from its card; **Runs** lists every action run, filtered by action and status |
 | Ontology | Workflows | `/console/workflows` | Each workflow with its latest run |
 | | Logs | `/console/logs` | Logs as runs write them, filtered by kind and level and searchable |
@@ -289,6 +288,10 @@ to its workflow's page, which answers it.
 An object type opens its own page, such as `/console/object-types/Deal`: what it inherits and what
 extends it, then its properties, vectors, links, actions and the
 [projections](../projections/overview.md) that fill it.
+
+**Map** shows every object type at once, in an area for each folder of `ontology/`. A type sits under
+the one it extends, or the one it links to in the same folder. Point at a type to see its links. Open
+it to see what links to it on one side and what it links to on the other.
 
 A workflow opens as a canvas of its steps, such as `/console/workflows/review-deal`. **Run
 workflow** starts one with a form for its input. **Runs** lists its runs; selecting one draws each

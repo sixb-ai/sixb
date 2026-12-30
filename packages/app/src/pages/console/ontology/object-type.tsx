@@ -24,7 +24,7 @@ import { Box, ChevronRight, LayoutGrid, Network } from "lucide-react"
 import { Fragment, type ReactNode, useMemo } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { graphTypeHref, objectsOfTypeHref, objectTypeHref } from "../../routes"
+import { objectsOfTypeHref, objectTypeHref, objectTypesMapHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import { SkeletonText } from "../../section-ui"
 import { SkeletonBlock } from "../skeletons"
@@ -520,8 +520,8 @@ function TypeLinks({ typeId }: { typeId: string }) {
         </Link>
       </Button>
       <Button variant="outline" size="sm" asChild>
-        <Link to={graphTypeHref(typeId)}>
-          <Network /> Show in graph
+        <Link to={objectTypesMapHref(typeId)}>
+          <Network /> Show on the map
         </Link>
       </Button>
     </>
