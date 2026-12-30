@@ -1,3 +1,4 @@
+import { isSixbApiError } from "@sixb/client"
 import { listActiveRunsOptions, useSixbLogs } from "@sixb/client/hooks"
 import type { SixbLogLine } from "@sixb/client/logs"
 import { Button } from "@sixb/ui/components"
@@ -23,10 +24,11 @@ import { DAY_MS, DAY_REFRESH_MS, dayPosition } from "../definitions/run-day"
 import { isLogKind, logsOf, runLogs } from "./builders"
 import { levelTextClass, LineTime, RunLabel } from "./line-row"
 import { isRunFailure, lineError, lineFields, lineId, parseLineId, valueText } from "./lines"
+import { linesAround, type LogPart } from "./log-window"
 import { useLogMessages } from "./messages"
 import type { RunName } from "./names"
 
-/** The most lines of its run a panel reads, and how many it shows around the open one. */
+/** How many of the last lines of its run a panel reads, and how many it shows around the open one. */
 const RUN_LINES = 1000
 const RUN_LINES_SHOWN = 60
 /** The longest search the server takes. */
@@ -34,32 +36,78 @@ const LONGEST_SEARCH = 200
 const ACTIVE_EVERY_MS = 10_000
 const NOW_EVERY_MS = 30_000
 
-/** The line an address names, with the lines its run wrote, oldest first. */
-export function useOpenLine(openId: string | undefined, listed: readonly SixbLogLine[]) {
+export interface OpenLine {
+  readonly line: SixbLogLine | undefined
+  /** What its run wrote around it, oldest first. */
+  readonly runPart: LogPart
+  /** The address names a line the logs do not have, or no longer. */
+  readonly missing: boolean
+}
+
+/** The line an address names, with what its run wrote around it. */
+export function useOpenLine(openId: string | undefined, listed: readonly SixbLogLine[]): OpenLine {
   const address = parseLineId(openId)
   const kind = address && isLogKind(address.kind) ? address.kind : undefined
   const runId = address?.runId
   const builder = useMemo(() => runLogs(kind ?? "sync", runId ?? "-"), [kind, runId])
-  const { lines } = useSixbLogs(builder, {
+  const { lines, connected } = useSixbLogs(builder, {
     enabled: kind !== undefined,
     history: RUN_LINES,
     max: RUN_LINES,
   })
-  const isOpen = ({ cursor }: SixbLogLine) => cursor === address?.cursor
-  return { line: listed.find(isOpen) ?? lines.find(isOpen), runLines: lines }
+  const cursor = address?.cursor
+  const isOpen = (line: SixbLogLine) => line.cursor === cursor
+  const latest = lines.find(isOpen)
+  const inList = listed.find(isOpen)
+
+  // The run wrote on past what is read of its end, or the line is gone.
+  const loaded = lines.length > 0 || connected
+  const long = lines.length >= RUN_LINES
+  const { data: around, error } = useQuery({
+    queryKey: ["console-line", kind, runId, cursor],
+    queryFn: () => linesAround(builder, cursor ?? "", RUN_LINES_SHOWN),
+    enabled: kind !== undefined && loaded && !latest && (long || !inList),
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const line = inList ?? latest ?? around?.lines.find(isOpen)
+  const refused = isSixbApiError(error) && (error.status === 400 || error.status === 404)
+  return {
+    line,
+    runPart:
+      latest || !around
+        ? { lines: latest ? lines : [], moreBefore: long, moreAfter: false }
+        : around,
+    missing: !line && (around !== undefined || refused),
+  }
+}
+
+/** For the address of a line the logs no longer have, such as an old link. */
+export function MissingLinePanel({ onClose }: { readonly onClose: () => void }) {
+  const messages = useLogMessages()
+  return (
+    <ConsolePanel label={messages.missingTitle} onClose={onClose}>
+      <header>
+        <h2 className="pr-10 text-lg leading-7 font-semibold tracking-[-0.015em]">
+          {messages.missingTitle}
+        </h2>
+        <p className="mt-1 text-[0.8125rem] leading-5 text-muted-foreground">{messages.missing}</p>
+      </header>
+    </ConsolePanel>
+  )
 }
 
 /** One line in full: what it says, where it comes from, and what its run wrote around it. */
 export function LinePanel({
   line,
-  runLines,
+  runPart,
   name,
   rowProps,
   onClose,
   onRunPage = false,
 }: {
   readonly line: SixbLogLine
-  readonly runLines: readonly SixbLogLine[]
+  readonly runPart: LogPart
   readonly name: RunName
   readonly rowProps: OpenPanel["rowProps"]
   readonly onClose: () => void
@@ -158,9 +206,9 @@ export function LinePanel({
 
       <SameMessage line={line} />
 
-      {runLines.length > 0 ? (
+      {runPart.lines.length > 0 ? (
         <ConsolePanelSection title={messages.thisRun}>
-          <RunLines line={line} lines={runLines} rowProps={rowProps} />
+          <RunLines line={line} part={runPart} rowProps={rowProps} />
         </ConsolePanelSection>
       ) : null}
     </ConsolePanel>
@@ -295,11 +343,11 @@ function SameMessage({ line }: { readonly line: SixbLogLine }) {
 /** What the run wrote, around the open line, and how it ended where that is known. */
 function RunLines({
   line,
-  lines,
+  part: { lines, moreBefore, moreAfter },
   rowProps,
 }: {
   readonly line: SixbLogLine
-  readonly lines: readonly SixbLogLine[]
+  readonly part: LogPart
   readonly rowProps: OpenPanel["rowProps"]
 }) {
   const messages = useLogMessages()
@@ -307,7 +355,7 @@ function RunLines({
   const numbers = useNumbers()
   const { run } = line.context
   const last = lines.at(-1)
-  const failed = last !== undefined && isRunFailure(last)
+  const failed = !moreAfter && last !== undefined && isRunFailure(last)
   const { data: active } = useQuery({
     ...listActiveRunsOptions(),
     enabled: !failed,
@@ -320,10 +368,15 @@ function RunLines({
   const from = Math.max(0, Math.min(index - RUN_LINES_SHOWN / 2, lines.length - RUN_LINES_SHOWN))
   const shown = lines.slice(from, from + RUN_LINES_SHOWN)
   const later = lines.length - from - shown.length
+  const atEnd = later === 0 && !moreAfter
 
   return (
     <>
-      {from > 0 ? <Note>{messages.earlierLines(from, numbers.count(from))}</Note> : null}
+      {moreBefore ? (
+        <Note>{messages.moreEarlier}</Note>
+      ) : from > 0 ? (
+        <Note>{messages.earlierLines(from, numbers.count(from))}</Note>
+      ) : null}
       <ol className="-mx-2">
         {shown.map((other) => (
           <li key={other.cursor}>
@@ -346,8 +399,12 @@ function RunLines({
           </li>
         ))}
       </ol>
-      {later > 0 ? <Note>{messages.laterLines(later, numbers.count(later))}</Note> : null}
-      {later > 0 || !(failed || status) ? null : (
+      {moreAfter ? (
+        <Note>{messages.moreLater}</Note>
+      ) : later > 0 ? (
+        <Note>{messages.laterLines(later, numbers.count(later))}</Note>
+      ) : null}
+      {!atEnd || !(failed || status) ? null : (
         <p className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-2.5 py-1 text-[0.8125rem] leading-5 text-muted-foreground">
           <span className="col-start-2">
             {failed

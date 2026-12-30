@@ -12,9 +12,14 @@ export interface LineGroup {
   readonly newRun: boolean
 }
 
+/**
+ * Lines as rows. A row that is the same as in `previous` is that very object, so a list draws only
+ * the rows a new line changed.
+ */
 export function groupLines(
   lines: readonly SixbLogLine[],
-  order: "newest first" | "oldest first"
+  order: "newest first" | "oldest first",
+  previous: readonly LineGroup[] = []
 ): readonly LineGroup[] {
   const groups: [SixbLogLine, ...SixbLogLine[]][] = []
   for (const line of lines) {
@@ -33,14 +38,19 @@ export function groupLines(
     }
   }
 
+  const known = new Map(previous.map((group) => [group.key, group]))
   return groups.map((group, index) => {
     const oldest = order === "newest first" ? group.at(-1) : group[0]
     const before = groups[index - 1]?.[0]
-    return {
-      key: (oldest ?? group[0]).cursor,
-      lines: group,
-      newRun: !before || !isSameRun(before, group[0]),
-    }
+    const key = (oldest ?? group[0]).cursor
+    const newRun = !before || !isSameRun(before, group[0])
+    // A row's lines are one stretch of the logs: its two ends say which.
+    const same = known.get(key)
+    return same?.newRun === newRun &&
+      same.lines.length === group.length &&
+      same.lines[0].cursor === group[0].cursor
+      ? same
+      : { key, lines: group, newRun }
   })
 }
 

@@ -3,7 +3,6 @@ import { useLocale } from "@sixb/ui/lib/i18n"
 import { ArrowUp } from "lucide-react"
 import {
   memo,
-  type ReactNode,
   type RefObject,
   useCallback,
   useLayoutEffect,
@@ -62,7 +61,7 @@ export function LogList({
   const shownId = useRef<string>(undefined)
   const soughtId = useRef<string>(undefined)
   const [away, setAway] = useState(false)
-  const groups = useMemo(() => groupLines(window.lines, "newest first"), [window.lines])
+  const groups = useLineGroups(window.lines)
   const { hasNewer } = window
 
   const settle = useCallback(() => {
@@ -173,6 +172,14 @@ export function LogList({
   )
 }
 
+/** The rows of the lines, where a row no new line changed stays the same object. */
+function useLineGroups(lines: LogWindow["lines"]): readonly LineGroup[] {
+  const previous = useRef<readonly LineGroup[]>([])
+  const groups = useMemo(() => groupLines(lines, "newest first", previous.current), [lines])
+  previous.current = groups
+  return groups
+}
+
 /** Drawn again when its lines change, not with all else the page does. */
 const Rows = memo(function Rows({
   listRef,
@@ -189,7 +196,6 @@ const Rows = memo(function Rows({
   readonly rowProps: OpenPanel["rowProps"]
   readonly nameRun: ReturnType<typeof useRunNames>
 }) {
-  const { kinds } = useLogMessages()
   const openCursor = parseLineId(openId)?.cursor
   let day = dayOf(new Date())
 
@@ -197,29 +203,46 @@ const Rows = memo(function Rows({
     <ol ref={listRef} className="relative pt-2 pb-[calc(4rem+var(--safe-bottom,0px))]">
       {groups.flatMap((group) => {
         const [line] = group.lines
-        const { run } = line.context
         const itsDay = dayOf(new Date(line.at))
         const heading = itsDay === day ? [] : [<DayHeading key={itsDay} at={line.at} />]
         day = itsDay
         const isOpen = group.lines.some(({ cursor }) => cursor === openCursor)
         return [
           ...heading,
-          <Item key={group.key} group={group}>
-            <LineRow
-              group={group}
-              run={{ kind: kinds[run.kind], name: nameRun(run) }}
-              query={query}
-              link={{ ...rowProps(lineId(line)), "aria-current": isOpen || undefined }}
-            />
-          </Item>,
+          <Item
+            key={group.key}
+            group={group}
+            query={query}
+            isOpen={isOpen}
+            rowProps={rowProps}
+            nameRun={nameRun}
+          />,
         ]
       })}
     </ol>
   )
 })
 
-/** Off screen a row is not drawn, only as tall as it would be. */
-function Item({ group, children }: { readonly group: LineGroup; readonly children: ReactNode }) {
+/**
+ * Off screen a row is not drawn, only as tall as it would be. A new line comes in many times a
+ * second, over thousands of rows it leaves as they are.
+ */
+const Item = memo(function Item({
+  group,
+  query,
+  isOpen,
+  rowProps,
+  nameRun,
+}: {
+  readonly group: LineGroup
+  readonly query: string
+  readonly isOpen: boolean
+  readonly rowProps: OpenPanel["rowProps"]
+  readonly nameRun: ReturnType<typeof useRunNames>
+}) {
+  const { kinds } = useLogMessages()
+  const [line] = group.lines
+  const { run } = line.context
   return (
     <li
       data-key={group.key}
@@ -227,10 +250,15 @@ function Item({ group, children }: { readonly group: LineGroup; readonly childre
       data-oldest={group.lines.at(-1)?.at}
       className="px-0.5 py-px [contain-intrinsic-size:auto_56px] [content-visibility:auto] max-md:border-b max-md:border-border/60 @[40rem]/logs:[contain-intrinsic-size:auto_28px]"
     >
-      {children}
+      <LineRow
+        group={group}
+        run={{ kind: kinds[run.kind], name: nameRun(run) }}
+        query={query}
+        link={{ ...rowProps(lineId(line)), "aria-current": isOpen || undefined }}
+      />
     </li>
   )
-}
+})
 
 function DayHeading({ at }: { readonly at: string }) {
   const messages = useLogMessages()

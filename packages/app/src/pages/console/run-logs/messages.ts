@@ -57,6 +57,10 @@ export const en = {
     plural("en", count, { one: "1 earlier line", other: `${formatted} earlier lines` }),
   laterLines: (count: number, formatted: string) =>
     plural("en", count, { one: "1 later line", other: `${formatted} later lines` }),
+  moreEarlier: "Earlier lines",
+  moreLater: "Later lines",
+  missingTitle: "Line not found",
+  missing: "The logs no longer have it.",
   failed: "Failed",
   stillRunning: "Still running",
 } satisfies MessageTree
@@ -123,6 +127,10 @@ export const fr: Translation<typeof en> = {
       one: "1 ligne plus tard",
       other: `${formatted} lignes plus tard`,
     }),
+  moreEarlier: "Des lignes plus tôt",
+  moreLater: "Des lignes plus tard",
+  missingTitle: "Ligne introuvable",
+  missing: "Les journaux ne l’ont plus.",
   failed: "Échec",
   stillRunning: "Toujours en cours",
 }
