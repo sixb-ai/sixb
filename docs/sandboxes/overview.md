@@ -204,6 +204,9 @@ silently becomes the bot's. To let them work as the App's bot instead, add
 | A member whose account has to be reconnected | Fails | Fails, so they know to reconnect |
 | No member, such as a schedule | Works as the bot | Works as the bot |
 
+A run keeps the identity it began with. If its member disconnects GitHub meanwhile, it fails when
+Sixb next refreshes its access.
+
 Write access also lets the agent attach files to issues and pull requests: uploads to
 `uploads.github.com` carry the same scoped token, so a screenshot taken in the sandbox lands in a
 pull request description as the person who asked. GitHub refuses an App installation token on that

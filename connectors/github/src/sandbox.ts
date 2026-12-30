@@ -12,6 +12,9 @@ import { createAppJwtSigner, registerGitHubApp } from "./app-auth"
 import { type GitHubOAuthClient, githubOAuthClientOf } from "./oauth-client"
 import type { GitHubApp, GitHubAppAuthOptions } from "./types/options"
 
+/** The options of `githubApp()`, as `@sixb/connector-github/sandbox` names them. */
+export type GitHubAppOptions = GitHubAppAuthOptions
+
 export interface GitHubOAuthSandboxOptions {
   /**
    * The registered `github({ auth: { oauth } })` connector. Its connection supplies the user's
@@ -36,7 +39,8 @@ export interface GitHubOAuthSandboxOptions {
   /**
    * What the run of a person without a connected account does: `"fail"` (the default), so nobody's
    * work silently becomes a bot's, or `"fallback"`, which uses `fallback` for them too. An account
-   * that has to be reconnected, or a suspended member's, always fails.
+   * that has to be reconnected, or a suspended member's, always fails. A run keeps the identity it
+   * began with, whatever the person connects or disconnects meanwhile.
    */
   readonly whenNotConnected?: "fail" | "fallback"
 }
@@ -212,6 +216,10 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
   const fallback = parseFallback(options.fallback)
   const notConnectedFallback = parseWhenNotConnected(options.whenNotConnected, fallback)
 
+  // Who each person's run works as, by its signal: a renewal changes the token, not the author of
+  // the sandbox's commits.
+  const identities = new WeakMap<AbortSignal, "person" | "fallback">()
+
   return Object.freeze({
     async authorize(input: SandboxSourceAuthInput): Promise<SandboxSourceCredentials> {
       const { source, signal, requestedBy, connectionToken } = input
@@ -227,25 +235,37 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
         return fallback.authorize(input)
       } else {
         throw new Error(
-          "[SixbGitHub] User GitHub authentication requires a run requested by a user."
+          "[SixbGitHub] githubOAuth() works as the person who requested the run, and no person did. " +
+            "Give it a `fallback`, such as githubApp()."
         )
       }
 
       if (typeof connectionToken !== "function") {
         throw new Error(
-          "[SixbGitHub] Sandbox OAuth requires a host with connector connection support."
+          "[SixbGitHub] githubOAuth() only works as a sandbox's `auth`, where connected accounts " +
+            "can be read. Use githubApp() here."
         )
       }
 
+      const began = identities.get(signal)
       let parentToken: ConnectorAccessToken
       try {
         parentToken = await connectionToken(connector, selector)
       } catch (error) {
-        if (selector.owner.type !== "user" || !notConnectedFallback || !isNotConnected(error)) {
+        if (
+          selector.owner.type !== "user" ||
+          !notConnectedFallback ||
+          began === "person" ||
+          !isNotConnected(error)
+        ) {
           throw error
         }
+        identities.set(signal, "fallback")
         return notConnectedFallback.authorize(input)
       }
+      // They connected their account during the run, whose commits are the fallback's.
+      if (notConnectedFallback && began === "fallback") return notConnectedFallback.authorize(input)
+      identities.set(signal, "person")
 
       // The client that issued the person's token is the only one GitHub lets scope or revoke it.
       const { clientId, authorization: basicAuth } = client

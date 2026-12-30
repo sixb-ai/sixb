@@ -30,7 +30,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   go unused for 7 days, and the Console doesn't say when a preview is behind.
 - Opening the connection of a suspended member fails with `connector.authorization_invalid` instead
   of `connector.not_found`, so code that turns to another account for a person who has none doesn't
-  do it for them.
+  do it for them. It says so whether or not they had connected one. A connector the project doesn't
+  register fails with `connector.configuration_invalid`.
 
 ## 2026-12-31 — Sixb 0.2.20
 

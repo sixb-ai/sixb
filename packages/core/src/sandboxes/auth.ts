@@ -22,6 +22,11 @@ export type SandboxConnectionTokenResolver = (
 
 export interface SandboxSourceAuthInput {
   readonly source: SandboxSource
+  /**
+   * Aborts with the run, and stays the same object when Sixb renews the run's access. Renew as the
+   * identity the run began with, or reject: the sandbox keeps the first grant's `env`, which names
+   * the author of its commits.
+   */
   readonly signal: AbortSignal
   /** Who requested the run, when a person or service account started it. */
   readonly requestedBy?: AuthorizablePrincipal

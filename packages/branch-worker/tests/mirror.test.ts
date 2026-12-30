@@ -234,30 +234,62 @@ describe("the read of the remote", () => {
   })
 })
 
-// `githubApp()` names a read's two requests apart, and an auth may carry other services' credentials.
-// Guard check: hand git every credential in `gitCredentialEnv`: GitHub answers 400, "Duplicate
-// header".
-test("hands git the repository's credential once, and no other, through its environment", () => {
-  const github = {
-    origin: "https://github.com",
-    headers: { Authorization: "Basic dG9rZW4=" },
-  }
-
-  expect(
-    gitCredentialEnv("https://github.com/acme/shop.git", [
-      {
-        origin: "https://api.vault.example",
-        path: { prefix: "/" },
-        method: "GET",
-        headers: { Authorization: "Bearer other" },
-      },
-      { ...github, path: "/acme/shop.git/info/refs", method: "GET" },
-      { ...github, path: "/acme/shop.git/git-upload-pack", method: "POST" },
-    ])
-  ).toEqual({
+describe("the credential git reads with", () => {
+  const Authorization = "Basic dG9rZW4="
+  const vault = {
+    origin: "https://api.vault.example",
+    path: { prefix: "/" },
+    method: "GET",
+    headers: { Authorization: "Bearer other" },
+  } as const
+  const fetchRequests = (origin: string, repository: string) =>
+    [
+      { origin, path: `${repository}/info/refs`, method: "GET", headers: { Authorization } },
+      { origin, path: `${repository}/git-upload-pack`, method: "POST", headers: { Authorization } },
+    ] as const
+  const header = (origin: string) => ({
     GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
-    GIT_CONFIG_VALUE_0: "Authorization: Basic dG9rZW4=",
+    GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: ${Authorization}`,
+  })
+
+  // `githubApp()` names a read's two requests apart, and an auth may carry other services'
+  // credentials. Guard check: hand git every credential in `gitCredentialEnv`: GitHub answers 400,
+  // "Duplicate header".
+  test("is the repository's, once, and no other", () => {
+    const requests = [vault, ...fetchRequests("https://github.com", "/acme/shop.git")]
+
+    expect(gitCredentialEnv("https://github.com/acme/shop.git", requests)).toEqual(
+      header("https://github.com")
+    )
+  })
+
+  // Guard check: compare the URL's text with the origin in `gitCredentialEnv`.
+  test.each([
+    ["https://acme@git.example.com/acme/shop"],
+    ["https://GIT.example.com/acme/shop/"],
+    ["https://git.example.com:443/acme/shop"],
+  ])("is found for %s", (url) => {
+    const requests = fetchRequests("https://git.example.com", "/acme/shop")
+
+    expect(gitCredentialEnv(url, requests)).toEqual(header("https://git.example.com"))
+  })
+
+  // Guard check: take the origin's first credential in `gitCredentialEnv`.
+  test("is the one for the repository's path, not the API's on the same host", () => {
+    const origin = "https://git.example.com"
+    const api = { ...vault, origin, path: { prefix: "/api/v4/" } }
+
+    expect(
+      gitCredentialEnv(`${origin}/acme/shop.git`, [api, ...fetchRequests(origin, "/acme/shop.git")])
+    ).toEqual(header(origin))
+  })
+
+  test("is refused when the auth gave none for the repository, and unneeded on this machine", () => {
+    expect(() => gitCredentialEnv("https://git.example.com/acme/shop.git", [vault])).toThrow(
+      "`source.auth` gave no credential for GET https://git.example.com/acme/shop.git/info/refs"
+    )
+    expect(gitCredentialEnv("/srv/git/shop.git", [vault])).toEqual({})
   })
 })
 

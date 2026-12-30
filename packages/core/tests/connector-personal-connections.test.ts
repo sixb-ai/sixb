@@ -590,6 +590,28 @@ describe("personal connections in actions and workflows", () => {
     expect((await open("user-b")).accountId).toBe("account-a")
   })
 
+  // A sandbox may work as the project's bot for a member without a connection. Removal proof: check
+  // the connection before its owner in `requireReadableConnection`; the first reads as not found.
+  test("a suspended member or an unregistered connector never reads as not connected", async () => {
+    const harness = createHarness({ owners: ["user"] })
+    await suspend(harness, "user-a")
+    const selector = { owner: userOwner("user-a"), slot: "default" }
+
+    expectSixbError(
+      await rejectionOf(harness.service.connectConnection(harness.connector, selector)),
+      "connector.authorization_invalid"
+    )
+
+    const unregistered = defineConnector("elsewhere", harness.connector.adapter, {
+      owners: ["user"],
+    })
+    const refused = expectSixbError(
+      await rejectionOf(harness.service.connectConnection(unregistered, selector)),
+      "connector.configuration_invalid"
+    )
+    expect(refused.message).toContain("'elsewhere' is not registered in this project")
+  })
+
   test("a suspension revokes the person's own grants and nobody else's", async () => {
     const harness = createHarness({ owners: ["project", "user"] })
     const ada = await connectOwn(harness, "user-a")

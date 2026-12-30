@@ -440,10 +440,11 @@ function oauthFixture(
     revokeStatus?: number
     fallback?: SandboxSourceAuth
     whenNotConnected?: "fail" | "fallback"
-    /** The code the host refuses the person's token with. */
+    /** The code the host refuses the person's token with, from the start or once `refuse` says. */
     tokenRefused?: string
   } = {}
 ) {
+  let tokenRefused = options.tokenRefused
   const calls: { url: string; init?: RequestInit }[] = []
   const tokenLookups: unknown[] = []
   let invalidations = 0
@@ -508,9 +509,7 @@ function oauthFixture(
     selector: unknown
   ): Promise<ConnectorAccessToken> => {
     tokenLookups.push({ connector, selector })
-    if (options.tokenRefused) {
-      throw Object.assign(new Error("No token."), { code: options.tokenRefused })
-    }
+    if (tokenRefused) throw Object.assign(new Error("No token."), { code: tokenRefused })
     const accessToken = parentTokens[Math.min(tokenIndex++, parentTokens.length - 1)]!
     return {
       accessToken,
@@ -540,6 +539,14 @@ function oauthFixture(
     calls,
     auth,
     authorize,
+    /** One run, whose access the host authorizes again before it expires. */
+    run() {
+      const { signal } = new AbortController()
+      return () => authorize(undefined, signal)
+    },
+    refuse: (code: string | undefined) => {
+      tokenRefused = code
+    },
     tokenLookups,
     invalidations: () => invalidations,
   }
@@ -674,7 +681,7 @@ describe("GitHub OAuth workspace auth", () => {
     expect(background.tokenLookups).toHaveLength(0)
 
     const noFallback = oauthFixture({ requestedBy: { type: "serviceAccount", id: "svc_1" } })
-    await expect(noFallback.authorize()).rejects.toThrow("requires a run requested by a user")
+    await expect(noFallback.authorize()).rejects.toThrow("and no person did")
   })
 
   // Regression proof: catch every error in githubOAuth; an account to reconnect, a suspended member
@@ -703,6 +710,37 @@ describe("GitHub OAuth workspace auth", () => {
       expect(f.calls).toHaveLength(0)
     }
   )
+
+  // The sandbox's commits carry the first grant's author. Regression proof: drop
+  // `identities` from githubOAuth; the first run pushes as the bot, and the second as the person.
+  test("a run keeps the identity it began with", async () => {
+    const bot = botAccess()
+    const options = { fallback: bot.auth, whenNotConnected: "fallback" } as const
+
+    const person = oauthFixture(options)
+    const theirs = person.run()
+    expect((await theirs()).env).toEqual(USER_IDENTITY)
+    person.refuse("connector.not_found")
+    expect(await theirs().catch((error: unknown) => error)).toMatchObject({
+      code: "connector.not_found",
+    })
+
+    const unconnected = oauthFixture({ ...options, tokenRefused: "connector.not_found" })
+    const theBots = unconnected.run()
+    expect(await theBots()).toBe(bot.grant)
+    unconnected.refuse(undefined)
+    expect(await theBots()).toBe(bot.grant)
+    expect(unconnected.calls).toHaveLength(0)
+
+    // Their next run is theirs.
+    expect((await unconnected.run()()).env).toEqual(USER_IDENTITY)
+
+    // Someone suspended meanwhile loses the bot's access too.
+    unconnected.refuse("connector.authorization_invalid")
+    expect(await theBots().catch((error: unknown) => error)).toMatchObject({
+      code: "connector.authorization_invalid",
+    })
+  })
 
   test("a connected person works as themselves, and a project's connection never falls back", async () => {
     const bot = botAccess()
@@ -771,6 +809,16 @@ describe("GitHub OAuth workspace auth", () => {
     const f = oauthFixture({ grant })
     await expect(f.authorize()).rejects.toThrow("[SixbGitHub]")
     expect(f.calls.map((call) => call.init?.method)).toEqual(["POST", "DELETE"])
+  })
+
+  // As a project's `source.auth`, which no person's connection reads.
+  test("says to use githubApp() where no connected account can be read", async () => {
+    const auth = githubOAuth({ connector: OAUTH_CONNECTOR, owner: "project" })
+    const source = { type: "git", url: "https://github.com/acme/website.git" } as const
+
+    await expect(auth.authorize({ source, signal: new AbortController().signal })).rejects.toThrow(
+      "Use githubApp() here"
+    )
   })
 
   test("validates configuration before serving any request", () => {

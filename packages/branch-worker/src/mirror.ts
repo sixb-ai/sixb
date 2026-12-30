@@ -94,7 +94,8 @@ export class BranchMirror {
 
   /** The remote's heads: each branch's commit, by name. */
   private async remoteHeads(signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
-    const env = gitCredentialEnv(this.url, (await this.authorize(signal))?.requests ?? [])
+    const credentials = await this.authorize(signal)
+    const env = credentials ? gitCredentialEnv(this.url, credentials.requests) : {}
     const result = await git(["ls-remote", "--", this.url, "refs/heads/*"], {
       env,
       signal,
@@ -131,13 +132,29 @@ export class BranchMirror {
  *
  * One alone: git adds the header to every request it makes, and a source's `auth` lists the
  * requests of one repository apart. GitHub refuses a request with two `Authorization` headers.
+ *
+ * Nothing for a remote read without HTTP, such as a path on this machine.
  */
 export function gitCredentialEnv(
   url: string,
   credentials: readonly SandboxRequestCredential[]
 ): Record<string, string> {
-  const credential = credentials.find(({ origin }) => url.startsWith(`${origin}/`))
-  if (!credential) return {}
+  if (!/^https?:/i.test(url)) return {}
+
+  // As git asks it: the URL may name a user, a default port, or its host in capitals.
+  const { origin, pathname } = new URL(url)
+  const refs = `${pathname.replace(/\/+$/, "")}/info/refs`
+  const credential = credentials.find(
+    ({ origin: covered, path, method }) =>
+      covered === origin &&
+      (typeof path === "string" ? path === refs : refs.startsWith(path.prefix)) &&
+      (typeof method === "string" ? method === "GET" : method.includes("GET"))
+  )
+  if (!credential) {
+    throw new Error(
+      `[SixbBranchWorker] \`source.auth\` gave no credential for GET ${origin}${refs}.`
+    )
+  }
 
   return {
     GIT_CONFIG_COUNT: "1",
