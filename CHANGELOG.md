@@ -2,6 +2,34 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Highlights
+
+- `source` in `sixb.config.ts` takes the `auth` that reads the project's private repository
+  ([Branches](docs/deployment/branches.md#set-it-up)):
+
+  ```ts
+  source: { repository: "acme/shop", auth: githubApp({ appId, privateKey }) }
+  ```
+
+  It works in a project without a sandbox, and no longer reads the repository with the GitHub
+  account of someone who created a branch.
+- `githubApp()` sets a GitHub App up once: pass it to a connector's `auth.app`, to `source.auth` and
+  to a sandbox. Import it, and `githubOAuth()`, from `@sixb/connector-github`. The
+  `@sixb/connector-github/sandbox` import keeps working.
+- `githubOAuth({ whenNotConnected: "fallback" })` lets members who have not connected GitHub work as
+  the App's bot. By default their run still fails.
+
+### Upgrade notes
+
+- If `source` names a private repository, add `auth` to it: the sandbox factory's `auth` no longer
+  reads it. Until you do, branches still run, but the copies of a deleted git branch stay until they
+  go unused for 7 days, and the Console doesn't say when a preview is behind.
+- Opening the connection of a suspended member fails with `connector.authorization_invalid` instead
+  of `connector.not_found`, so code that turns to another account for a person who has none doesn't
+  do it for them.
+
 ## 2026-12-31 — Sixb 0.2.20
 
 0.2.20 rebuilds the Console around what fails, what runs and why, and runs agents in a process of their

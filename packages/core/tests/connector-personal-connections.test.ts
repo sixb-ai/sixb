@@ -582,7 +582,10 @@ describe("personal connections in actions and workflows", () => {
         slot: "default",
       })
 
-    const refused = expectSixbError(await rejectionOf(open("user-a")), "connector.not_found")
+    const refused = expectSixbError(
+      await rejectionOf(open("user-a")),
+      "connector.authorization_invalid"
+    )
     expect(refused.message).toContain("suspended member")
     expect((await open("user-b")).accountId).toBe("account-a")
   })
@@ -663,7 +666,10 @@ describe("personal connections in actions and workflows", () => {
       userId: "user-a",
       suspendedAt: harness.now(),
     })
-    const suspended = expectSixbError(await rejectionOf(adaSource.get()), "connector.not_found")
+    const suspended = expectSixbError(
+      await rejectionOf(adaSource.get()),
+      "connector.authorization_invalid"
+    )
     expect(suspended.message).toContain("suspended member")
   })
 })

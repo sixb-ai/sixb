@@ -259,8 +259,10 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
     // Like syncs, never open a suspended person's connection, even while its revocation is unfinished.
     const [readable] = await this.withoutSuspendedOwners([connection])
     if (!readable) {
+      // Not `connector.not_found`: code that then works as someone else must not for a person who
+      // lost their access.
       throw createConnectorCodedError(
-        "connector.not_found",
+        "connector.authorization_invalid",
         `Connector '${definition.id}' does not open the connections of a suspended member.`
       )
     }

@@ -168,7 +168,7 @@ user's organization access.
 Two helpers make the `auth` of a sandbox factory (see [repository authentication](../../docs/sandboxes/overview.md#repository-authentication)):
 
 - `githubApp({ appId, privateKey })`: mints repository-scoped App installation tokens and attributes commits to the App's bot account.
-- `githubOAuth({ connector, slot?, owner?, fallback? })`: mints repository-scoped user tokens from the requester's GitHub App OAuth connection, with the connector's own client ID and secret, and attributes commits and pull requests to that user. With write access it can also attach files to issues and pull requests, which GitHub refuses an App installation token for.
+- `githubOAuth({ connector, slot?, owner?, fallback?, whenNotConnected? })`: mints repository-scoped user tokens from the requester's GitHub App OAuth connection, with the connector's own client ID and secret, and attributes commits and pull requests to that user. With write access it can also attach files to issues and pull requests, which GitHub refuses an App installation token for.
 
 ```ts
 import { githubOAuth } from "@sixb/connector-github"
@@ -177,8 +177,10 @@ import { app } from "./lib/github-app"
 
 const auth = githubOAuth({
   connector: githubConnector,
-  // Optional: used only when no user requested the run (such as a scheduled workflow step)
+  // Optional: used when no user requested the run (such as a scheduled workflow step)
   fallback: app,
+  // Optional: use it for members who have not connected GitHub too. By default their run fails.
+  whenNotConnected: "fallback",
 })
 ```
 

@@ -1,4 +1,6 @@
+import type { SixbErrorCode } from "@sixb/core"
 import type {
+  ConnectorAccessToken,
   ConnectorConnectionSelector,
   SandboxOAuthConnector,
   SandboxRequestCredential,
@@ -27,11 +29,16 @@ export interface GitHubOAuthSandboxOptions {
    */
   readonly owner?: "user" | "project"
   /**
-   * Optional fallback used only when `owner` is `"user"` and no user requested the run (such as a
-   * scheduled or event-driven workflow step). Never used when a user requested the run and lacks a
-   * connection, so a person's run never silently commits as a bot.
+   * Optional access, such as `githubApp()`, used when `owner` is `"user"` and no user requested the
+   * run, such as a scheduled or event-driven workflow step.
    */
   readonly fallback?: SandboxSourceAuth
+  /**
+   * What the run of a person without a connected account does: `"fail"` (the default), so nobody's
+   * work silently becomes a bot's, or `"fallback"`, which uses `fallback` for them too. An account
+   * that has to be reconnected, or a suspended member's, always fails.
+   */
+  readonly whenNotConnected?: "fail" | "fallback"
 }
 
 const API = "https://api.github.com"
@@ -203,6 +210,7 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
   const slot = parseSlot(options.slot)
   const ownerMode = parseOwnerMode(options.owner)
   const fallback = parseFallback(options.fallback)
+  const notConnectedFallback = parseWhenNotConnected(options.whenNotConnected, fallback)
 
   return Object.freeze({
     async authorize(input: SandboxSourceAuthInput): Promise<SandboxSourceCredentials> {
@@ -227,6 +235,16 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
         throw new Error(
           "[SixbGitHub] Sandbox OAuth requires a host with connector connection support."
         )
+      }
+
+      let parentToken: ConnectorAccessToken
+      try {
+        parentToken = await connectionToken(connector, selector)
+      } catch (error) {
+        if (selector.owner.type !== "user" || !notConnectedFallback || !isNotConnected(error)) {
+          throw error
+        }
+        return notConnectedFallback.authorize(input)
       }
 
       // The client that issued the person's token is the only one GitHub lets scope or revoke it.
@@ -259,7 +277,6 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
           },
         })
 
-      let parentToken = await connectionToken(connector, selector)
       let grant: unknown
       try {
         grant = await scopeToken(parentToken.accessToken)
@@ -398,6 +415,27 @@ function parseFallback(value: SandboxSourceAuth | undefined): SandboxSourceAuth 
   }
   const authorize = value.authorize.bind(value)
   return Object.freeze({ authorize })
+}
+
+/** The access of a person without a connected account: `fallback`, when the project says so. */
+function parseWhenNotConnected(
+  value: "fail" | "fallback" | undefined,
+  fallback: SandboxSourceAuth | undefined
+): SandboxSourceAuth | undefined {
+  if (value === undefined || value === "fail") return undefined
+  if (value !== "fallback") {
+    throw new Error('[SixbGitHub] whenNotConnected must be "fail" or "fallback".')
+  }
+  if (!fallback) {
+    throw new Error('[SixbGitHub] whenNotConnected: "fallback" requires a fallback.')
+  }
+  return fallback
+}
+
+/** The person has no account connected in the slot: they never connected one, or disconnected it. */
+function isNotConnected(error: unknown): boolean {
+  const notFound: SixbErrorCode = "connector.not_found"
+  return record(error) && error.code === notFound
 }
 
 /**

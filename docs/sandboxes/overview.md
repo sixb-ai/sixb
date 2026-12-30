@@ -193,6 +193,17 @@ Each run narrows the user's OAuth token to that single repository and requested 
 permissions, sets their Git author and committer identity, and revokes only the scoped token when
 the run ends.
 
+A member who has not connected GitHub can't run the agent in the repository: their work never
+silently becomes the bot's. To let them work as the App's bot instead, add
+`whenNotConnected: "fallback"`:
+
+| The run was requested by | `"fail"` (default) | `"fallback"` |
+|---|---|---|
+| A member who connected GitHub | Works as them | Works as them |
+| A member who has not | Fails | Works as the bot |
+| A member whose account has to be reconnected | Fails | Fails, so they know to reconnect |
+| No member, such as a schedule | Works as the bot | Works as the bot |
+
 Write access also lets the agent attach files to issues and pull requests: uploads to
 `uploads.github.com` carry the same scoped token, so a screenshot taken in the sandbox lands in a
 pull request description as the person who asked. GitHub refuses an App installation token on that
