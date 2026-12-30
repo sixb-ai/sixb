@@ -349,6 +349,7 @@ describe("a runner outside the worker", () => {
     await session.saveWork([
       {
         step: 0,
+        ended: true,
         messages: [
           {
             id: "msg_work",

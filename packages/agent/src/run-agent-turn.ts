@@ -232,9 +232,10 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
     content: readonly ModelAssistantPart[],
     missingToolResultText?: string
   ) => {
-    work.keep(
-      stepIndex,
-      turnStepMessages({
+    work.keep({
+      step: stepIndex,
+      ended: missingToolResultText !== UNANSWERED_TOOL_RESULT_TEXT,
+      messages: turnStepMessages({
         stepIndex,
         content,
         missingToolResultText,
@@ -244,8 +245,8 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
         request: stepRequests[stepIndex],
         outputFileOf: context.outputFileOf,
         authorPrincipal: context.authorPrincipal,
-      })
-    )
+      }),
+    })
   }
 
   try {

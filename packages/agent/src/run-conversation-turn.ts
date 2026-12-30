@@ -243,6 +243,7 @@ export async function runConversationTurn(input: {
     // Its runner stopped: it releases the run rather than calls it done.
     if (signal.aborted) throw error
   } finally {
+    work.close()
     delegation?.close()
     runtime?.dispose()
     await environment?.dispose()

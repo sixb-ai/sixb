@@ -76,6 +76,7 @@ export type {
   ListAgentThreadsResult,
   ReclaimAgentRunInput,
   RequestAgentRunCancelInput,
+  SaveAgentRunStepWork,
   SaveAgentRunWorkInput,
   StartAgentRunInput,
   SubagentRunFile,

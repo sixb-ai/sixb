@@ -1007,7 +1007,9 @@ class InMemoryAgentRunStore implements AgentRunStore {
     }
     const runKey = key(input.projectId, input.id)
     const kept = new Map(this.state.work.get(runKey))
-    for (const step of input.steps) kept.set(step.step, clone(step))
+    for (const { step, messages, ended } of input.steps) {
+      if (ended || !kept.has(step)) kept.set(step, clone({ step, messages }))
+    }
     this.state.work.set(runKey, kept)
   }
 

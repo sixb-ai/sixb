@@ -152,15 +152,16 @@ describe("endLapsedAgentRuns", () => {
       id: run.id,
       executionToken,
       steps: [
-        { step: 0, messages: [said("step-1", "assistant", "Looking.")] },
+        { step: 0, ended: true, messages: [said("step-1", "assistant", "Looking.")] },
         {
           step: 1,
+          ended: true,
           messages: [
             said(steerId, "user", "Only the west."),
             said("step-2", "assistant", "The west"),
           ],
         },
-        { step: 2, messages: [said("step-3", "assistant", " is up.")] },
+        { step: 2, ended: true, messages: [said("step-3", "assistant", " is up.")] },
       ],
     })
     const thread = async () =>

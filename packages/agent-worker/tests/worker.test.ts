@@ -14042,6 +14042,36 @@ describe("AgentWorker", () => {
     }
   })
 
+  // Guard proof: leave out a step without content in subagentStepMessages; the steps after it are
+  // then counted, and their requests weighed, one too early.
+  test("keeps a child's step in which its model said nothing", async () => {
+    let calls = 0
+    const model = new WorkerTestModel({
+      modelId: "mock-model",
+      stream: async () => {
+        calls += 1
+        return calls > 1
+          ? answerStream("Done.")
+          : stream([{ type: "stream-start", warnings: [] }, finish("pause")])
+      },
+    })
+    const family = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory())
+    const {
+      children: [spawned],
+    } = await spawnChildOfRunningTurn(family, { text: "Delegate." })
+    if (!spawned) throw new Error("Expected the child.")
+    await runChildren(family, [spawned.runId])
+
+    const storage = agentStorageOf(family)
+    const run = await storage.runs.getById({ projectId: PROJECT_ID, id: spawned.runId })
+    const { messages } = await storage.messages.list({
+      projectId: PROJECT_ID,
+      threadId: run?.threadId ?? "",
+    })
+    const answer = messages.find((message) => message.role === "assistant")
+    expect(answer?.parts.map((part) => part.type)).toEqual(["step-start", "step-start", "text"])
+  })
+
   test("drain lets a running turn finish as succeeded without claiming new turns", async () => {
     // Regression proof: have `drain()` call `stop()` directly; the first turn ends cancelled with
     // `finishReason: "interrupted"` instead of answering.

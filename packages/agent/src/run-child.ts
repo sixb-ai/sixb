@@ -317,6 +317,7 @@ export class ChildRunner {
         await session.events.publishRunFinished(finalized.run)
       }
     } finally {
+      work.close()
       releaseLease?.()
       await session.close()
       runtime?.dispose()

@@ -565,6 +565,7 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       if (!session) throw new Error("Expected the run to be claimed.")
       const step = (index: number) => ({
         step: index,
+        ended: true,
         messages: [
           {
             id: `message-step-${index}`,

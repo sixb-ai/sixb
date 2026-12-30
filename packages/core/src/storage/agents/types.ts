@@ -683,11 +683,19 @@ export interface AgentRunStepWork {
   readonly messages: readonly AppendAgentMessageInput[]
 }
 
+export interface SaveAgentRunStepWork extends AgentRunStepWork {
+  /**
+   * Whether the step ended. What was kept of it before its tools ran never replaces anything: a
+   * save that arrives late is older than what is there.
+   */
+  readonly ended: boolean
+}
+
 export interface SaveAgentRunWorkInput {
   readonly id: string
   readonly projectId: string
   readonly executionToken: string
-  readonly steps: readonly AgentRunStepWork[]
+  readonly steps: readonly SaveAgentRunStepWork[]
 }
 
 export interface RequestAgentRunCancelInput {
@@ -965,8 +973,8 @@ export interface AgentRunStore {
    */
   confirmExecutionOwnership(input: ConfirmAgentRunExecutionOwnershipInput): Promise<AgentRunRecord>
   /**
-   * Keep steps of a running run, each in place of what it kept of that step before, for whoever
-   * ends it when its runner no longer can. Fenced by token. No thread reads them, and `finish`
+   * Keep steps of a running run, for whoever ends it when its runner no longer can: one that ended
+   * in place of what was kept of it before. Fenced by token. No thread reads them, and `finish`
    * drops them.
    */
   saveWork(input: SaveAgentRunWorkInput): Promise<void>

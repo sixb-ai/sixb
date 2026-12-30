@@ -136,12 +136,13 @@ export async function runSubagent(input: {
   ])
   const keepStep = (
     stepIndex: number,
-    content: readonly ModelAssistantPart[],
+    content: readonly ModelAssistantPart[] | undefined,
     missingToolResultText?: string
   ) => {
-    work.keep(
-      stepIndex,
-      subagentStepMessages({
+    work.keep({
+      step: stepIndex,
+      ended: missingToolResultText !== UNANSWERED_TOOL_RESULT_TEXT,
+      messages: subagentStepMessages({
         stepIndex,
         content,
         missingToolResultText,
@@ -149,8 +150,8 @@ export async function runSubagent(input: {
         deliveries: inbox.deliveries,
         reducedFromStep: guard.reducedFromStep(),
         outputFileOf: context.outputFileOf,
-      })
-    )
+      }),
+    })
   }
   let chunkIndex = 0
   const generation = await runModelLoop({
@@ -202,7 +203,9 @@ export async function runSubagent(input: {
     throw subagentContextFailure(error, run) ?? error
   })
   if (generation.status === "aborted") {
-    keepStep(generation.steps.length, generation.partialContent, CANCELLED_TOOL_RESULT_TEXT)
+    const { steps, partialContent } = generation
+    const content = partialContent.length > 0 ? partialContent : undefined
+    keepStep(steps.length, content, CANCELLED_TOOL_RESULT_TEXT)
   }
 
   return settleSubagent({
@@ -341,11 +344,12 @@ async function finishSubagent(input: {
 
 /**
  * What one step of a child adds to its thread: each message its parent sent it that it read right
- * before the step, then the step. A step cut short before it produced anything adds only those.
+ * before the step, then the step.
  */
 function subagentStepMessages(input: {
   readonly stepIndex: number
-  readonly content: readonly ModelAssistantPart[]
+  /** None for a step cut short before it produced anything. */
+  readonly content: readonly ModelAssistantPart[] | undefined
   /** What its calls without a result say. */
   readonly missingToolResultText?: string
   readonly run: SubagentRunRecord
@@ -366,7 +370,7 @@ function subagentStepMessages(input: {
   const mail = input.deliveries
     .filter((delivery) => delivery.afterSteps === stepIndex)
     .map((delivery) => message("user", delivery.parts))
-  if (input.content.length === 0) return mail
+  if (!input.content) return mail
 
   const trace = agentTraceFromStepContent(input.content, {
     errorDetails: { threadId: run.threadId, runId: run.id },
