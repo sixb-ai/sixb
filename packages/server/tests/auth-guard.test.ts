@@ -399,6 +399,23 @@ describe("server auth guard", () => {
     expect(response.headers.get("set-cookie")).toContain("sixb_csrf_app=")
   })
 
+  test("leaves out of the session a group the project no longer defines", async () => {
+    const { sixb, storage } = createRuntime({ auth: true })
+    const seeded = await seedSession(storage)
+    await storage.auth.groupMemberships.upsert({
+      projectId: "test-project",
+      userId: "usr_1",
+      groupId: "removed-from-the-code",
+      source: "manual",
+    })
+
+    const response = await createApp(sixb).fetch(
+      new Request("http://localhost/api/auth/session", { headers: { cookie: seeded.cookie } })
+    )
+
+    expect(await response.json()).toMatchObject({ user: { groupIds: ["security-admins"] } })
+  })
+
   test("signs a device in as a bearer session that refreshes and signs out", async () => {
     const { sixb, storage } = createRuntime({ auth: true })
     const seeded = await seedSession(storage)

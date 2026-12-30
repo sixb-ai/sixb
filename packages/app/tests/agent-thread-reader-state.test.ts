@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { createCurrentUser } from "@sixb/core/current-user"
 import { agentThreadState } from "../src/agent/thread-reader-state"
 import type { AgentThread } from "../src/agent/types"
 import type { CurrentUser } from "../src/session"
@@ -6,8 +7,8 @@ import type { CurrentUser } from "../src/session"
 type StateSources = Pick<AgentThread, "activeRunId" | "lastRun" | "read">
 type LastRun = NonNullable<StateSources["lastRun"]>
 
-const alice: CurrentUser = { id: "usr_alice", email: "alice@example.com", groupIds: [] }
-const bob: CurrentUser = { id: "usr_bob", email: "bob@example.com", groupIds: [] }
+const alice = createCurrentUser({ id: "usr_alice", email: "alice@example.com", groupIds: [] })
+const bob = createCurrentUser({ id: "usr_bob", email: "bob@example.com", groupIds: [] })
 
 function thread(overrides: Partial<StateSources> = {}): StateSources {
   return { activeRunId: null, ...overrides }

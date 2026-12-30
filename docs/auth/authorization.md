@@ -182,7 +182,7 @@ each request against the caller's grants.
 
 Requests from an app or API are checked against the caller's grants. An action or workflow, once admitted, runs your registered server code with trusted access to the project. It does not inherit the caller's resource restrictions inside its handlers.
 
-Treat permission to run a command as permission to perform the changes that command allows. Validate its inputs and enforce any record-specific business restrictions in your code.
+Treat permission to run a command as permission to perform the changes that command allows. Validate its inputs and enforce any record-specific business restrictions in your code: an action's handlers receive the [`user`](../actions/overview.md#know-who-requested-the-run) who requested it, with their groups.
 
 Agents, and the project tools they call, use the agent's execution permissions. See [AI](../models/overview.md#control-access), [tools](../models/tools-and-authorization.md#use-project-data-in-a-tool), and [AI workflow tasks](../workflows/overview.md#add-an-ai-task).
 

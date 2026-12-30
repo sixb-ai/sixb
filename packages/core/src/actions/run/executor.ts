@@ -4,6 +4,7 @@ import { createSixbError, type SixbCodedError } from "../../errors/internal"
 import type { RequestClient } from "../../execution/request-client"
 import { PendingTasks } from "../../pending-tasks"
 import type { ActionRunRecord } from "../../storage"
+import type { CurrentUser } from "../../users/current-user"
 import {
   type ActionRunRequestPayload,
   type AssertCanReuseActionRun,
@@ -29,6 +30,8 @@ export interface ActionRunRequest {
   readonly onRequested?: (runId: string) => void | Promise<void>
   /** Set when the requester views the subject's type through a condition. */
   readonly readSubjectAsRequester?: ReadSubjectAsRequester
+  /** The person who requested the run, `null` when none did. Never persisted. */
+  readonly user: CurrentUser | null
   /** The artifacts the requester reaches: those the run's handlers reach. */
   readonly artifactsAsRequester: ArtifactsRuntime
   /** Set when an HTTP request requested the run directly. Never persisted. */
@@ -176,6 +179,7 @@ export class ActionRunExecutor {
         run,
         execution,
         signal: request.signal,
+        user: request.user,
         artifactsAsRequester: request.artifactsAsRequester,
         ...(request.readSubjectAsRequester === undefined
           ? {}

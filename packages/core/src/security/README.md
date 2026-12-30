@@ -33,7 +33,8 @@ when it is a user, and to no one otherwise. `currentGroups()` binds to the group
 resolved from, a service account's included, less those the code no longer defines (`ReaderGroups`).
 Neither binds to `execution.requestedBy`, the user an agent's service account may run for. Queries
 keep binding both to that requester, whose groups are read from storage when the execution runs
-under another authority.
+under another authority. An action's `user` is that requester too, with the same groups: the request
+resolves it through its own reader, before the run becomes trusted.
 
 `AuthorizedObjectReader` reads through `createConditionalReadScope` for that scope, so get, list,
 query, count, facets, search, links and traversals see only matching objects, before `LIMIT` and

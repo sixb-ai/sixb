@@ -1,12 +1,12 @@
 import { type GetAuthSessionResponse, signOut } from "@sixb/client"
 import { getAuthSessionOptions } from "@sixb/client/hooks"
+import { type CurrentUser, createCurrentUser } from "@sixb/core/current-user"
 import { useQuery } from "@tanstack/react-query"
-import { useCallback } from "react"
+import { useCallback, useMemo } from "react"
 import { forgetStoredPanels } from "./agent/panel-storage"
 import { forgetRecentContext } from "./agent/utils/recent-context"
 
-/** The signed-in person: their id, email, display name, avatar and groups. */
-export type CurrentUser = Extract<GetAuthSessionResponse, { readonly authenticated: true }>["user"]
+export type { CurrentUser }
 
 /** Which Settings pages about the project the signed-in person may open. */
 export type SessionAccess = Extract<
@@ -15,14 +15,19 @@ export type SessionAccess = Extract<
 >["access"]
 
 /**
- * The signed-in person, or `null` when auth is off or nobody is signed in.
+ * The signed-in person, or `null` when auth is off or nobody is signed in. An action's handler
+ * receives the same object as `user`, so both can call one rule.
  *
  * The app loads the session before its first render and keeps it in the query cache, so inside a
  * Sixb app this returns at once instead of fetching the session again.
  */
 export function useCurrentUser(): CurrentUser | null {
   const { data } = useQuery({ ...getAuthSessionOptions(), staleTime: Number.POSITIVE_INFINITY })
-  return data?.authenticated ? data.user : null
+  const user = data?.authenticated ? data.user : null
+
+  // Not in the query's `select`, which keeps the user it gave before when both have the same id:
+  // a new name or picture would never show.
+  return useMemo(() => user && createCurrentUser(user), [user])
 }
 
 /** What the signed-in person may open, or `null` when nobody is signed in. */

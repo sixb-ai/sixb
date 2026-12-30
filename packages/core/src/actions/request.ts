@@ -101,8 +101,13 @@ export async function requestAction(
   // `persistActionRun` checks an existing run id before creating its durable execution. Keep
   // process-local delegation outside that oracle unless it carries durable grant provenance.
   void getAuthorizationRef(runtimeAuthorization)
-  // A run starts only while its caller still waits for it; an aborted caller gets its abort.
   const executor = getActionRunExecutor(runtime)
+
+  // Read through the caller's own reader: the run is trusted code, and would find every group of a
+  // person whose access token holds only some.
+  const user = await objectReader.requestingUser()
+
+  // A run starts only while its caller still waits for it; an aborted caller gets its abort.
   request.signal?.throwIfAborted()
 
   const payload = {
@@ -195,6 +200,7 @@ export async function requestAction(
     assertCanReuse,
     signal: request.signal,
     onRequested: request.onRequested,
+    user,
     artifactsAsRequester: getCallerArtifacts(runtime),
     ...(client === undefined ? {} : { client }),
     ...(conditioned

@@ -12,6 +12,7 @@ import type { OntologyMutationRuntime } from "../../runtime/ontology-mutations"
 import type { TrustedSharesRuntime } from "../../shares/execution"
 import type { ActionRunRecord, ActionRunStorage, ObjectRow, Storage } from "../../storage"
 import type { UsersRuntime } from "../../users"
+import type { CurrentUser } from "../../users/current-user"
 import type { ActionsRuntime } from "../execution"
 import type { ActionRunSignals } from "./signals"
 
@@ -37,6 +38,8 @@ export interface ActionRunContext {
   readonly ontologyMutations: OntologyMutationRuntime
   readonly sixb: ActionExecutionFacade
   readonly actions: Pick<SixbDefinitions["actions"], "getById">
+  /** The person who requested the run, resolved before it started. Kept in memory only. */
+  readonly user: CurrentUser | null
   /** Who started the chain of executions the run belongs to, when a principal did. */
   readonly requestedBy: AuthorizablePrincipal | undefined
   /**

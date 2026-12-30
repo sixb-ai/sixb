@@ -1,3 +1,4 @@
+export type { CurrentUser } from "./current-user"
 export type {
   ListUsersInput,
   MemberStatusRuntime,

@@ -248,15 +248,15 @@ messages, and so can a workflow that an incoming message starts.
 
 When no row names the account, such as when sending a new message, use the person who requested
 the run. Every handler receives them as
-[`requestedBy`](../actions/overview.md#know-who-requested-the-run):
+[`user`](../actions/overview.md#know-who-requested-the-run):
 
 ```ts
 export const sendEmail = defineAction("sendEmail")
   .params({ raw: param("string") })
-  .writeback(async ({ params, requestedBy, sixb }) => {
-    if (requestedBy?.type !== "user") throw new Error("Only a member can send email.")
+  .writeback(async ({ params, user, sixb }) => {
+    if (!user) throw new Error("Only a member can send email.")
 
-    const client = await sixb.connector(gmail, { owner: requestedBy, slot: "default" })
+    const client = await sixb.connector(gmail, { owner: user, slot: "default" })
     await client.gmail.messages.send("me", { raw: params.raw })
   })
 ```
@@ -287,7 +287,7 @@ the message. To tell him why, reject the request in `.validate()`:
 A run no one requested can use anyone's connection, so the owner your code passes decides whose
 account changes:
 
-- **Take the owner from the row or from `requestedBy`, never from a parameter.** In a run started
+- **Take the owner from the row or from `user`, never from a parameter.** In a run started
   by a shared link or an event, a parameter would let its sender choose any account.
 - **Let only the sync write the owner property.** Anyone who can edit it can point a row at
   someone else's account.

@@ -125,47 +125,62 @@ an `ActionValidationError` from `@sixb/core`. The caller reads its message, as a
 
 ## Know who requested the run
 
-Every handler receives `requestedBy`, the principal behind the run: `{ type: "user", id }` or
-`{ type: "serviceAccount", id }`, or `undefined` when no one requested it.
+Every handler receives `user`, the person the run happens for, or `null` when no person requested
+it. For example, let only a ticket's assignee, its team or a manager close it:
 
-| The run was requested by | `requestedBy` |
+```ts
+import { defineAction } from "@sixb/core"
+import { Ticket } from "../ontology/ticket"
+import { managers } from "../security/groups/managers"
+
+export const closeTicket = defineAction("closeTicket")
+  .on(Ticket)
+  .params({})
+  .validate(({ target, user }) => {
+    const { assignee, team } = target.properties
+    if (user?.is(assignee) || user?.inGroup(team) || user?.inGroup(managers)) return
+
+    return { error: "Only the ticket's assignee, its team or a manager can close it." }
+  })
+  .edits(({ objects, subject, user }) => {
+    objects(Ticket).byId(subject.primaryId).update({ status: "closed", closedBy: user })
+  })
+```
+
+| `user` | |
 | --- | --- |
-| A signed-in user, from the app or the API | That user |
-| A [service account or its token](../auth/members.md#service-accounts-and-tokens) | That service account |
-| A workflow step or the agent | Whoever started the workflow or the agent conversation |
-| A schedule, an event, a [shared link](../auth/shared-access.md), or a project without `auth` | `undefined` |
+| `user.is(assignee)` | Whether they are this [user](../ontology/properties.md#reference-a-user), or one of a list |
+| `user.inGroup(managers)` | Whether they are in this [group](../auth/authorization.md#define-a-group), or in one of a list: definitions, or the value of a [`ref.group()`](../ontology/properties.md#reference-a-group) property |
+| `user.id`, `user.email`, `user.displayName`, `user.avatarUrl`, `user.groupIds` | Their profile and groups |
 
-`requestedBy` says on whose behalf the run happens, not that this person approved this exact
-request: when the agent requests an action, in a conversation or a workflow AI task, it is still
-the person who started that conversation or workflow.
+- Pass `is` and `inGroup` a property as it is: an empty one matches no one.
+- `user` is itself a user reference: store it in a `ref.user()` property, which keeps only its ID.
+- When they request the action with an
+  [access token](../auth/members.md#service-accounts-and-tokens), they have only the groups the
+  token allows. When a workflow they started requests it, or an agent running with its own
+  permissions, they have all their groups.
 
-Once you check `requestedBy?.type === "user"`, the value is a
-[user reference](../ontology/properties.md#reference-a-user): compare it with one, or store it.
-For example, let only the assignee close a ticket:
+A role's `can.apply` decides who may request the action at all, before the run starts. Use `user`
+for the rules that depend on the object. In the app,
+[`useCurrentUser()`](../apps/overview.md#know-who-is-signed-in) returns the same object, so one
+rule can also decide whether to show the button.
 
-```ts
-.validate(({ target, requestedBy }) => {
-  const assignee = target.properties.assignee
-  if (requestedBy?.type !== "user" || assignee?.id !== requestedBy.id) {
-    return { error: "Only the assignee can close this ticket." }
-  }
-})
-```
+### Recognize a service account
 
-Or record who created a note:
+`user` is `null` for a [service account](../auth/members.md#service-accounts-and-tokens). Handlers
+also receive `requestedBy`, the principal behind the run: `{ type: "user", id }`,
+`{ type: "serviceAccount", id }`, or `undefined`.
 
-```ts
-.validate(({ requestedBy }) => {
-  if (requestedBy?.type !== "user") {
-    return { error: "Only a project member can create a note." }
-  }
-})
-.edits(({ objects, params, requestedBy }) => {
-  // The validator rejected every other requester.
-  if (requestedBy?.type !== "user") return
-  objects(Note).create({ title: params.title, owner: requestedBy })
-})
-```
+| The run was requested by | `user` | `requestedBy` |
+| --- | --- | --- |
+| A signed-in user, from the app or the API | That user | That user |
+| A service account or its token | `null` | That service account |
+| A workflow step or the agent | Whoever started the workflow or the agent conversation | The same |
+| A schedule, an event, a [shared link](../auth/shared-access.md), or a project without `auth` | `null` | `undefined` |
+
+Both say on whose behalf the run happens, not that this person approved this exact request: when
+the agent requests an action, in a conversation or a workflow AI task, it is still the person who
+started that conversation or workflow.
 
 ## Know where the request came from
 
