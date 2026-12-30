@@ -153,6 +153,7 @@ export function ProjectionPanel({ projection }: { readonly projection: Projectio
         },
       ]}
       runs={runs}
+      logs="projection"
     >
       <WhereItSits kind="projection" id={projectionId} inPanel />
     </DefinitionPanel>

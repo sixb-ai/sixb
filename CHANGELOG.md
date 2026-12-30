@@ -48,6 +48,14 @@ Sixb packages are versioned independently. Each release entry names the packages
   failed marked. It is on syncs, datasets, projections and object types.
 - **Datasets › Storage** replaces the Console's Lake health page: what each dataset takes, the largest
   first.
+- The Console's Logs page shows the last 24 hours as bars, with warnings and errors marked: click one to
+  go to its time. Lines are named by what wrote them, and a message a run repeats is one row. Select a
+  line for its fields, its error's stack, the rest of its run, and when it was written before.
+- Logs search and filter over everything they keep, not only the lines on screen: `search`, `levels`,
+  `from` and `to` on `GET /api/logs` and in `@sixb/client/logs`. `GET /api/logs/day` counts the last 24
+  hours by level.
+- A failed run writes its error as the last line of its logs, with its stack. Credentials and URLs in it
+  are removed.
 
 ### Upgrade notes
 

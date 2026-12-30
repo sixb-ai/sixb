@@ -16,7 +16,8 @@ import {
   useRunStatusLabels,
   useSectionUiMessages,
 } from "../../section-ui"
-import { LatestLogs, type LogsKind } from "../logs"
+import type { LogKind } from "../run-logs/lines"
+import { LatestLogs } from "../run-logs/one-run"
 import { clockTime, Elapsed, formatSpan } from "./clock"
 import { useDefinitionMessages } from "./messages"
 import { DAY_MS, DAY_REFRESH_MS, type DefinitionDay, type DefinitionState } from "./run-day"
@@ -60,7 +61,7 @@ export interface DefinitionPanelProps {
   /** Where one of its runs has a page. */
   readonly runHref?: (runId: string) => string
   /** The kind its runs log as. */
-  readonly logs?: LogsKind
+  readonly logs?: LogKind
   /** Between its facts and its runs, such as where it sits. */
   readonly children?: ReactNode
 }

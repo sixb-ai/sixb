@@ -14,8 +14,8 @@ import {
   effectsState,
   effectsWaitRemainingMs,
 } from "../src/pages/console/action-run"
-import { ConsoleLogsPage } from "../src/pages/console/logs"
 import { ConsoleActionsPage } from "../src/pages/console/ontology/actions"
+import { ConsoleLogsPage } from "../src/pages/console/run-logs/page"
 import { en as activityMessages } from "../src/pages/settings/activity/messages"
 import { SettingsActivityPage } from "../src/pages/settings/activity/page"
 import { sharedLinkName, VisitEntries } from "../src/pages/settings/activity/timeline"

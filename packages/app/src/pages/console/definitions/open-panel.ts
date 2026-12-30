@@ -38,18 +38,21 @@ export function useOpenPanel(): OpenPanel {
     navigate({ search: next.toString() }, { replace: true })
   }, [navigate, location.search, state])
 
-  const rowProps = (id: string) => {
-    const next = new URLSearchParams(params)
-    next.set(OPEN_PARAM, id)
-    return {
-      to: { search: next.toString() },
-      // The way back from a panel is the page, however many rows were looked at.
-      replace: openId !== undefined,
-      state: openId === undefined ? ({ fromRow: true } satisfies PageState) : state,
-      "aria-current": id === openId || undefined,
-      "data-row": "",
-    }
-  }
+  const rowProps = useCallback(
+    (id: string) => {
+      const next = new URLSearchParams(params)
+      next.set(OPEN_PARAM, id)
+      return {
+        to: { search: next.toString() },
+        // The way back from a panel is the page, however many rows were looked at.
+        replace: openId !== undefined,
+        state: openId === undefined ? ({ fromRow: true } satisfies PageState) : state,
+        "aria-current": id === openId || undefined,
+        "data-row": "",
+      }
+    },
+    [params, openId, state]
+  )
 
   return { openId, close, rowProps }
 }

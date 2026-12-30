@@ -55,7 +55,6 @@ import {
   workflowStepFileLinks,
 } from "../values"
 import { useWorkflowRunLiveUpdates } from "./live-updates"
-import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
 import {
   failureReason,
@@ -80,6 +79,7 @@ import {
   workflowNodeIoSchemas,
   workflowSchemas,
 } from "./ontology/workflows/utils"
+import { RunLogs } from "./run-logs/one-run"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
 import { childrenEnded, childrenExpected, ChildRunCounts, ChildRuns } from "./workflow-run-children"
 

@@ -196,6 +196,16 @@ const stop = logs.actions().run("run-1").subscribe((line) => {
 // Call stop() when the subscription is no longer needed.
 ```
 
-Other selectors include `logs.all()`, `logs.syncs()`, `logs.pipelines()`, and `logs.workflows()`. Add `.level("warn")` for warnings and errors. Reading logs requires `can.observe(project.logs)`; subscriptions use browser sessions.
+Other selectors are `logs.all()`, `logs.syncs()`, `logs.pipelines()`, `logs.projections()`, `logs.workflows()`, `logs.webhooks()`, and `logs.agents()`. Narrow any of them:
+
+```ts
+const failures = await logs
+  .syncs()
+  .levels("error")
+  .search("token was revoked")
+  .tail({ from: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+```
+
+`.level("warn")` takes warnings and everything above them; `.levels("warn")` takes warnings alone. `.search()` looks in the message, the fields, and the ids of the run, its step and what it ran. `from` and `to` are when Sixb stored a line. Reading logs requires `can.observe(project.logs)`; subscriptions use browser sessions.
 
 For live data, see [Events & subscriptions](events.md). For error handling, see [Errors](../errors/overview.md).

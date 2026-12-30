@@ -273,7 +273,7 @@ shows icons, and on a phone it opens from the top bar. ⌘K searches there too. 
 | Ontology | Objects | `/console/objects` | The objects updated last and a card per type; one type's objects, searchable, filtered and sorted, as cards or a table |
 | Ontology | Actions | `/console/actions` | Each action and how its last 24 hours went, with **Request** to apply one; **All runs** lists every action run, filtered by action and status |
 | Ontology | Workflows | `/console/workflows` | Each workflow as a canvas of its steps, its runs, and **Run workflow** to start one |
-| | Logs | `/console/logs` | Logs as runs write them, filtered by kind and level and searchable |
+| | Logs | `/console/logs` | What runs write, as they write it, over bars of the last 24 hours |
 | | Branches | `/console/branches` | The [branches next to production](../deployment/branches.md) and their copies of its data: **Open** a preview signed in, delete a copy or a branch |
 
 Each item opens a page under its list, such as `/console/syncs/crm-accounts`. As with Settings, a
@@ -296,6 +296,12 @@ its projection and a webhook delivery on its connector. A workflow or action run
 such as `/console/workflows/runs/run_123` or `/console/actions/runs/run_456`: its input and output,
 each step with what it read and wrote, and its logs. An action run opens from **Actions › All runs**. A step that waits for someone's response links
 to its workflow's page, which answers it.
+
+**Logs** follows what runs write, newest first. Click a bar to go to its time. Find searches messages,
+fields and ids in every line the project keeps, and the bars and counts follow it. A message a run
+repeats is one row, with how many times. Select a line to open its fields, its error's stack, the rest
+of its run, and when the last 24 hours had the same message. The panel is in the address, so a link
+opens it.
 
 An object type opens its own page, such as `/console/object-types/Deal`: what it inherits and what
 extends it, then its properties, vectors, links, actions and the
