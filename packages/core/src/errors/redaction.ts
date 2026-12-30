@@ -4,9 +4,20 @@ const REDACTED = "[REDACTED]"
 const MAX_CONTEXT_DEPTH = 12
 const MAX_CONTEXT_ENTRIES = 1024
 const SENSITIVE_KEY =
-  /password|passwd|passphrase|secret|token|credential|authorization|cookie|privatekey|apikey|accesskey|connectionstring|databaseurl|clientassertion|signature/i
+  /password|passwd|passphrase|secret|token|credential|authorization|cookie|privatekey|apikey|accesskey|accountkey|connectionstring|databaseurl|clientassertion|signature/i
 const PRIVATE_CONTAINER =
   /^(?:request|response)(?:body|headers)?$|^(?:headers|body|payload|env|environment)$/i
+
+/** What a secret in a text is called, after any prefix: `MY_API_KEY`, `awsSecretAccessKey`. */
+const SECRET_NAMES =
+  "password|passwd|passphrase|secret|token|(?:api|access|account|private)[-_ ]?key|credential|signature"
+const QUOTED = `"[^"\\r\\n]*"|'[^'\\r\\n]*'`
+
+/** Matches a name up to its value, as in `name=`, `name: ` and `"name":`, escaped or not. */
+function assigned(names: string): string {
+  // It begins where the word does, so a long word is read once.
+  return `(?<![\\w-])["']?[\\w-]*(?:${names})\\\\*["']?\\s*[=:]\\s*`
+}
 
 function isSensitiveKey(key: string): boolean {
   const normalized = key.replace(/[^a-z0-9]/gi, "")
@@ -47,11 +58,13 @@ export function createFailureRedactor() {
         REDACTED
       )
       // URLs may carry userinfo, signed query parameters, or credentials in the path.
-      .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+/gi, REDACTED)
+      .replace(/(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/[^\s<>"']+/gi, REDACTED)
+      // Headers whose value has spaces and several parts: unless quoted, it ends with the line.
       .replace(
-        /["']?\b(?:password|passwd|passphrase|[a-z_-]*secret|[a-z_-]*token|api[-_]?key|authorization|cookie|credential|signature)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,
+        new RegExp(`${assigned("authorization|cookie")}(?:${QUOTED}|[^\\r\\n]+)`, "gi"),
         REDACTED
       )
+      .replace(new RegExp(`${assigned(SECRET_NAMES)}(?:${QUOTED}|[^\\s,;]+)`, "gi"), REDACTED)
     if (value !== input) redacted = true
     return value
   }

@@ -108,6 +108,48 @@ describe("a failed run's last line", () => {
     expect(JSON.stringify(line)).not.toContain("hunter2")
   })
 
+  test.each([
+    "AccountName=acme;AccountKey=hunter2/x==;EndpointSuffix=core.windows.net",
+    "{ accessKeyId: 'AKIA', secretAccessKey: 'hunter2' }",
+    "aws_secret_access_key=hunter2",
+    "MY_API_KEY=hunter2 is refused",
+    "Incorrect API key: hunter2",
+    '{"accessKey":"hunter2"}',
+    JSON.stringify({ body: '{"accessKey":"hunter2"}' }),
+    "DB_PASSWORD=hunter2",
+    "Authorization: ApiKey hunter2",
+    "Authorization: Token hunter2",
+    "Cookie: theme=dark; session=hunter2",
+    "Set-Cookie: a=b; session=hunter2",
+  ])("holds no credential of %p", async (message) => {
+    const { host, fail, lines } = setUp()
+    fail(new Error(`${message}\nThe request failed`))
+    await flushSixbErrors(host)
+
+    const [line] = await lines()
+    expect(JSON.stringify(line)).not.toContain("hunter2")
+    expect(line?.message).toContain("The request failed")
+  })
+
+  // A pattern that tries again at every hyphen takes seconds on this, while the worker waits.
+  test("is written at once, however long its message", async () => {
+    const { host, fail, lines } = setUp()
+    const startedAt = performance.now()
+    fail(new Error("a-".repeat(200_000)))
+    await flushSixbErrors(host)
+
+    expect(await lines()).toHaveLength(1)
+    expect(performance.now() - startedAt).toBeLessThan(2_000)
+  })
+
+  test("keeps what only looks like one", async () => {
+    const { host, fail, lines } = setUp()
+    const message = "Row 1,204: primary key 'k-1' and foreign key: orders.id do not match"
+    fail(new Error(message))
+    await flushSixbErrors(host)
+    expect((await lines())[0]?.message).toBe(message)
+  })
+
   test("names the phase that failed when the run did not", async () => {
     const { host, lines } = setUp()
 
