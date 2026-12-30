@@ -1,4 +1,4 @@
-import { assertAuthorized, isRuntimeAllowed } from "../authorization"
+import { assertAuthorized, type AuthzRequest, isRuntimeAllowed } from "../authorization"
 import { branchRefusals } from "../branch-mode/refusals"
 import { isOAuthConnectorDefinition } from "../connectors"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
@@ -27,6 +27,8 @@ export interface ScheduleStarts {
   readonly schedule: ScheduleDefinition
   /** Only what the caller may run. */
   readonly starts: readonly ScheduleStart[]
+  /** Whether the caller may see what its event is about, such as the dataset. */
+  readonly canViewSource: boolean
   readonly canRun: boolean
 }
 
@@ -91,7 +93,8 @@ export function createSchedulesRuntime(
           all.length > 0 &&
           starts.length === all.length &&
           !(runtime.branch && accountSyncStartedBy(definitions, schedule.id))
-        return [{ schedule, starts, canRun }]
+        const canViewSource = managesSource || isSourceVisible(runtime, schedule)
+        return [{ schedule, starts, canViewSource, canRun }]
       })
     },
     run: async (scheduleId) => {
@@ -160,6 +163,21 @@ function runGrant({ kind, id }: ScheduleStart) {
     case "workflow":
       return { kind: "workflow.run", workflowId: id } as const
   }
+}
+
+/** Whether an event's subject is one the caller finds elsewhere: a single object never is. */
+function isSourceVisible(runtime: SixbRuntimeContext, { trigger }: ScheduleDefinition): boolean {
+  if (trigger.type === "cron") return true
+
+  const { objectTypeId, primaryId, datasetId, syncId, pipelineId } = trigger.source
+  if (primaryId !== undefined) return false
+  const requests: readonly AuthzRequest[] = [
+    ...(objectTypeId === undefined ? [] : [{ kind: "object.view" as const, objectTypeId }]),
+    ...(datasetId === undefined ? [] : [{ kind: "dataset.view" as const, datasetId }]),
+    ...(syncId === undefined ? [] : [{ kind: "sync.run" as const, syncId }]),
+    ...(pipelineId === undefined ? [] : [{ kind: "pipeline.run" as const, pipelineId }]),
+  ]
+  return requests.every((request) => isRuntimeAllowed(runtime, request))
 }
 
 /** A sync the schedule starts that reads connected accounts: what a branch has none of. */

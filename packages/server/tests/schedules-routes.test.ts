@@ -12,6 +12,10 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
+import { emptyGrantIndex, type GrantIndex } from "@sixb/core/internal/authorization"
+import { bindRequestExecution } from "@sixb/core/internal/request-execution"
+import { Elysia } from "elysia"
+import { registerScheduleRoutes } from "../src/routes/schedules"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
 
@@ -26,7 +30,13 @@ const importInvoices = defineSync("import-invoices")
   .read(() => [])
   .intoDataset(rawInvoices)
 
-async function createApp() {
+const afterUpdate = defineSync("after-update")
+  .when(invoicesUpdated)
+  .from(erp)
+  .read(() => [])
+  .intoDataset(defineDataset("raw.copies", { schema: [col("id", "string")] }))
+
+async function createApp(input: { readonly afterUpdate?: boolean } = {}) {
   const options = {
     id: "test-project",
     ontology: [],
@@ -35,8 +45,8 @@ async function createApp() {
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     connectors: [erp],
-    datasets: [rawInvoices],
-    syncs: [importInvoices],
+    datasets: [rawInvoices, ...(input.afterUpdate ? [afterUpdate.target.dataset] : [])],
+    syncs: [importInvoices, ...(input.afterUpdate ? [afterUpdate] : [])],
     schedules: [nightly, never, invoicesUpdated],
     timeZone: "America/New_York",
   }
@@ -91,6 +101,43 @@ describe("schedule routes", () => {
         canRun: false,
       },
     ])
+  })
+
+  test("name what an event is about only to whoever may view it", async () => {
+    const { host } = await createApp({ afterUpdate: true })
+    const triggerFor = async (grants: Partial<GrantIndex>) => {
+      const app = new Elysia()
+      app.derive(({ request }) => ({
+        sixb: bindRequestExecution(host, {
+          request,
+          authorization: {
+            type: "principal",
+            context: {
+              principal: { type: "user", id: "ada" },
+              groupIds: [],
+              roleIds: [],
+              grants: { ...emptyGrantIndex(), "run:sync": new Set(["after-update"]), ...grants },
+            },
+          },
+        }),
+      }))
+      registerScheduleRoutes(app, host)
+      const response = await app.handle(new Request("http://localhost/api/schedules"))
+      const [schedule] = (await response.json()) as { trigger: object }[]
+      return schedule?.trigger
+    }
+    const updated = {
+      type: "event",
+      topic: "datasets",
+      eventTypes: ["dataset.version.committed"],
+      conditional: false,
+    }
+
+    expect(await triggerFor({})).toEqual(updated)
+    expect(await triggerFor({ "view:dataset": new Set([rawInvoices.id]) })).toEqual({
+      ...updated,
+      datasetId: rawInvoices.id,
+    })
   })
 
   test("run a cron schedule now, as its next occurrence would", async () => {

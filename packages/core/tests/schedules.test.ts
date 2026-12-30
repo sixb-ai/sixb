@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { col, defineConnector, defineDataset, defineSync, SixbHost } from "../src"
+import {
+  col,
+  defineConnector,
+  defineDataset,
+  defineObjectType,
+  defineSync,
+  events,
+  prop,
+  SixbHost,
+} from "../src"
 import { emptyGrantIndex, type GrantIndex } from "../src/authorization"
 import {
   CronValidationError,
@@ -75,6 +84,12 @@ describe("sixb.schedules.run", () => {
   const nightly = defineSchedule("nightly").cron("0 2 * * *")
   const erp = defineConnector("erp", { type: "sql", connect: () => ({}) })
   const rawInvoices = defineDataset("raw.invoices", { schema: [col("id", "string")] })
+  const salaries = defineDataset("hr.salaries", { schema: [col("id", "string")] })
+  const Order = defineObjectType({
+    id: "Order",
+    name: "Order",
+    properties: [prop("id", "string", { required: true, primary: true })],
+  })
   const importInvoices = defineSync("import-invoices")
     .when(nightly)
     .from(erp)
@@ -111,14 +126,63 @@ describe("sixb.schedules.run", () => {
     const listed = (grants: Partial<GrantIndex>) => personWith(host, grants).schedules.listStarts()
 
     expect(listed({})).toEqual([])
-    expect(listed(runsTheSync)).toEqual([{ schedule: nightly, starts, canRun: false }])
+    expect(listed(runsTheSync)).toEqual([
+      { schedule: nightly, starts, canViewSource: true, canRun: false },
+    ])
     // It starts something they may not run, so they see none of it and cannot fire it.
     expect(listed({ "manage:source": true })).toEqual([
-      { schedule: nightly, starts: [], canRun: false },
+      { schedule: nightly, starts: [], canViewSource: true, canRun: false },
     ])
     expect(listed({ ...runsTheSync, "manage:source": true })).toEqual([
-      { schedule: nightly, starts, canRun: true },
+      { schedule: nightly, starts, canViewSource: true, canRun: true },
     ])
+  })
+
+  // Whoever may run a sync sees when it starts, not what else the project holds.
+  test("says who may see what an event is about", () => {
+    const onEvent = (
+      id: string,
+      selector: Parameters<ReturnType<typeof defineSchedule>["on"]>[0]
+    ) => {
+      const schedule = defineSchedule(id).on(selector)
+      const sync = defineSync(`after-${id}`)
+        .when(schedule)
+        .from(erp)
+        .read(() => [])
+        .intoDataset(rawInvoices)
+      return { schedule, sync }
+    }
+    const each = [
+      onEvent("dataset", events.dataset(salaries).updated()),
+      onEvent("sync", events.sync(importInvoices).succeeded()),
+      onEvent("type", events.object(Order).updated()),
+      onEvent("one-object", events.object(Order).byId("order-1").updated()),
+    ]
+    const host = new SixbHost({
+      id: "schedules-run",
+      ...createTestRuntimeDeps(),
+      ontology: [Order],
+      connectors: [erp],
+      datasets: [rawInvoices, salaries],
+      syncs: [importInvoices, ...each.map(({ sync }) => sync)],
+      schedules: [nightly, ...each.map(({ schedule }) => schedule)],
+    })
+    const seen = (grants: Partial<GrantIndex>) =>
+      personWith(host, {
+        ...grants,
+        "run:sync": new Set([...each.map(({ sync }) => sync.id), ...(grants["run:sync"] ?? [])]),
+      })
+        .schedules.listStarts()
+        .flatMap(({ schedule, canViewSource }) =>
+          canViewSource && schedule !== nightly ? [schedule.id] : []
+        )
+
+    expect(seen({})).toEqual([])
+    expect(seen({ "view:dataset": new Set([salaries.id]) })).toEqual(["dataset"])
+    expect(seen({ "run:sync": new Set([importInvoices.id]) })).toEqual(["sync"])
+    // One object may be hidden from someone who sees its type.
+    expect(seen({ "view:object": new Set([Order.id]) })).toEqual(["type"])
+    expect(seen({ "manage:source": true })).toEqual(["dataset", "sync", "type", "one-object"])
   })
 
   async function triggered(host: SixbHost) {
