@@ -1,5 +1,6 @@
 import { captureSixbFailure, createSixbError, withFailureMessage } from "../errors/internal"
 import type { LanguageModelRequest } from "../models/language-model"
+import type { ModelMessage } from "../models/messages"
 import {
   AGENT_RUN_FAILURE_CODES,
   type AgentRunRecord,
@@ -419,6 +420,22 @@ function withSavedOutputChecked(part: AgentMessagePart): AgentMessagePart {
   return rest
 }
 
+/**
+ * A call's messages, each file's URL parsed again: JSON carries it as text, and a provider's binding
+ * reads its protocol to tell inline bytes from a link. The wire does not tag it, as it tags a date,
+ * because a computer's app updates apart from the server, and every version of it sends the text.
+ */
+function withFileUrls(messages: readonly ModelMessage[]): readonly ModelMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "user") return message
+
+    const content = message.content.map((part) =>
+      part.type === "file" ? { ...part, data: new URL(part.data) } : part
+    )
+    return { ...message, content }
+  })
+}
+
 /** One model call, its events streamed back as lines of JSON as the provider sends them. */
 async function streamModelCall(session: AgentRunSession, request: Request): Promise<Response> {
   const { ref, call, measures } = decodeWireValue(await readBodyText(request)) as {
@@ -430,7 +447,11 @@ async function streamModelCall(session: AgentRunSession, request: Request): Prom
 
   let opened: Awaited<ReturnType<typeof model.stream>>
   try {
-    opened = await model.stream({ ...call, signal: request.signal })
+    opened = await model.stream({
+      ...call,
+      messages: withFileUrls(call.messages),
+      signal: request.signal,
+    })
   } catch (error) {
     // The call failed before it answered: it crosses as a call that fails while it streams does.
     // No stream will close the session, so this does.
