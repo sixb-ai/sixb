@@ -1,0 +1,164 @@
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
+import { getAuthSessionQueryKey } from "@sixb/client/hooks"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, fireEvent, render } from "@testing-library/react"
+import { RefreshCw } from "lucide-react"
+import { MemoryRouter } from "react-router-dom"
+import { SectionsProvider } from "../src/pages"
+import {
+  type DefinitionItem,
+  DefinitionList,
+} from "../src/pages/console/definitions/definition-list"
+import type { DefinitionDay, RunDay } from "../src/pages/console/definitions/run-day"
+import { installDom } from "./helpers/dom"
+import { stubWebSockets } from "./helpers/offline-sockets"
+
+installDom([
+  "document",
+  "navigator",
+  "Node",
+  "NodeFilter",
+  "Element",
+  "HTMLElement",
+  "HTMLInputElement",
+  "Event",
+  "CustomEvent",
+  "FocusEvent",
+  "EventTarget",
+  "MouseEvent",
+  "KeyboardEvent",
+  "MutationObserver",
+  "getComputedStyle",
+  "matchMedia",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+])
+
+let sockets: ReturnType<typeof stubWebSockets> | undefined
+beforeAll(() => {
+  sockets = stubWebSockets()
+})
+afterEach(cleanup)
+afterAll(() => {
+  sockets?.restore()
+})
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+
+const item = (id: string, folder: string, more: Partial<DefinitionItem> = {}): DefinitionItem => ({
+  id,
+  folder,
+  href: `/console/syncs/${id}`,
+  failing: false,
+  lastRanAt: ago(30),
+  figures: ["120", "4s"],
+  never: "Never run",
+  ...more,
+})
+
+const items = [
+  item("sync-github-labels", "github"),
+  item("sync-github-commits", "github", { failing: true }),
+  item("sync-google-calendars", "google"),
+  item("sync-google-messages", "google", { lastRanAt: undefined }),
+]
+
+const definitionDay = (definitionId: string, more: Partial<DefinitionDay>): DefinitionDay => ({
+  definitionId,
+  total: 1,
+  failed: 0,
+  marks: [],
+  ...more,
+})
+
+const day: RunDay = {
+  behindMs: 0,
+  failed: false,
+  byId: new Map(
+    [
+      definitionDay("sync-github-commits", { failing: { since: ago(185), inARow: 4 } }),
+      definitionDay("sync-google-calendars", {
+        usualMs: 60_000,
+        marks: [{ status: "running", from: ago(20), runs: 1 }],
+      }),
+    ].map((definition) => [definition.definitionId, definition])
+  ),
+}
+
+/** Each test lists a page of its own: closed folders are remembered by page. */
+function renderList(page: string, path = "/console/syncs") {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
+  })
+  queryClient.setQueryData(getAuthSessionQueryKey(), { authenticated: false, authEnabled: false })
+  queryClient.setQueryDefaults([], { queryFn: () => null })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <SectionsProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <DefinitionList
+            page={page}
+            kind="sync"
+            title="Syncs"
+            columns={["Rows", "Took"]}
+            items={items}
+            error={null}
+            day={day}
+            empty={{ icon: RefreshCw, title: "No syncs", description: "", loadFailed: "" }}
+          />
+        </MemoryRouter>
+      </SectionsProvider>
+    </QueryClientProvider>
+  )
+}
+
+const rows = (view: ReturnType<typeof renderList>) =>
+  view.getAllByRole("link").flatMap((link) => {
+    const id = link.getAttribute("title")
+    return id?.startsWith("sync-") ? [id] : []
+  })
+
+test("a row says what is wrong or under way, and its latest figures otherwise", () => {
+  const view = renderList("syncs")
+
+  expect(view.getByTitle("sync-github-commits").textContent).toBe("commitsFailing 3h")
+  expect(view.getByTitle("sync-google-calendars").textContent).toBe("calendarsRunning 20m")
+  expect(view.getByTitle("Usually 1m")).toBeDefined()
+  expect(view.getByTitle("sync-github-labels").textContent).toBe("labels1204s")
+  expect(view.getByTitle("sync-google-messages").textContent).toBe("messagesNever run")
+})
+
+test("a closed folder counts what fails in it, and stays closed after a visit elsewhere", () => {
+  const view = renderList("pipelines")
+  fireEvent.click(view.getByRole("button", { name: /^github/ }))
+
+  expect(rows(view)).toEqual(["sync-google-calendars", "sync-google-messages"])
+  expect(view.getByRole("button", { name: /^github/ }).textContent).toBe("github21 failing")
+
+  view.unmount()
+  expect(rows(renderList("pipelines"))).toHaveLength(2)
+  cleanup()
+  // The way back from one of its definitions opens it.
+  expect(rows(renderList("pipelines", "/console/pipelines?folder=github"))).toHaveLength(4)
+})
+
+test("a search and a filter look inside closed folders", () => {
+  const view = renderList("projections", "/console/projections?show=failing")
+  // React DOM may have loaded before Happy DOM, and then sees typing through its fallback: a keyup
+  // in the field that has focus.
+  const type = (value: string) => {
+    const search = view.getByLabelText("Find in Syncs")
+    fireEvent.focusIn(search)
+    fireEvent.input(search, { target: { value } })
+    fireEvent.keyUp(search, { key: value.at(-1) })
+  }
+  expect(rows(view)).toEqual(["sync-github-commits"])
+
+  fireEvent.click(view.getByRole("tab", { name: "All 4" }))
+  fireEvent.click(view.getByRole("button", { name: /^google/ }))
+  type("GOOGLE")
+  expect(rows(view)).toEqual(["sync-google-calendars", "sync-google-messages"])
+
+  type("invoices")
+  expect(view.getByText("Nothing matches")).toBeDefined()
+})

@@ -1,8 +1,9 @@
+import type { ListSyncsResponse } from "@sixb/client"
 import { getSyncOptions, listSyncRunsOptions, listSyncsOptions } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
-import { CalendarClock, ChevronRight, RefreshCw } from "lucide-react"
+import { CalendarClock, RefreshCw } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
+import { folderBack } from "../../folders"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -25,94 +26,80 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
-import { LateEvents } from "../late-events"
+import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import {
   AccountsMeta,
   needsReconnecting,
   SyncStatusPill,
-  SyncTimeMeta,
   useAccountsStats,
   useConnectorAccounts,
 } from "./accounts"
 import { useSyncLiveUpdates } from "./live-updates"
-import { useDataMessages } from "./messages"
+import { type DataMessages, useDataMessages } from "./messages"
 import { SchemaPanel } from "./schema"
-import { ConnectorIcon, ScheduleMeta } from "./shared"
+import { ConnectorIcon } from "./shared"
 import { WhereItSits } from "./source-strip"
 import { SyncButton } from "./sync-button"
 
-/** Console › Syncs: what copies each connector's data into the project, and how it last went. */
+/** Console › Syncs: what copies each connector's data into the project, and how its day went. */
 export function ConsoleSyncsPage() {
   const messages = useDataMessages()
+  const numbers = useNumbers()
   useSyncLiveUpdates()
-  const syncsQuery = useQuery({ ...listSyncsOptions(), retry: false })
-  const browser = useFolderBrowser({
-    items: syncsQuery.data ?? noItems,
-    title: messages.syncs.title,
-    description: messages.syncs.description,
+  const day = useRunDay("sync")
+  const { data, error } = useQuery({ ...listSyncsOptions(), retry: false })
+  const items = data?.map((sync): DefinitionItem => {
+    const { latestRun, connector } = sync
+    return {
+      id: sync.id,
+      folder: sync.folder,
+      href: `/console/syncs/${encodeURIComponent(sync.id)}`,
+      icon: { key: connector.type, mark: <ConnectorIcon type={connector.type} size="sm" /> },
+      // On a sync of an OAuth connector, the latest run is only the account that ran last.
+      failing: sync.accounts
+        ? sync.accounts.failing + sync.accounts.needsReconnecting > 0
+        : latestRun?.status === "failed",
+      problem: accountsProblem(sync.accounts, messages),
+      lastRanAt: latestRun?.startedAt ?? latestRun?.queuedAt,
+      figures: [
+        numbers.count(latestRun?.rowsRead),
+        formatDuration(latestRun?.startedAt, latestRun?.finishedAt),
+      ],
+      never: sync.accounts?.total === 0 ? messages.syncs.noAccounts : messages.common.neverRun,
+    }
   })
 
   return (
-    <SectionPage section="console" page="syncs" {...browser.frame}>
-      <LateEvents />
-      {syncsQuery.isSuccess && syncsQuery.data.length > 0 ? (
-        <FolderContents browser={browser} rootLabel={messages.syncs.title}>
-          {(syncs) => (
-            <Panel>
-              {syncs.map((sync) => (
-                <PanelRow
-                  key={sync.id}
-                  href={`/console/syncs/${encodeURIComponent(sync.id)}`}
-                  leading={<ConnectorIcon type={sync.connector.type} />}
-                  title={<span className="truncate">{humanize(sync.id)}</span>}
-                  meta={
-                    <>
-                      <span>{messages.common.modes[sync.mode]}</span>
-                      <MetaDot />
-                      <span className="truncate">
-                        {messages.common.writes(sync.target.dataset.id)}
-                      </span>
-                      {sync.triggers.map((trigger) => (
-                        <ScheduleMeta key={trigger.scheduleId} id={trigger.scheduleId} />
-                      ))}
-                      <SyncTimeMeta sync={sync} />
-                      {sync.accounts ? <AccountsMeta summary={sync.accounts} /> : null}
-                    </>
-                  }
-                  trailing={
-                    <>
-                      <SyncStatusPill sync={sync} />
-                      <ChevronRight className="size-4 text-muted-foreground/60" />
-                    </>
-                  }
-                />
-              ))}
-            </Panel>
-          )}
-        </FolderContents>
-      ) : (
-        <Panel>
-          {syncsQuery.isPending ? (
-            <PanelSkeleton rows={3} interactive trailing={<TrailingSkeleton chevron />} />
-          ) : syncsQuery.isError ? (
-            <PanelEmpty
-              tone="error"
-              icon={RefreshCw}
-              title={messages.syncs.title}
-              description={apiErrorMessage(syncsQuery.error, messages.common.loadFailed)}
-            />
-          ) : (
-            <PanelEmpty
-              icon={RefreshCw}
-              title={messages.syncs.emptyTitle}
-              description={messages.syncs.emptyDescription}
-            />
-          )}
-        </Panel>
-      )}
-    </SectionPage>
+    <DefinitionList
+      page="syncs"
+      kind="sync"
+      title={messages.syncs.title}
+      columns={[messages.syncs.rows, messages.common.took]}
+      items={items}
+      error={error}
+      day={day}
+      empty={{
+        icon: RefreshCw,
+        title: messages.syncs.emptyTitle,
+        description: messages.syncs.emptyDescription,
+        loadFailed: messages.common.loadFailed,
+      }}
+    />
   )
+}
+
+/** What is wrong with a sync's accounts, on a sync of an OAuth connector. */
+function accountsProblem(
+  accounts: ListSyncsResponse[number]["accounts"],
+  { syncs }: DataMessages
+): string | undefined {
+  if (!accounts) return undefined
+  if (accounts.failing > 0) return syncs.failingAccounts(accounts.failing)
+  return accounts.needsReconnecting > 0
+    ? syncs.needReconnecting(accounts.needsReconnecting)
+    : undefined
 }
 
 /** One sync: run it, how its runs went, and what it writes. */

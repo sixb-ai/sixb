@@ -573,16 +573,17 @@ describe("a sync of an OAuth connector", () => {
     expect(view.getByText("Synced").nextElementSibling?.textContent).toBe("2")
   })
 
-  // Removal proof: drop the `sync.accounts` branch of SyncStatusPill; the row says "Failed".
+  // Removal proof: drop the `sync.accounts` branches of ConsoleSyncsPage's items; the row says
+  // "Failing" with no word on the account.
   test("is described by its accounts in the list of syncs", () => {
     const { view } = renderPage(<ConsoleSyncsPage />, {
       path: "/console/syncs",
       data: [[listSyncsQueryKey(), [sync()]]],
     })
 
-    expect(view.getByText("Needs attention")).toBeDefined()
-    expect(view.getByText("1 needs reconnecting")).toBeDefined()
-    expect(view.queryByText("Failed")).toBeNull()
+    const row = within(view.getByTitle("inbox"))
+    expect(row.getByText("1 needs reconnecting")).toBeDefined()
+    expect(view.getByRole("tab", { name: "Failing 1" })).toBeDefined()
   })
 
   // Removal proof: read `sync.latestRun` again in the connector page's sync rows; they say

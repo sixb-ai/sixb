@@ -134,7 +134,7 @@ export function SyncStatusPill({ sync }: { readonly sync: Sync }) {
   )
 }
 
-/** On a sync's row: when it last ran, or on a sync of an OAuth connector, when an account synced. */
+/** On a connector's row for a sync: when it last ran, or on a sync of an OAuth connector, when an account synced. */
 export function SyncTimeMeta({ sync }: { readonly sync: Sync }) {
   const format = useFormat()
   const at = sync.accounts

@@ -571,7 +571,13 @@ export function PageTabs<TTab extends string>({
   label,
   className,
 }: {
-  readonly tabs: readonly { readonly id: TTab; readonly label: string; readonly count?: number }[]
+  readonly tabs: readonly {
+    readonly id: TTab
+    readonly label: string
+    readonly count?: number
+    /** Its count is of things gone wrong: red over none. Segmented tabs only. */
+    readonly bad?: boolean
+  }[]
   readonly value: TTab
   readonly onChange: (tab: TTab) => void
   readonly variant?: "underline" | "segmented"
@@ -605,7 +611,12 @@ export function PageTabs<TTab extends string>({
           >
             {tab.label}
             {tab.count === undefined ? null : (
-              <span className="text-xs font-normal tabular-nums text-muted-foreground">
+              <span
+                className={cn(
+                  "text-xs font-normal tabular-nums text-muted-foreground",
+                  tab.bad && tab.count > 0 && "text-red-600 dark:text-red-400"
+                )}
+              >
                 {tab.count}
               </span>
             )}
