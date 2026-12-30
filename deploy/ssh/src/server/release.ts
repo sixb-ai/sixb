@@ -51,6 +51,7 @@ import {
   responseDir,
   saveProcessManifest,
   statePath,
+  takesQueuedWork,
   withEveryService,
   withWebOnly,
 } from "./manifest"
@@ -656,18 +657,26 @@ async function stopLive(layout: DeploymentLayout, live: Live, host: ReleaseHost)
  * Stops the live release's services, the orchestrator last. A release that hears of events from its
  * broker forgets its place there once it stops: what a worker finished after its orchestrator would
  * start nothing. The unit goes once nothing runs, since stopping it signals every service at once.
+ *
+ * The agents and the workers stop together: nothing serves meanwhile, so a chat and a sync that each
+ * take a minute to stop must not take two.
  */
 async function stopServices(
   layout: DeploymentLayout,
   live: Live,
   host: ReleaseHost
 ): Promise<void> {
-  for (const service of inStopOrder(live.manifest.services)) {
-    if (service.name === ORCHESTRATOR) await host.sleep(LAST_EVENTS_MS)
+  const stop = (service: ProcessServiceManifest, timeoutMs: number) =>
+    controlLive(live, layout, "stop", service.name, host, { timeoutMs }).catch((error: unknown) =>
+      host.print(errorMessage(error))
+    )
 
-    await controlLive(live, layout, "stop", service.name, host, {
-      timeoutMs: stopTimeoutMs(service),
-    }).catch((error: unknown) => host.print(errorMessage(error)))
+  for (const services of inStopOrder(live.manifest.services)) {
+    if (services.some(({ name }) => name === ORCHESTRATOR)) await host.sleep(LAST_EVENTS_MS)
+
+    // Requests that reach the supervisor in one signal are answered in turn: each may wait for all.
+    const timeoutMs = services.reduce((total, service) => total + stopTimeoutMs(service), 0)
+    await Promise.all(services.map((service) => stop(service, timeoutMs)))
   }
   await host.systemctl("stop", liveUnit(layout, live))
 }
@@ -687,15 +696,23 @@ function stopTimeoutMs(
 
 const ORCHESTRATOR = "orchestrator"
 
-/** What takes requests and work first, then the project's scripts, then the orchestrator. */
+/**
+ * What takes requests first, then what takes queued work, all of it together, then the project's
+ * scripts, then the orchestrator.
+ */
 function inStopOrder(
   services: readonly ProcessServiceManifest[]
-): readonly ProcessServiceManifest[] {
-  const rank = (service: ProcessServiceManifest) => {
-    if (service.name === ORCHESTRATOR) return 2
-    return finishesItsWork(service) ? 0 : 1
-  }
-  return [...services].sort((left, right) => rank(left) - rank(right))
+): readonly (readonly ProcessServiceManifest[])[] {
+  const queued = services.filter(takesQueuedWork)
+  const others = services.filter((service) => !takesQueuedWork(service))
+  const web = others.filter(finishesItsWork)
+  const orchestrator = others.filter(({ name }) => name === ORCHESTRATOR)
+  const scripts = others.filter(
+    (service) => !web.includes(service) && !orchestrator.includes(service)
+  )
+
+  const alone = (group: typeof services) => group.map((service) => [service])
+  return [...alone(web), queued, ...alone(scripts), ...alone(orchestrator)]
 }
 
 function liveUnit(layout: DeploymentLayout, live: Live): string {

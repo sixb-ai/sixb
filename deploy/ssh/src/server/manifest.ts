@@ -73,7 +73,12 @@ export function isExclusiveService(service: ProcessServiceManifest): boolean {
  * turns, and jobs.
  */
 export function finishesItsWork(service: ProcessServiceManifest): boolean {
-  return isHttpService(service) || isWorker(service) || service.kind === "agents"
+  return isHttpService(service) || takesQueuedWork(service)
+}
+
+/** The agents and the workers, which take what they run from storage. */
+export function takesQueuedWork(service: ProcessServiceManifest): boolean {
+  return isWorker(service) || service.kind === "agents"
 }
 
 /** The background work, except agents: one or more processes that take jobs from storage. */
