@@ -112,7 +112,9 @@ function mount(artifactId = PAGE, past = false) {
   })
   const ui = render(
     <QueryClientProvider client={cache}>
-      <ArtifactViewProvider value={{ access: "owner", latestVersion: 2, past, revision: 2 }}>
+      <ArtifactViewProvider
+        value={{ access: "owner", latestVersion: 2, past, revision: 2, pageLinks: true }}
+      >
         <ArtifactFrame version={version} title="Lisbon rate what-if" />
       </ArtifactViewProvider>
       <Count artifactId={artifactId} />

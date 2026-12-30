@@ -10,8 +10,10 @@ export interface ArtifactTarget {
   readonly artifactId: string
   /** A version, or a restore point as `r12`. Omitted shows the latest version. */
   readonly version?: ArtifactVersionRef
-  /** A section, sheet, or slide to show first. */
+  /** A section, sheet, slide, or board to show first. */
   readonly part?: string
+  /** Opens the board `part` names full screen, instead of on its canvas. */
+  readonly open?: boolean
 }
 
 export interface FileTarget {
@@ -24,7 +26,7 @@ export function viewerTargetKey(target: ViewerTarget): string {
   return target.type === "artifact" ? `artifact:${target.artifactId}` : `file:${target.source.id}`
 }
 
-/** Reads `?artifact=&v=&part=`; anything malformed reads as no target. */
+/** Reads `?artifact=&v=&part=&open=`; anything malformed reads as no target. */
 export function artifactTargetFromSearch(params: URLSearchParams): ArtifactTarget | null {
   const artifactId = params.get("artifact")?.trim()
   if (!artifactId) return null
@@ -35,6 +37,7 @@ export function artifactTargetFromSearch(params: URLSearchParams): ArtifactTarge
     artifactId,
     ...(version === null ? {} : { version }),
     ...(part ? { part } : {}),
+    ...(part && params.get("open") === "1" ? { open: true } : {}),
   }
 }
 
@@ -47,10 +50,12 @@ export function withArtifactTarget(
   next.delete("artifact")
   next.delete("v")
   next.delete("part")
+  next.delete("open")
   if (!target) return next
   next.set("artifact", target.artifactId)
   if (target.version !== undefined) next.set("v", String(target.version))
   if (target.part) next.set("part", target.part)
+  if (target.part && target.open) next.set("open", "1")
   return next
 }
 
@@ -59,6 +64,7 @@ export function artifactTargetHref(target: ArtifactTarget): string {
   return artifactHref(target.artifactId, {
     ...(target.version === undefined ? {} : { version: target.version }),
     ...(target.part ? { part: target.part } : {}),
+    ...(target.open ? { open: true } : {}),
   })
 }
 

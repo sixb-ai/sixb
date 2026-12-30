@@ -1358,7 +1358,7 @@ export function startSharedApp(
         session = controller.accept(exchanged)
         established = true
         // The link opens its grant's page: the address bar moves there before any page loads.
-        if (!showPage(basenameOf(grantId) + session.destinationPath)) return
+        if (!showPage(basenameOf(grantId) + pageOf(session.destinationPath))) return
       } else {
         controller ??= connect(grantId)
         session = await controller.getSession()
@@ -1427,6 +1427,21 @@ function renderUnavailable(loadAppStyles?: () => Promise<void>): void {
     console.error("[SixbSharedApp] The project's unavailable screen could not be shown.")
     fallBack()
   })
+}
+
+/**
+ * The page a link opens: an artifact's at the part its address names, which stays in the address
+ * bar for a reload. Any other page takes nothing from it.
+ */
+function pageOf(destinationPath: string): string {
+  if (!destinationPath.startsWith("/artifacts/")) return destinationPath
+  const asked = new URLSearchParams(window.location.search)
+  const kept = new URLSearchParams()
+  for (const name of ["part", "open"]) {
+    const value = asked.get(name)
+    if (value) kept.set(name, value)
+  }
+  return kept.size > 0 ? destinationPath + "?" + kept : destinationPath
 }
 
 /** False when it takes a new document: one a browser or an embedding page keeps History from. */

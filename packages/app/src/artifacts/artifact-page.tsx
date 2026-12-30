@@ -14,9 +14,10 @@ import { type AgentDraft, AgentDraftContext, keepAgentDraft } from "./view-conte
 import { Viewer } from "./viewer"
 
 /**
- * An artifact on its own page, at `/artifacts/:artifactId` with `?v=` and `?part=`: the whole
- * window, over whatever shell the app draws, so a shared link opens just the artifact. It belongs
- * to no section: whoever may read the artifact can open it, and a link to it works anywhere.
+ * An artifact on its own page, at `/artifacts/:artifactId` with `?v=`, `?part=` and `?open=`: the
+ * whole window, over whatever shell the app draws, so a shared link opens just the artifact. It
+ * belongs to no section: whoever may read the artifact can open it, and a link to it works
+ * anywhere.
  */
 export function ArtifactPage() {
   const { artifactId } = useParams()

@@ -250,6 +250,7 @@ function ArtifactView({
               latestVersion: detail.artifact.latestVersion,
               past,
               revision: detail.artifact.revision,
+              pageLinks: !chrome.tab?.withoutPageLink,
             }}
           >
             <div
@@ -261,11 +262,12 @@ function ArtifactView({
               )}
             >
               <ArtifactBody
-                key={bodyKey(version, kind, target.part)}
+                key={bodyKey(version, kind, target)}
                 version={version}
                 kind={kind}
                 latestVersion={detail.artifact.latestVersion}
                 part={target.part}
+                open={target.open === true}
               />
             </div>
           </ArtifactViewProvider>
@@ -332,9 +334,14 @@ function isGone(error: unknown): boolean {
  * afresh, and so does another part of a sheet or deck, which opens at its part. A document
  * scrolls to its part in place.
  */
-function bodyKey(version: ArtifactVersion, kind: ArtifactKindName, part?: string): string {
+function bodyKey(
+  version: ArtifactVersion,
+  kind: ArtifactKindName,
+  { part = "", open }: Pick<ArtifactTarget, "part" | "open">
+): string {
   const at = `${version.artifactId}@${versionAddress(version).ref}`
-  return kind === "document" ? at : `${at}#${part ?? ""}`
+  if (kind === "document") return at
+  return open ? `${at}#${part}, open` : `${at}#${part}`
 }
 
 /** The kind's renderer for one version. */
@@ -343,11 +350,14 @@ function ArtifactBody({
   kind,
   latestVersion,
   part,
+  open,
 }: {
   readonly version: ArtifactVersion
   readonly kind: ArtifactKindName
   readonly latestVersion: number
   readonly part?: string
+  /** Shows the board `part` names full screen. */
+  readonly open: boolean
 }) {
   const messages = useArtifactMessages()
   switch (kind) {
@@ -364,7 +374,7 @@ function ArtifactBody({
     case "page":
       return <PageRenderer version={version} />
     case "canvas":
-      return <CanvasRenderer version={version} {...(part ? { part } : {})} />
+      return <CanvasRenderer version={version} {...(part ? { part } : {})} open={open} />
     case "video":
       return <VideoRenderer version={version} {...(part ? { part } : {})} />
     case "file": {

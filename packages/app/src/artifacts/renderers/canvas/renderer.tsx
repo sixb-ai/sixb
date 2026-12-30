@@ -8,6 +8,7 @@ import { useLiveArtifactState, useViewerLiveArtifact } from "../../live/hooks"
 import { shareSelection } from "../../live/presence"
 import type { LiveArtifact } from "../../live/session"
 import { useArtifactMessages } from "../../messages"
+import { usePartLink } from "../../part-link"
 import { type ArtifactVersion, useFileText, versionFileSource } from "../../queries"
 import { useArtifactThemeAttributes } from "../../theme"
 import { ViewerLoading } from "../loading"
@@ -94,8 +95,8 @@ export function useCanvasPreview(
 }
 
 /**
- * A canvas artifact: its surface in the app's theme, its boards in the app's or their own, opened
- * where an address points.
+ * A canvas artifact: its surface in the app's theme, its boards in the app's or their own, zoomed
+ * to the item an address names, or with `open`, that board full screen.
  * Held live by the viewer, it is drawn from its live document once that holds it, everyone's
  * changes as they make them, and edited there; else from the version's `canvas.json`, edited as
  * a draft the header saves.
@@ -103,14 +104,17 @@ export function useCanvasPreview(
 export function CanvasRenderer({
   version,
   part,
+  open = false,
 }: {
   readonly version: ArtifactVersion
   readonly part?: string
+  readonly open?: boolean
 }) {
   const messages = useArtifactMessages()
   const theme = useArtifactThemeAttributes(version)
   const mode = useAppMode()
   const boardMode = useBoardMode(version)
+  const linkTo = usePartLink(version)
   const live = useViewerLiveArtifact()
   const liveState = useLiveArtifactState(live)
   const liveCanvas = live && liveState.synced && !liveState.left ? liveCanvasOf(live) : null
@@ -139,6 +143,8 @@ export function CanvasRenderer({
           boardMode={boardMode}
           theme={theme}
           {...(part ? { focus: part } : {})}
+          openFocus={open}
+          {...(linkTo ? { linkTo } : {})}
         />
       </Suspense>
     </div>

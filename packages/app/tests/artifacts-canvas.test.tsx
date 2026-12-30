@@ -1216,40 +1216,63 @@ describe("a board opened over its canvas", () => {
     view?.unmount()
   })
 
-  test("opens focused when an address names a board", async () => {
+  test("opens zoomed to the item an address names, outlined for a moment", async () => {
+    // Reproduce by dropping `openFocus` from `opened` in canvas.tsx: the board opens over the
+    // canvas. Drop `framed` from the fit options: the view is the whole canvas's.
     const { default: CanvasBoard } = await import("../src/artifacts/renderers/canvas/canvas")
-    let view: ReturnType<typeof render> | undefined
-    await act(async () => {
-      view = render(
+    const open = async (focus: string, openFocus = false) => {
+      const view = render(
         <QueryClientProvider client={client()}>
           <CanvasBoard
             canvas={CANVAS}
             version={version}
             title="Checkout"
             mode="light"
-            focus="pay"
+            focus={focus}
+            openFocus={openFocus}
           />
         </QueryClientProvider>
       )
-    })
-    expect(view?.getByRole("dialog").getAttribute("aria-label")).toBe("pay, opened from the canvas")
-    view?.unmount()
-    // A section an address names opens the board on it, with nothing over it.
-    await act(async () => {
-      view = render(
-        <QueryClientProvider client={client()}>
-          <CanvasBoard
-            canvas={CANVAS}
-            version={version}
-            title="Checkout"
-            mode="light"
-            focus="flow"
-          />
-        </QueryClientProvider>
-      )
-    })
-    expect(view?.queryByRole("dialog")).toBeNull()
-    view?.unmount()
+      await act(async () => {})
+      const opened = {
+        zoomed: view.container.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform,
+        outlined: view.container.querySelector("[data-arrival]")?.getAttribute("data-arrival"),
+        over: view.queryByRole("dialog")?.getAttribute("aria-label"),
+      }
+      return { view, opened }
+    }
+
+    // An id the canvas no longer has opens the whole of it.
+    const whole = await open("gone")
+    expect(whole.opened.outlined).toBeUndefined()
+    expect(whole.opened.over).toBeUndefined()
+    whole.view.unmount()
+
+    const board = await open("pay")
+    expect(board.opened.over).toBeUndefined()
+    expect(board.opened.outlined).toBe("pay")
+    expect(board.opened.zoomed).not.toBe(whole.opened.zoomed)
+    const outline = board.view.container.querySelector("[data-arrival]")
+    if (!outline) throw new Error("Expected the outline.")
+    fireEvent.animationEnd(outline)
+    expect(board.view.container.querySelector("[data-arrival]") === null).toBe(true)
+    board.view.unmount()
+
+    const section = await open("flow")
+    expect(section.opened.over).toBeUndefined()
+    expect(section.opened.outlined).toBe("flow")
+    section.view.unmount()
+
+    // Asked to, the board opens over the canvas, zoomed to it behind; a section has no page to.
+    const full = await open("pay", true)
+    expect(full.opened.over).toBe("pay, opened from the canvas")
+    expect(full.opened.outlined).toBeUndefined()
+    expect(full.opened.zoomed).toBe(board.opened.zoomed)
+    full.view.unmount()
+
+    const sectionFull = await open("flow", true)
+    expect(sectionFull.opened.over).toBeUndefined()
+    sectionFull.view.unmount()
   })
 
   /** The opened board's box on screen, and the size its page is laid out at. */
@@ -1347,6 +1370,7 @@ describe("a board opened over its canvas", () => {
             title="Checkout"
             mode="light"
             focus="home"
+            openFocus
             edit={edit}
           />
         </QueryClientProvider>
@@ -1399,6 +1423,7 @@ describe("a board opened over its canvas", () => {
               title="Checkout"
               mode="light"
               focus="home"
+              openFocus
               {...(editing ? { edit } : {})}
             />
           </QueryClientProvider>

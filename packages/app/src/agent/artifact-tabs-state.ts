@@ -131,7 +131,10 @@ export function sameTarget(one: PanelTarget, other: PanelTarget): boolean {
   if (one === other) return true
   if (one.type !== "artifact" || other.type !== "artifact") return false
   return (
-    one.artifactId === other.artifactId && one.version === other.version && one.part === other.part
+    one.artifactId === other.artifactId &&
+    one.version === other.version &&
+    one.part === other.part &&
+    one.open === other.open
   )
 }
 

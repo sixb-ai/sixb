@@ -486,6 +486,7 @@ describe("the player", () => {
         latestVersion: FILM.version,
         past: false,
         revision: FILM.revision,
+        pageLinks: true,
       })
       await act(async () => {
         fireEvent.pointerDown(view.getByRole("button", { name: "Settings" }), {
@@ -837,6 +838,7 @@ describe("a video's comments", () => {
         latestVersion: FILM.version,
         past: false,
         revision: FILM.revision,
+        pageLinks: true,
       })
       fireEvent.click(await view.findByRole("button", { name: "Comments, 2 open" }))
       const panel = view.getByRole("complementary", { name: "Comments" })

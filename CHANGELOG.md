@@ -66,6 +66,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   hours by level.
 - A failed run writes its error as the last line of its logs, with its stack. Credentials and URLs in it
   are removed.
+- Copy a link to one board or section of a canvas, from the button by its name. The link opens the
+  canvas zoomed to it. Copied from an opened board, it opens that board
+  ([Write a canvas](docs/artifacts/overview.md#write-a-canvas)).
+  - A link anyone can open takes `?part=` and `&open=1` too, for every kind of artifact.
 
 ### Upgrade notes
 
@@ -107,6 +111,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   cancelled.
 - The Console's Graph and Lake health pages are gone. `/console/graph` opens the Map, and
   `/console/lake-health` opens Storage.
+- `?part=<board>` and `artifact:…#<board>` used to open a canvas's board over its canvas. They now open
+  the canvas zoomed to it. Add `&open=1` to the page's address to open the board.
 
 ### Fixes
 

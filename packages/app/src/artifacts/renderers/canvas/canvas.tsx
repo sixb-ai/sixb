@@ -26,6 +26,7 @@ import { CommentsPanel } from "../../comments/panel"
 import { useStartEditing } from "../../edit-session"
 import type { LiveArtifact } from "../../live/session"
 import { useArtifactMessages } from "../../messages"
+import type { PartLink } from "../../part-link"
 import type { ArtifactVersion } from "../../queries"
 import type { ArtifactThemeAttributes } from "../../theme"
 import { useArtifactView } from "../../view-context"
@@ -42,6 +43,7 @@ import { CanvasEditingProvider, type CanvasItemEditing } from "./editing"
 import { BoardFocus, followedArrow } from "./focus"
 import { holdPagesWhileHandled, useBoardGestures } from "./gestures"
 import { CANVAS_NODE_TYPES, NAME_SCALE, zoomMarks } from "./items"
+import { Arrival } from "./link"
 import { PresenceLayer } from "./presence"
 import { boardPreviewUrl, useBoardPreviews } from "./previews"
 
@@ -49,8 +51,8 @@ import { boardPreviewUrl, useBoardPreviews } from "./previews"
  * A canvas on an endless board: drag or scroll to pan, pinch or ⌘-scroll to zoom, the zoom
  * controls in a corner. Boards and embeds run live once the view shows them large enough, and a
  * running board's page is the reader's to use in place while they read; double-click a board,
- * press Enter on it, or press its Open to open it over the canvas. It opens on the item an
- * address named, else fitted to everything. Given an editor, its items are
+ * press Enter on it, or press its Open to open it over the canvas. It opens zoomed to the item an
+ * address named, outlined for a moment, else fitted to everything. Given an editor, its items are
  * selected, moved, resized, connected, and typed into, with a toolbar to add more.
  */
 export default memo(function CanvasBoard({
@@ -60,6 +62,8 @@ export default memo(function CanvasBoard({
   mode,
   boardMode = mode,
   focus,
+  openFocus = false,
+  linkTo,
   edit,
   live,
   theme,
@@ -78,6 +82,10 @@ export default memo(function CanvasBoard({
   readonly boardMode?: "light" | "dark"
   /** An item to open on, as `artifact:…#id` names one. */
   readonly focus?: string
+  /** Opens that item over the canvas, when it is a board. */
+  readonly openFocus?: boolean
+  /** The link to one of its items, or to a board opened over it; absent for a reader with none. */
+  readonly linkTo?: PartLink
   /** Edits the canvas; without it, it is read. */
   readonly edit?: CanvasEditor
   /** The live artifact the canvas is drawn from: who else is on it shows over it. */
@@ -97,6 +105,8 @@ export default memo(function CanvasBoard({
         boardMode={boardMode}
         {...(version ? { version } : {})}
         {...(focus ? { focus } : {})}
+        openFocus={openFocus}
+        {...(linkTo ? { linkTo } : {})}
         {...(edit ? { edit } : {})}
         {...(live ? { liveArtifact: live } : {})}
         {...(theme ? { theme } : {})}
@@ -112,6 +122,8 @@ function Board({
   mode,
   boardMode,
   focus,
+  openFocus,
+  linkTo,
   edit,
   liveArtifact,
   theme,
@@ -122,6 +134,8 @@ function Board({
   readonly mode: "light" | "dark"
   readonly boardMode: "light" | "dark"
   readonly focus?: string
+  readonly openFocus: boolean
+  readonly linkTo?: PartLink
   readonly edit?: CanvasEditor
   readonly liveArtifact?: LiveArtifact
   readonly theme?: ArtifactThemeAttributes
@@ -153,9 +167,9 @@ function Board({
   )
   const running = useLiveSet(places)
 
-  // A board an address names opens over the canvas, which sits behind it fitted to it.
+  // A board an address opens shows over the canvas, which sits behind it zoomed to it.
   const [opened, setOpened] = useState<string | null>(() =>
-    focus && boards.some((board) => board.id === focus) ? focus : null
+    openFocus && focus && boards.some((board) => board.id === focus) ? focus : null
   )
   const { fitView } = useReactFlow()
   const close = useCallback(() => {
@@ -352,8 +366,9 @@ function Board({
       interactive: reads && version !== undefined,
       gestures,
       ...(version ? { open: setOpened } : {}),
+      ...(linkTo ? { linkTo: (id: string) => linkTo(id) } : {}),
     }),
-    [version, running, previews, boardMode, theme, reads, gestures]
+    [version, running, previews, boardMode, theme, reads, gestures, linkTo]
   )
 
   // Read, the board's handlers stay the same from one draw to the next, so React Flow doesn't
@@ -385,6 +400,9 @@ function Board({
     }),
     [framed]
   )
+  // The item an address names is outlined as the canvas opens on it, among its neighbours.
+  const [arrived, setArrived] = useState(opened ? null : (framed ?? null))
+
   return (
     <div
       ref={board.root}
@@ -452,6 +470,7 @@ function Board({
               proOptions={{ hideAttribution: true }}
             >
               <CanvasControls padding={CANVAS_FIT_PADDING} />
+              {arrived ? <Arrival id={arrived} onEnd={() => setArrived(null)} /> : null}
               {liveArtifact ? <PresenceLayer live={liveArtifact} /> : null}
               {board.editing ? board.toolbar : null}
               <CanvasDock
@@ -497,6 +516,7 @@ function Board({
             {...(theme ? { theme } : {})}
             onOpen={setOpened}
             onClose={close}
+            {...(linkTo ? { linkTo: (id: string) => linkTo(id, { open: true }) } : {})}
             live={liveArtifact ?? null}
             canvas={boardEditor}
             mode={commenting.commenting ? "comment" : boardEditor && editsBoard ? "edit" : "read"}

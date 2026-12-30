@@ -163,6 +163,8 @@ interface LiveBoards {
   readonly theme?: ArtifactThemeAttributes
   /** Opens a board over the canvas. */
   readonly open?: (id: string) => void
+  /** The link to a board or a section, zoomed to on the canvas; absent for a reader with none. */
+  readonly linkTo?: (id: string) => string
   /**
    * Whether the reader uses the running boards' pages in place: with Select, whether or not they
    * may change the canvas, not with the hand or while they place a comment.

@@ -10,14 +10,22 @@ export function objectHref(objectTypeId: string, primaryId: string): string {
 /** The gallery of every artifact the reader can open. */
 export const ARTIFACTS_HREF = "/artifacts"
 
-/** An artifact's own page, at a version or a restore point, and at a part, when given. */
+/**
+ * An artifact's own page, at a version or a restore point, and at a part, when given; with `open`,
+ * a canvas's board named by `part` shows full screen.
+ */
 export function artifactHref(
   artifactId: string,
-  options: { readonly version?: ArtifactVersionRef; readonly part?: string } = {}
+  options: {
+    readonly version?: ArtifactVersionRef
+    readonly part?: string
+    readonly open?: boolean
+  } = {}
 ): string {
   const params = new URLSearchParams()
   if (options.version !== undefined) params.set("v", String(options.version))
   if (options.part) params.set("part", options.part)
+  if (options.part && options.open) params.set("open", "1")
   const query = params.toString()
   return `/artifacts/${encodeURIComponent(artifactId)}${query ? `?${query}` : ""}`
 }

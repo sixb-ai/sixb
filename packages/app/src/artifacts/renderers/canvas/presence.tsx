@@ -132,7 +132,7 @@ export const PresenceLayer = memo(function PresenceLayer({
 })
 
 /** A box drawn `margin` pixels around an item. */
-function place(box: Box, margin: number) {
+export function place(box: Box, margin: number) {
   return {
     transform: `translate(${box.x - margin}px, ${box.y - margin}px)`,
     width: box.w + margin * 2,
@@ -141,7 +141,7 @@ function place(box: Box, margin: number) {
 }
 
 /** The boxes of these items, read again only as one of them moves or changes size. */
-function useBoxes(ids: readonly string[]): ReadonlyMap<string, Box> {
+export function useBoxes(ids: readonly string[]): ReadonlyMap<string, Box> {
   const key = ids.join("\n")
   const select = useCallback(
     (state: { readonly nodeLookup: ReadonlyMap<string, InternalNode> }) => {

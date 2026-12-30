@@ -27,7 +27,7 @@ import { SHAPES } from "./toolbar"
 export type CanvasTool = "select" | "hand"
 
 /** A tool of the dock: square, a comfortable target under a finger too. */
-const TOOL =
+export const TOOL =
   "flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]"
 
 /** The tool in use, or comment mode while it is on. */

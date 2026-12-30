@@ -10,6 +10,8 @@ export interface ArtifactViewContext {
   /** The viewer shows an earlier version or a restore point: it is read, and nothing changes it. */
   readonly past: boolean
   readonly revision: number
+  /** Whether the reader has the artifact's page to link to: an observer of a conversation has not. */
+  readonly pageLinks: boolean
 }
 
 const Context = createContext<ArtifactViewContext | null>(null)
