@@ -256,13 +256,14 @@ Every app includes the Console, in the user menu for [those granted it](#choose-
 how data reaches the project, what the project models, and the logs its runs write.
 
 It takes the whole window, in place of your layout, so it is the same in every project and needs
-nothing from yours. Its sidebar lists every page with how many things it holds, and leads back to
-the page the person came from. In a smaller window the sidebar shows icons, and on a phone it opens
-from the top bar. ⌘K searches there too. Colors and fonts your `globals.css` sets on `:root` and
+nothing from yours. Its sidebar lists every page with how many things it holds and a red mark where
+something fails, and leads back to the page the person came from. In a smaller window the sidebar
+shows icons, and on a phone it opens from the top bar. ⌘K searches there too. Colors and fonts your `globals.css` sets on `:root` and
 `.dark` apply to it.
 
 | Group | Page | Path | Shows |
 | --- | --- | --- | --- |
+| | Overview | `/console/overview` | What needs attention, what runs now, and the last 24 hours |
 | Data | Connectors | `/console/connectors` | Each connector's syncs, and its webhooks and deliveries |
 | Data | Syncs | `/console/syncs` | Each sync's runs, with **Sync now** to start one |
 | Data | Datasets | `/console/datasets` | Each dataset's rows at any version across the whole page; **Details** shows what writes it, what reads it, its schema, how it is stored, and the run that wrote the version shown and the versions it was computed from. **Storage** lists what each one takes, and whether the lake [cleans up](../datasets/overview.md) |
@@ -270,8 +271,8 @@ from the top bar. ⌘K searches there too. Colors and fonts your `globals.css` s
 | Data | Projections | `/console/projections` | Which dataset columns fill each object, link, or telemetry field, and its runs |
 | Ontology | Object types | `/console/object-types` | Each type with its properties, links and actions, searchable by any of them; **Map** shows them all at once, by folder |
 | Ontology | Objects | `/console/objects` | The objects updated last and a card per type; one type's objects, searchable, filtered and sorted, as cards or a table |
-| Ontology | Actions | `/console/actions` | Each action with its latest run, applied from its card; **Runs** lists every action run, filtered by action and status |
-| Ontology | Workflows | `/console/workflows` | Each workflow with its latest run |
+| Ontology | Actions | `/console/actions` | Each action and how its last 24 hours went, with **Request** to apply one; **All runs** lists every action run, filtered by action and status |
+| Ontology | Workflows | `/console/workflows` | Each workflow as a canvas of its steps, its runs, and **Run workflow** to start one |
 | | Logs | `/console/logs` | Logs as runs write them, filtered by kind and level and searchable |
 | | Branches | `/console/branches` | The [branches next to production](../deployment/branches.md) and their copies of its data: **Open** a preview signed in, delete a copy or a branch |
 
@@ -279,10 +280,21 @@ Each item opens a page under its list, such as `/console/syncs/crm-accounts`. As
 page of your own at the same path replaces the built-in one. It opens inside the Console, so wrap it
 in any provider of your layout that it needs.
 
+The Console opens on the **Overview**. **Needs attention** lists what failed the last time it ran,
+with its error and since when; runs that take much longer than they usually do; and connectors with
+an account to reconnect. **Running** lists every run under way or queued. An action's failures are
+only counted in the last 24 hours, as whoever applied it saw the error.
+
+Syncs, datasets, pipelines, projections, workflows and actions are listed by the folders their files
+are in, each beside its runs of the last 24 hours. A dataset shows the runs of what writes it. Filter
+a list to what is running or failing. Select a row to open a panel beside the list, with the error,
+the latest runs and their logs; the arrow keys go to the next row. The panel is in the address, so a
+link opens it.
+
 Each run sits with what ran: a sync's on its sync, a pipeline's on its pipeline, a projection's on
 its projection and a webhook delivery on its connector. A workflow or action run opens its own page,
 such as `/console/workflows/runs/run_123` or `/console/actions/runs/run_456`: its input and output,
-each step with what it read and wrote, and its logs. An action run opens from **Actions › Runs**. A step that waits for someone's response links
+each step with what it read and wrote, and its logs. An action run opens from **Actions › All runs**. A step that waits for someone's response links
 to its workflow's page, which answers it.
 
 An object type opens its own page, such as `/console/object-types/Deal`: what it inherits and what
