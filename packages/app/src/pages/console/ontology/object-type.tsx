@@ -31,6 +31,7 @@ import { ObjectTypeSource } from "../data/source-strip"
 import { SkeletonBlock } from "../skeletons"
 import { LetterAvatar } from "./components/common"
 import { humanizeIdentifier } from "./lib/labels"
+import { useMapMessages } from "./map-messages"
 
 const TAB_VALUES = ["properties", "vectors", "links", "actions", "projections"] as const
 type TabValue = (typeof TAB_VALUES)[number]
@@ -42,6 +43,7 @@ function isTabValue(value: string | null): value is TabValue {
 
 /** One object type: what it inherits and what extends it, then its schema by tab. */
 export function ConsoleObjectTypePage() {
+  const mapMessages = useMapMessages()
   const typeId = useParams().objectTypeId ?? ""
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -419,7 +421,7 @@ export function ConsoleObjectTypePage() {
             {typeProjections.object.length > 0 ? (
               <section className="space-y-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Where its data comes from
+                  {mapMessages.source}
                 </h3>
                 <Panel>
                   <div className="px-4 py-2.5">
@@ -525,6 +527,7 @@ export function ConsoleObjectTypePage() {
 }
 
 function TypeLinks({ typeId }: { typeId: string }) {
+  const messages = useMapMessages()
   return (
     <>
       <Button variant="outline" size="sm" asChild>
@@ -534,7 +537,7 @@ function TypeLinks({ typeId }: { typeId: string }) {
       </Button>
       <Button variant="outline" size="sm" asChild>
         <Link to={objectTypesMapHref(typeId)}>
-          <Network /> Show on the map
+          <Network /> {messages.onMap}
         </Link>
       </Button>
     </>

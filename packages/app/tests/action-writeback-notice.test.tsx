@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { useLayoutEffect } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom"
 import { SectionsProvider } from "../src/pages"
 import { SimulatedWritebackPill } from "../src/pages/console/action-run"
 import { ConsoleActionsPage } from "../src/pages/console/ontology/actions"
@@ -139,13 +139,24 @@ function renderActions(options: { readonly branch?: string; readonly simulates?:
   const view = render(
     <QueryClientProvider client={queryClient}>
       <SectionsProvider>
-        <MemoryRouter initialEntries={["/console/actions"]}>
+        <MemoryRouter initialEntries={["/", "/console/actions"]}>
           <ConsoleActionsPage />
+          <Address />
         </MemoryRouter>
       </SectionsProvider>
     </QueryClientProvider>
   )
   return { view, sent }
+}
+
+function Address() {
+  const { pathname, search } = useLocation()
+  const navigate = useNavigate()
+  return (
+    <button type="button" data-testid="address" onClick={() => navigate(-1)}>
+      {pathname + search}
+    </button>
+  )
 }
 
 async function openForm(view: ReturnType<typeof render>) {
@@ -187,6 +198,21 @@ describe("an action's writeback on a branch", () => {
     fireEvent.click(form.getByRole("button", { name: "Request action" }))
     await waitFor(() => expect(sent).toEqual([{ params: {} }]))
   })
+})
+
+// Regression proof: close the form without its `state`, and Back stays on the list once more.
+test("closing the form and then the panel leaves nothing to go back through", async () => {
+  const { view } = renderActions()
+  const form = await openForm(view)
+  fireEvent.click(form.getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(view.queryByRole("dialog") === null).toBe(true))
+  const address = view.getByTestId("address")
+  expect(address.textContent).toBe("/console/actions?open=sendInvoice")
+
+  fireEvent.keyDown(document.body, { key: "Escape" })
+  await waitFor(() => expect(address.textContent).toBe("/console/actions"))
+  fireEvent.click(address)
+  await waitFor(() => expect(address.textContent).toBe("/"))
 })
 
 describe("a run's simulated writeback", () => {
