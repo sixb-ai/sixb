@@ -54,6 +54,7 @@ export const en = {
   },
   sections: {
     back: "Back",
+    menu: "Open the menu",
     console: {
       label: "Console",
       groups: { data: "Data", ontology: "Ontology" },
@@ -151,6 +152,7 @@ export const fr: Translation<AppMessages> = {
   },
   sections: {
     back: "Retour",
+    menu: "Ouvrir le menu",
     console: {
       label: "Console",
       groups: { data: "Données", ontology: "Ontologie" },

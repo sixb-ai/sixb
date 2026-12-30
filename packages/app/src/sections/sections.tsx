@@ -174,7 +174,6 @@ export function useSections(): readonly AppSection[] {
           const item: NavItem = {
             label: pageLabels[page.id] ?? page.id,
             href: page.path,
-            activeFor: page.activeFor,
             icon: pageIcons[page.id],
           }
           if (!page.group) {
