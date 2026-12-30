@@ -99596,6 +99596,33 @@
                             "additionalProperties": false,
                             "description": "Absent when the latest run to end did not fail."
                           },
+                          "latest": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "queued",
+                                  "running",
+                                  "waiting",
+                                  "succeeded",
+                                  "failed",
+                                  "cancelled",
+                                  "superseded"
+                                ]
+                              },
+                              "startedAt": {
+                                "type": "string"
+                              },
+                              "finishedAt": {
+                                "type": "string",
+                                "description": "Absent while it has not ended."
+                              }
+                            },
+                            "required": ["status", "startedAt"],
+                            "additionalProperties": false,
+                            "description": "The run that started last."
+                          },
                           "marks": {
                             "type": "array",
                             "items": {
@@ -99631,7 +99658,7 @@
                             "description": "In the order they started."
                           }
                         },
-                        "required": ["definitionId", "total", "failed", "marks"],
+                        "required": ["definitionId", "total", "failed", "latest", "marks"],
                         "additionalProperties": false
                       },
                       "description": "The definitions that ran, by id."

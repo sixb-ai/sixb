@@ -25,6 +25,8 @@ export interface DefinitionRunDay {
     readonly since: Date
     readonly inARow: number
   }
+  /** The run that started last. */
+  readonly latest: Pick<RunSpan, "status" | "startedAt" | "finishedAt">
   /** In the order they started. */
   readonly marks: readonly RunMark[]
 }
@@ -49,12 +51,14 @@ export function summarizeRunDay(spans: readonly RunSpan[]): readonly DefinitionR
     .map(([definitionId, runs]) => {
       const usualMs = usualDuration(runs)
       const failing = failuresInARow(runs)
+      const { status, startedAt, finishedAt } = runs[runs.length - 1]!
       return {
         definitionId,
         total: runs.length,
         failed: runs.filter((run) => run.status === "failed").length,
         ...(usualMs === undefined ? {} : { usualMs }),
         ...(failing === undefined ? {} : { failing }),
+        latest: { status, startedAt, ...(finishedAt === undefined ? {} : { finishedAt }) },
         marks: joinRuns(runs),
       }
     })

@@ -136,6 +136,10 @@ describe("Action runs", () => {
         requested.push(url.search)
         return Response.json({ runs: [failed], hasMore: false, total: 1 })
       }
+      if (url.pathname === "/api/runs/day") {
+        const to = new Date().toISOString()
+        return Response.json({ from: to, to, definitions: [] })
+      }
       return Response.json([])
     }
     client.setConfig({ fetch: Object.assign(api, { preconnect: fetch.preconnect }) })
@@ -157,7 +161,8 @@ describe("Action runs", () => {
     const row = view.getByText("The deal changed while it ran.").closest("a")
     expect(row?.getAttribute("href")).toBe("/console/actions/runs/act_9")
 
-    fireEvent.click(view.getByRole("tab", { name: "Actions" }))
+    // The way back, beside the section's own link to the page.
+    fireEvent.click(view.getAllByRole("link", { name: "Actions" }).at(-1)!)
     await waitFor(() => expect(view.getByTestId("location").textContent).toBe("/console/actions"))
     view.unmount()
     queryClient.clear()

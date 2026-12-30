@@ -23,6 +23,7 @@ const day = (marks: readonly RunMark[], more: Partial<DefinitionDay> = {}): Defi
   definitionId: "orders",
   total: marks.length,
   failed: 0,
+  latest: { status: "succeeded", startedAt: "2026-05-16T09:00:00.000Z" },
   marks: [...marks],
   ...more,
 })
