@@ -53,6 +53,7 @@ installDom([
   "cancelAnimationFrame",
   "matchMedia",
   "DOMMatrixReadOnly",
+  "location",
 ])
 
 // Radix picks its layout effect when it loads, a no-op without a `document`, and its menus and
@@ -94,6 +95,7 @@ const CANVAS = canvasOf({
       h: 400,
     },
     { id: "ask", type: "note", x: 0, y: 560, w: 260, text: "Annual first?" },
+    { id: "flow", type: "section", x: -40, y: -80, w: 480, h: 900, title: "Flow" },
   ],
 })
 
@@ -307,6 +309,14 @@ afterEach(() => {
   EventsSocket.opened = []
 })
 
+const OBSERVED_TAB = {
+  actions: null,
+  narrow: false,
+  onDraft: () => {},
+  onDeleted: () => {},
+  withoutPageLink: true,
+}
+
 async function open(
   options: {
     readonly draft?: (draft: AgentDraft) => void
@@ -317,6 +327,8 @@ async function open(
     readonly guest?: boolean
     /** The mode the canvas's `theme.json` pins. */
     readonly pinned?: "light" | "dark"
+    /** Shown in an observer's tab, who has no artifact page to link to. */
+    readonly observed?: boolean
   } = {}
 ) {
   const server = new FakeServer(ARTIFACT_ID, CANVAS)
@@ -331,6 +343,7 @@ async function open(
           <Viewer
             target={{ type: "artifact", artifactId: ARTIFACT_ID }}
             onTargetChange={() => {}}
+            {...(options.observed ? { chrome: { tab: OBSERVED_TAB } } : {})}
           />
         </LiveHubProvider>
       </AgentDraftContext.Provider>
@@ -960,5 +973,52 @@ describe("comments through a shared link", () => {
     expect(ui.queryByRole("button", { name: "Copy link" })).toBeNull()
     expect(ui.queryByRole("button", { name: "Edit" })).toBeNull()
     ui.unmount()
+  })
+})
+
+describe("links to a part of a canvas", () => {
+  const link = (name: string) => `Copy link to ${name}`
+
+  test("open the canvas on a board or a section, or the board full screen where it is copied", async () => {
+    // Reproduce by dropping `{ open: true }` from the canvas's BoardFocus: both links are one.
+    const copied: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    })
+    try {
+      serveComments([])
+      const { ui } = await open()
+      const press = (name: string, within = ui.container) =>
+        act(async () => {
+          const button = within.querySelector(`button[aria-label="${name}"]`)
+          if (!button) throw new Error(`Expected ${name}.`)
+          fireEvent.click(button)
+        })
+
+      await press(link("Home"))
+      await press(link("Flow"))
+      await press("Open Home")
+      const board = ui.getByRole("dialog")
+      await press(link("Home"), board)
+      expect(within(board).getByRole("button", { name: "Link copied" })).toBeTruthy()
+
+      const page = `${location.origin}/artifacts/${ARTIFACT_ID}`
+      expect(copied).toEqual([`${page}?part=home`, `${page}?part=flow`, `${page}?part=home&open=1`])
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard")
+    }
+  })
+
+  test("are not offered to a reader without the artifact's page", async () => {
+    // Reproduce by dropping `links` from usePartLink: both are offered it.
+    for (const reader of [{ guest: true }, { observed: true }]) {
+      serveComments([])
+      const { ui } = await open(reader)
+      expect(ui.getByRole("button", { name: "Open Home" })).toBeTruthy()
+      expect(ui.queryByRole("button", { name: link("Home") }) === null).toBe(true)
+      expect(ui.queryByRole("button", { name: link("Flow") }) === null).toBe(true)
+      ui.unmount()
+    }
   })
 })

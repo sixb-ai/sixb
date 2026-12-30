@@ -19,6 +19,7 @@ import { TONE_COLORS } from "../../tones"
 import { ItemTile, LiveBoard, useLive, useLiveBoards } from "./board"
 import { EditChrome, InPlaceText, useCanvasEditing } from "./editing"
 import type { CanvasFlowNode } from "./layout"
+import { CopyLinkButton } from "./link"
 import { boardPreviewSize, boardPreviewUrl } from "./previews"
 
 /**
@@ -185,7 +186,7 @@ function NameRow({
   readonly icon: ReactNode
   readonly name: string
   readonly action?: ReactNode
-  /** Whether the row is a handle to press the item by, as while the canvas is edited. */
+  /** Whether the row takes the pointer as the item does, to be pressed or hovered. */
   readonly grab?: boolean
 }) {
   return (
@@ -219,7 +220,7 @@ function itemOf<Item>(props: NodeProps<CanvasFlowNode>): Item {
 function BoardNode(props: NodeProps<CanvasFlowNode>) {
   const board = itemOf<CanvasBoard>(props)
   const messages = useArtifactMessages().canvas
-  const { version, previews, mode, theme, open } = useLiveBoards()
+  const { version, previews, mode, theme, open, linkTo } = useLiveBoards()
   const queries = useQueryClient()
   // Until the view is fitted it is at 100%, which is not where the reader sees the board: the
   // small picture first, then the full one if the board is drawn large.
@@ -231,29 +232,32 @@ function BoardNode(props: NodeProps<CanvasFlowNode>) {
   const editing = useCanvasEditing() !== null
   const title = board.title ?? board.id
   return (
-    <div className="relative size-full">
+    <div className="group/named relative size-full">
       <Ends />
       {editing ? <EdgeBand /> : null}
       <EditChrome id={board.id} selected={props.selected} />
       {shown && named ? (
         <NameRow
-          grab={editing}
+          grab
           width={board.w}
           icon={<AppWindow />}
           name={title}
           action={
-            open ? (
-              <button
-                type="button"
-                // React Flow leaves a press on it to the button: no pan, no drag.
-                className="nodrag nopan pointer-events-auto -my-1 flex size-6 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={messages.openBoard(title)}
-                title={messages.openBoard(title)}
-                onClick={() => open(board.id)}
-              >
-                <Maximize2 className="size-3.5" aria-hidden="true" />
-              </button>
-            ) : null
+            <>
+              {linkTo ? <CopyLinkButton title={title} link={() => linkTo(board.id)} /> : null}
+              {open ? (
+                <button
+                  type="button"
+                  // React Flow leaves a press on it to the button: no pan, no drag.
+                  className="nodrag nopan pointer-events-auto -my-1 flex size-6 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={messages.openBoard(title)}
+                  title={messages.openBoard(title)}
+                  onClick={() => open(board.id)}
+                >
+                  <Maximize2 className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </>
           }
         />
       ) : null}
@@ -317,6 +321,7 @@ function EdgeBand() {
  */
 function SectionNode(props: NodeProps<CanvasFlowNode>) {
   const section = itemOf<CanvasSection>(props)
+  const { linkTo } = useLiveBoards()
   const shown = useNamesShown()
   const editing = useCanvasEditing()
   const heading =
@@ -330,21 +335,25 @@ function SectionNode(props: NodeProps<CanvasFlowNode>) {
           <InPlaceText id={section.id} value={section.title ?? ""} />
         </div>
       ) : section.title && shown ? (
-        // While the canvas is edited, the heading is what takes the section: a press anywhere
-        // else in its region falls through to what the region holds, or pans.
-        <h3
+        // The heading is what takes the pointer, to show its link, and the section with it while
+        // the canvas is edited: anywhere else in its region falls through to what the region
+        // holds, or pans.
+        <div
           className={cn(
             heading,
-            "truncate",
-            editing ? "pointer-events-auto cursor-grab" : "pointer-events-none"
+            "group/named pointer-events-auto flex items-center gap-1",
+            editing && "cursor-grab"
           )}
           style={{
             maxWidth: `calc(${section.w}px / ${NAME_SCALE_VALUE})`,
             transform: `scale(${NAME_SCALE_VALUE})`,
           }}
         >
-          {section.title}
-        </h3>
+          <h3 className="m-0 min-w-0 truncate [font:inherit] [letter-spacing:inherit]">
+            {section.title}
+          </h3>
+          {linkTo ? <CopyLinkButton title={section.title} link={() => linkTo(section.id)} /> : null}
+        </div>
       ) : null}
     </div>
   )

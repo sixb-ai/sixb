@@ -9,7 +9,8 @@ import { MemoryRouter } from "react-router-dom"
 import type { ViewerChrome } from "../src/artifacts/header-parts"
 import { LiveHubProvider } from "../src/artifacts/live/hooks"
 import { LiveHub } from "../src/artifacts/live/session"
-import { artifactChanged } from "../src/artifacts/queries"
+import { usePartLink } from "../src/artifacts/part-link"
+import { artifactChanged, type ArtifactVersion } from "../src/artifacts/queries"
 import {
   artifactLink,
   type ArtifactTarget,
@@ -17,6 +18,7 @@ import {
   type ViewerTarget,
   withArtifactTarget,
 } from "../src/artifacts/target"
+import { ArtifactViewProvider } from "../src/artifacts/view-context"
 import { Viewer } from "../src/artifacts/viewer"
 import { installDom } from "./helpers/dom"
 import { canvasOf, FakeServer, settle } from "./helpers/live-server"
@@ -24,6 +26,7 @@ import { canvasOf, FakeServer, settle } from "./helpers/live-server"
 installDom([
   "document",
   "navigator",
+  "location",
   "Node",
   "Element",
   "HTMLElement",
@@ -690,6 +693,40 @@ describe("a link to the past", () => {
     expect(artifactLink({ ...target, version: 2 }, 2, "https://app.sixb.test")).toBe(
       `https://app.sixb.test/artifacts/${ID}`
     )
+  })
+
+  test("names the restore point a board's link is copied from, not the version it was taken of", () => {
+    // Guard proof: pass the version's number in usePartLink: r3 links to version 2, the current one.
+    const shown: ArtifactVersion = {
+      artifactId: ID,
+      version: 2,
+      revision: 3,
+      frozen: false,
+      title: "Plan",
+      entry: "canvas.json",
+      files: [],
+      outline: { kind: "file", mediaType: "text/plain" },
+      references: [],
+      author: bob,
+      createdAt: minute(1),
+      updatedAt: minute(3),
+      restorePoint: { reason: "turn", createdAt: minute(4) },
+    }
+    function BoardLink() {
+      return <output>{usePartLink(shown)?.("home")}</output>
+    }
+
+    const ui = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ArtifactViewProvider
+          value={{ access: "owner", latestVersion: 2, past: true, revision: 4, pageLinks: true }}
+        >
+          <BoardLink />
+        </ArtifactViewProvider>
+      </QueryClientProvider>
+    )
+    const link = ui.getByRole("status").textContent ?? ""
+    expect(link.endsWith(`/artifacts/${ID}?v=r3&part=home`), link).toBe(true)
   })
 
   test("says when its restore point is no longer kept, with the way back to the current one", async () => {

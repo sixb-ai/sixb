@@ -11,6 +11,7 @@ import { type BoardEditor, BoardStage, type CommentPick, type StageMode } from "
 import type { DraftPlace, PinPlace } from "./comment-pins"
 import { ZoomBar } from "./controls"
 import type { Box } from "./draft"
+import { CopyLinkButton } from "./link"
 import { PageResizer } from "./page-resize"
 import type { PageSize, SizeName, SnappedSize } from "./page-size"
 import { SizeControls } from "./page-size-controls"
@@ -60,6 +61,7 @@ export function BoardFocus({
   onSubmitDraft,
   onCancelDraft,
   onResizeBoard,
+  linkTo,
 }: {
   readonly version: ArtifactVersion
   readonly boards: readonly CanvasBoard[]
@@ -92,6 +94,8 @@ export function BoardFocus({
    * Absent for whoever may not change the canvas.
    */
   readonly onResizeBoard?: (id: string, box: Box) => void
+  /** The link that opens a board as it is here, full screen; absent for a reader with none. */
+  readonly linkTo?: (id: string) => string
 }) {
   const messages = useArtifactMessages().canvas
   const index = boards.findIndex((board) => board.id === id)
@@ -224,6 +228,10 @@ export function BoardFocus({
             onReset={reset}
             onKeep={keep}
           />
+          {linkTo ? (
+            // Another board's button starts over, not saying it was copied.
+            <CopyLinkButton key={id} title={title} link={() => linkTo(id)} tool />
+          ) : null}
           {tools}
         </div>
         <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums max-sm:hidden">

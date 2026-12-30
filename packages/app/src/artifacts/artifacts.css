@@ -312,6 +312,25 @@
   border-radius: 8px;
 }
 
+/* The item a link opened the canvas on (renderers/canvas/link.tsx), outlined until it is seen. */
+.sixb-canvas-arrival {
+  box-shadow: 0 0 0 calc(2px * var(--sixb-name-scale, 1)) var(--primary);
+  animation: sixb-canvas-arrival 2.2s ease-out both;
+}
+
+@keyframes sixb-canvas-arrival {
+  0% {
+    opacity: 0;
+  }
+  10%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /*
  * A canvas while it is edited (renderers/canvas/edit-mode.tsx). An item shows it can be moved on
  * hover; a dot on each side, shown on hover and while it is selected, drags an arrow out; the

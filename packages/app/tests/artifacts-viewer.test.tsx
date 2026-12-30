@@ -41,6 +41,21 @@ describe("artifact targets", () => {
       part: "revenue",
     })
     expect(withArtifactTarget(params, null).toString()).toBe("tab=work")
+
+    const board = {
+      type: "artifact",
+      artifactId: ARTIFACT_ID,
+      part: "welcome",
+      open: true,
+    } as const
+    const opened = withArtifactTarget(params, board)
+    expect(opened.toString()).toBe(`tab=work&artifact=${ARTIFACT_ID}&part=welcome&open=1`)
+    expect(artifactTargetFromSearch(opened)).toEqual(board)
+    expect(withArtifactTarget(opened, null).toString()).toBe("tab=work")
+    // Nothing opens without a part to open.
+    expect(artifactTargetFromSearch(new URLSearchParams(`artifact=${ARTIFACT_ID}&open=1`))).toEqual(
+      { type: "artifact", artifactId: ARTIFACT_ID }
+    )
   })
 
   test("read a malformed version as the latest", () => {

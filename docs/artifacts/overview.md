@@ -847,8 +847,8 @@ brainstorm or a retro, a diagram, a mood board.
   pixels. Items draw in the order listed, and a canvas opens fitted to everything.
 - Boards are pages: Sixb adds the page kit and runtime to each, and boards may share CSS and
   images beside them (`boards/shared.css`).
-- `artifact:…#welcome` opens the canvas with that board open, or on that section; a document
-  embeds a board with `![Welcome](artifact:…#welcome)`. A canvas holds at most 1,000 items and
+- `artifact:…#welcome` opens the canvas zoomed to that board or section; a document embeds a board
+  with `![Welcome](artifact:…#welcome)`. A canvas holds at most 1,000 items and
   100 boards; sizes run from 40 to 8,000 pixels and positions within ±100,000.
 
 Readers drag or scroll to pan, pinch or ⌘-scroll to zoom, fit everything with the controls, and
@@ -858,6 +858,11 @@ the reader zooms out. Double-click a board, press Enter on it, or press the butt
 open it: it opens at its own size and answers like a page, ← and → step through the boards in
 order, and Esc goes back to the canvas. In an opened board, a button or a `#` link whose words are
 the label of an arrow leaving it opens the board the arrow points to.
+
+To link to one board or section, press the link button by its name. The link opens the canvas zoomed
+to it, and outlines it for a moment. Copied from an opened board, it opens that board the same way.
+The link follows the item when it is moved or renamed; once the item is deleted, the whole canvas
+opens.
 
 A running board is a page the reader uses in place, without opening it:
 
@@ -1167,7 +1172,8 @@ Whoever reads the object reads the artifact, and whoever may also edit the objec
 
 Every artifact has a page at `/artifacts/{artifactId}` that fills the window, over your app's
 navigation. Add `?v=2` for a version and `?part=revenue` to open at a document's section, a
-sheet (`?part=Regions`), or a chart (`?part=chart=sla`).
+sheet (`?part=Regions`), a chart (`?part=chart=sla`), or a canvas's board or section
+(`?part=welcome`). `?part=welcome&open=1` opens the board itself, over its canvas.
 
 In an agent conversation, artifacts open beside the chat, each in its own tab, and so do the files
 and artifacts they link to. **+** opens another of the conversation's artifacts. Switch tabs without
@@ -1261,7 +1267,8 @@ await revokeArtifactLink({ path: { linkId: data.link.id }, throwOnError: true })
 
 `url` is the link to send: your app's origin, `/s/`, and the link's secret, or the secret at the
 root of your [share domain](../auth/shared-access.md#open-links-on-a-domain-of-their-own) when
-you set one. Whoever may change the artifact can copy it again at any time: `sharing` lists each
+you set one. Add `?part=` to it, as to the artifact's page, to open at one part; the link still
+gives access to the whole artifact. Whoever may change the artifact can copy it again at any time: `sharing` lists each
 link with its `url` for them. Resetting the link revokes it and makes a new one, so the old
 address stops opening. In server code, `sixb.artifacts.links.create(id)` returns the link with its
 `secret`, and `sixb.artifacts.links.revoke(linkId)` revokes it.
