@@ -216,6 +216,24 @@ export const en = {
         other: `${formatted} deliveries refused, kept for a week: sixb lake rejected`,
       }),
   },
+  /** The way data takes from a connector to an object type. */
+  flow: {
+    whereItSits: "Where it sits",
+    noProjection: "No projection writes it",
+    unavailable: "This could not be loaded.",
+    kinds: {
+      connector: "Connector",
+      sync: "Sync",
+      dataset: "Dataset",
+      pipeline: "Pipeline",
+      projection: "Projection",
+      objectType: "Object type",
+    },
+    /** After a name, for the others at the same place: "crm.deals and 2 more". */
+    others: (count: number) => `and ${count} more`,
+    moreProjections: (count: number) =>
+      plural("en", count, { one: "and 1 more projection", other: `and ${count} more projections` }),
+  },
   pipelines: {
     title: "Pipelines",
     description: "Pipelines turn datasets into new ones, one step after another.",
@@ -494,6 +512,25 @@ export const fr: Translation<DataMessages> = {
       plural("fr", count, {
         one: `${formatted} livraison refusée, conservée une semaine : sixb lake rejected`,
         other: `${formatted} livraisons refusées, conservées une semaine : sixb lake rejected`,
+      }),
+  },
+  flow: {
+    whereItSits: "Où il se place",
+    noProjection: "Aucune projection ne l’écrit",
+    unavailable: "Chargement impossible.",
+    kinds: {
+      connector: "Connecteur",
+      sync: "Synchro",
+      dataset: "Données",
+      pipeline: "Pipeline",
+      projection: "Projection",
+      objectType: "Type d’objet",
+    },
+    others: (count: number) => `et ${count} de plus`,
+    moreProjections: (count: number) =>
+      plural("fr", count, {
+        one: "et 1 autre projection",
+        other: `et ${count} autres projections`,
       }),
   },
   pipelines: {

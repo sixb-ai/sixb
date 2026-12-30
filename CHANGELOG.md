@@ -34,6 +34,13 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The Console takes the whole window, with a sidebar of its own that is always there: icons in a
   smaller window, a menu on a phone. It looks the same in every project, and leads back to the page
   you came from. Settings stays inside your app. See [Console](docs/apps/overview.md#console).
+- **Object types › Map** replaces the Console's Graph: every type under the one it belongs to, in an
+  area for its folder. Point at a type to see its links, or open it to see what it links to. It stays
+  readable with a hundred types.
+- The Console shows where data comes from: from the connector to the object type, with the step that
+  failed marked. It is on syncs, datasets, projections and object types.
+- **Datasets › Storage** replaces the Console's Lake health page: what each dataset takes, the largest
+  first.
 
 ### Upgrade notes
 
@@ -70,6 +77,8 @@ Sixb packages are versioned independently. Each release entry names the packages
     `:root` and `.dark` in `app/globals.css`.
   - Code in your layout that handled the Console, such as its margins, can go. Settings still uses
     `SectionNav` and `useCurrentSection()`.
+- The Console's Graph and Lake health pages are gone. `/console/graph` opens the Map, and
+  `/console/lake-health` opens Storage.
 
 ### Fixes
 

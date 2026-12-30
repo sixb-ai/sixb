@@ -62,6 +62,7 @@ import { useDatasetLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
 import { DatasetProducerLabel, DatasetVersionInputs } from "./producer"
 import { SchemaPanel } from "./schema"
+import { WhereItSits } from "./source-strip"
 import { DatasetsStorage, DatasetStorageFacts } from "./storage"
 
 const pageSize = 100
@@ -476,6 +477,7 @@ function DatasetDetail({ datasetId }: { readonly datasetId: string }) {
                   <Panel>
                     <Facts items={facts} />
                   </Panel>
+                  <WhereItSits kind="dataset" id={dataset.id} />
                   <DatasetStorageFacts datasetId={dataset.id} />
                   <SchemaPanel dataset={dataset} />
                 </div>

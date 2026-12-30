@@ -38,6 +38,7 @@ import {
 import { LateEvents } from "../late-events"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import { useDataMessages } from "./messages"
+import { WhereItSits } from "./source-strip"
 
 type Projection =
   | ListProjectionsResponse["objectProjections"][number]
@@ -348,6 +349,8 @@ export function ConsoleProjectionPage() {
           </Panel>
         </PageSection>
       ) : null}
+
+      <WhereItSits kind="projection" id={projection.id} />
 
       <PageSection
         title={messages.projections.mappingTitle}

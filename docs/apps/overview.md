@@ -293,6 +293,11 @@ extends it, then its properties, vectors, links, actions and the
 the one it extends, or the one it links to in the same folder. Point at a type to see its links. Open
 it to see what links to it on one side and what it links to on the other.
 
+Syncs, datasets, projections and object types show where their data comes from: the connector, the
+sync, the datasets and pipelines between them, the projection and the object type. A step whose last
+run failed is marked. Where several lead to the same place, it follows the first and counts the
+others.
+
 A workflow opens as a canvas of its steps, such as `/console/workflows/review-deal`. **Run
 workflow** starts one with a form for its input. **Runs** lists its runs; selecting one draws each
 step's status on the canvas, and selecting a step shows what it read and wrote. A step waiting for

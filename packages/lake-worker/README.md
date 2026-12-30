@@ -21,7 +21,7 @@ One run:
 - Runs passes while one reports more to do, reading the versions projections applied before each
   pass. It starts no pass after min(½ `cleanupEvery`, 10 minutes); the next run continues.
 - Records when it starts and ends in `storage.lakeRetentionRuns`, the only proof that a worker
-  consumes the requests: Console › Lake health reads it from the API.
+  consumes the requests: Console › Datasets › Storage reads it from the API.
 - Is not retried when it fails. It reports `lake.retention.failed` to `onError` once, and the next
   interval's request tries again.
 - Is handed back on shutdown, without a failure. Shutdown stops a pass that is waiting; one

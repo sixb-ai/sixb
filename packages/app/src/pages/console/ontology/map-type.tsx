@@ -6,6 +6,7 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "reac
 import { Link } from "react-router-dom"
 import { objectsOfTypeHref, objectTypeHref, objectTypesMapHref } from "../../routes"
 import { humanize, useNumbers } from "../../section-ui"
+import { ObjectTypeSource } from "../data/source-strip"
 import { noWires, type Point, wireArrow, wirePath, type Wires } from "./lib/map-wires"
 import {
   mapFolder,
@@ -237,6 +238,9 @@ function TypePanel({
       </div>
 
       <div className="gap-x-12 @min-[44rem]:columns-2 @min-[66rem]:columns-1">
+        <PanelBlock title={messages.source}>
+          <ObjectTypeSource objectTypeId={type.id} />
+        </PanelBlock>
         {parent ? (
           <PanelBlock title={messages.extends}>
             <TypeLinks types={[parent]} />

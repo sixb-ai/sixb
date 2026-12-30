@@ -31,9 +31,6 @@ const en = {
   extends: "Extends",
   extendedBy: "Extended by",
   source: "Where its data comes from",
-  noSource: "No projection writes it",
-  moreProjections: (count: number) =>
-    plural("en", count, { one: "and 1 more projection", other: `and ${count} more projections` }),
   properties: "Properties",
   actions: "Actions",
   more: (count: number) => `${count} more`,
@@ -67,9 +64,6 @@ const fr: Translation<typeof en> = {
   extends: "Étend",
   extendedBy: "Étendu par",
   source: "D’où viennent ses données",
-  noSource: "Aucune projection ne l’écrit",
-  moreProjections: (count: number) =>
-    plural("fr", count, { one: "et 1 autre projection", other: `et ${count} autres projections` }),
   properties: "Propriétés",
   actions: "Actions",
   more: (count: number) => `${count} de plus`,
