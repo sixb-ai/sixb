@@ -901,6 +901,20 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: false,
   },
   {
+    operationId: "listActiveRuns",
+    method: "GET",
+    path: "/api/runs/active",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "getRunDay",
+    method: "GET",
+    path: "/api/runs/day",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
     operationId: "listLogs",
     method: "GET",
     path: "/api/logs",

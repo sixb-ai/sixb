@@ -285,6 +285,11 @@ export const OPENAPI_TAGS = {
     group: "Streams",
     description: "The domain event log",
   },
+  runs: {
+    name: "Runs",
+    group: "Streams",
+    description: "What runs now, and how the last day went, whatever the kind of definition",
+  },
   logs: {
     name: "Logs",
     group: "Streams",

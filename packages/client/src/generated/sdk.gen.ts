@@ -329,6 +329,8 @@ import type {
   GetProjectionRunData,
   GetProjectionRunErrors,
   GetProjectionRunResponses,
+  GetRunDayData,
+  GetRunDayResponses,
   GetSharedAccessSessionData,
   GetSharedAccessSessionErrors,
   GetSharedAccessSessionResponses,
@@ -402,6 +404,8 @@ import type {
   ListActionRunsResponses,
   ListActionsData,
   ListActionsResponses,
+  ListActiveRunsData,
+  ListActiveRunsResponses,
   ListActivityConnectionsData,
   ListActivityConnectionsErrors,
   ListActivityConnectionsResponses,
@@ -5643,5 +5647,39 @@ export const listWebhookRuns = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<ListWebhookRunsResponses, ListWebhookRunsErrors, ThrowOnError>({
     security: [{ scheme: "bearer", type: "http" }],
     url: "/api/webhook-runs",
+    ...options,
+  })
+
+/**
+ * List the runs that have not ended, whatever runs
+ *
+ * Syncs, pipelines, projections, workflows and webhooks. An Action's run is recorded once it ends, and the Agent's runs are in its threads.
+ */
+export const listActiveRuns = <ThrowOnError extends boolean = false>(
+  options?: Options<ListActiveRunsData, ThrowOnError>
+) =>
+  (options?.client ?? client).get<ListActiveRunsResponses, unknown, ThrowOnError>({
+    security: [
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/runs/active",
+    ...options,
+  })
+
+/**
+ * How the last 24 hours went for each definition of a kind
+ *
+ * The runs that started in them, and those still going. A definition that did not run is left out.
+ */
+export const getRunDay = <ThrowOnError extends boolean = false>(
+  options: Options<GetRunDayData, ThrowOnError>
+) =>
+  (options.client ?? client).get<GetRunDayResponses, unknown, ThrowOnError>({
+    security: [
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/runs/day",
     ...options,
   })

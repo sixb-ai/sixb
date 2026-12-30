@@ -1146,6 +1146,8 @@ export type { RetryFailedVectorsInput } from "./objects/vectors/retry"
 export type { ObjectVectorHandle, VectorProfileName } from "./objects/vectors/types"
 export type { PipelineRunsRuntime, PipelinesRuntime } from "./pipelines/execution"
 export type { ProjectionRunsRuntime, ProjectionsRuntime } from "./projections/execution"
+export type { DefinitionRunDay, RunMark } from "./runs/day"
+export type { ActiveRun, ActiveRuns, RunDay, RunKind, RunsRuntime } from "./runs/execution"
 export type {
   BatchItemResult,
   CreateSixbOptions,

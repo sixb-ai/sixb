@@ -39,6 +39,7 @@ import { registerOntologyRoutes } from "./routes/ontology"
 import { registerPipelineRoutes } from "./routes/pipelines"
 import { registerProjectRoutes } from "./routes/project"
 import { registerProjectionRoutes } from "./routes/projections"
+import { registerRunRoutes } from "./routes/runs"
 import { registerScheduleRoutes } from "./routes/schedules"
 import { registerShareGrantRoutes } from "./routes/share-grants"
 import { registerSharedAccessRoutes } from "./routes/shared-access"
@@ -101,6 +102,7 @@ export function registerHttpRoutes(app: Elysia, host: SixbHostView, options: Htt
   registerAvatarRoutes(app, host)
   registerProjectionRoutes(app, host)
   registerWebhookRunRoutes(app, host)
+  registerRunRoutes(app)
 
   return app
 }

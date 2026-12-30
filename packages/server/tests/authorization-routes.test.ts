@@ -12,6 +12,7 @@ import {
   defineProjection,
   defineRole,
   defineSync,
+  defineWebhook,
   defineWorkflow,
   defineWorkflowStep,
   every,
@@ -33,6 +34,7 @@ import {
   recordTestActionRun,
   startTestPipelineRun,
   startTestSyncRun,
+  startTestWebhookRun,
 } from "@sixb/core/testing"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
@@ -80,6 +82,13 @@ const CustomersDataset = defineDataset("raw.crm.customers", {
 
 const sourceConnector = defineConnector("source", {
   type: "test",
+  webhooks: [
+    defineWebhook("events")
+      .post()
+      .json()
+      .verify(() => {})
+      .handle(() => {}),
+  ],
   async connect() {
     return {}
   },
@@ -146,6 +155,7 @@ const operations = defineGroup("operations")
 const admins = defineGroup("admins")
 const writers = defineGroup("writers")
 const reviewers = defineGroup("reviewers")
+const connectors = defineGroup("connectors")
 
 const contractOperator = defineRole("contract.operator", {
   grantedTo: [commercial],
@@ -181,12 +191,18 @@ const contractReviewer = defineRole("contract.reviewer", {
   grants: [can.view(Contract).where((contract) => contract.p.id.eq("c1")), can.apply(sendContract)],
 })
 
+const connectorKeeper = defineRole("connector.keeper", {
+  grantedTo: [connectors],
+  grants: [can.manage(sourceConnector)],
+})
+
 async function createRuntime(options: { readonly auth?: boolean } = {}) {
   const storage = new InMemoryStorage()
   const sixb = new SixbHost({
     id: "test-project",
     ontology: [Contract, Invoice],
     datasets: [OrdersDataset, CustomersDataset],
+    connectors: [sourceConnector],
     syncs: [ordersSync, customersSync],
     pipelines: [ordersPipeline, customersPipeline],
     projections: [
@@ -200,8 +216,15 @@ async function createRuntime(options: { readonly auth?: boolean } = {}) {
     blobStorage: new InMemoryBlobStorage(),
     actions: [sendContract],
     workflows: [renewContract],
-    groups: [commercial, operations, admins, writers, reviewers],
-    roles: [contractOperator, operationsRunner, adminOperator, contractWriter, contractReviewer],
+    groups: [commercial, operations, admins, writers, reviewers, connectors],
+    roles: [
+      contractOperator,
+      operationsRunner,
+      adminOperator,
+      contractWriter,
+      contractReviewer,
+      connectorKeeper,
+    ],
     auth: options.auth === false ? undefined : { id: "test", kind: "dev" as const },
   })
 
@@ -1023,6 +1046,99 @@ describe("authorized sync routes", () => {
     expect(
       ((await adminRuns.json()) as { runs: { syncId: string }[] }).runs.map((run) => run.syncId)
     ).toEqual(["sync-customers", "sync-orders"])
+  })
+})
+
+// What runs, on one page for every kind: each kind keeps its own grants there.
+describe("authorized run routes", () => {
+  test("what runs now, and each kind's day, hold only the runs a person may read", async () => {
+    const { app, storage } = await createApp()
+    const projectId = "test-project"
+    for (const [id, datasetId] of [
+      ["orders", "raw.erp.orders"],
+      ["customers", "raw.crm.customers"],
+    ] as const) {
+      await startTestSyncRun(storage, {
+        id: `sync-run-${id}`,
+        projectId,
+        syncId: `sync-${id}`,
+        datasetId,
+        mode: "snapshot",
+      })
+      await startTestPipelineRun(storage, {
+        id: `pipeline-run-${id}`,
+        projectId,
+        pipelineId: `pipeline-${id}`,
+      })
+    }
+    for (const [objectTypeId, primaryId] of [
+      ["contract", "c1"],
+      ["invoice", "i1"],
+    ] as const) {
+      await recordTestActionRun(storage, {
+        id: `act_${primaryId}`,
+        projectId,
+        actionId: "send-contract",
+        subject: { kind: "object", objectTypeId, primaryId },
+        params: {},
+        idempotencyKey: `act_${primaryId}`,
+        startedAt: new Date(),
+      })
+    }
+    await startTestWebhookRun(storage, {
+      id: "webhook-run-1",
+      projectId,
+      connectorId: "source",
+      webhookId: "events",
+      method: "POST",
+      route: "/api/webhooks/source/events",
+      requestBodyBytes: 2,
+      requestBodySha256: "sha",
+    })
+
+    const seenBy = async (groupId: string) => {
+      const { headers } = await seedSession(storage, [groupId], `usr_${groupId}`)
+      const get = async (path: string) => {
+        const response = await app.fetch(new Request(`http://localhost${path}`, { headers }))
+        expect(response.status).toBe(200)
+        return response.json()
+      }
+      const active = (await get("/api/runs/active")) as {
+        runs: { definitionId: string }[]
+        total: number
+      }
+      const ran: Record<string, number> = {}
+      for (const kind of ["sync", "pipeline", "action", "webhook"]) {
+        const day = (await get(`/api/runs/day?kind=${kind}`)) as {
+          definitions: { definitionId: string; total: number }[]
+        }
+        for (const { definitionId, total } of day.definitions) ran[definitionId] = total
+      }
+      expect(active.total).toBe(active.runs.length)
+      return { active: active.runs.map((run) => run.definitionId).sort(), ran }
+    }
+
+    expect(await seenBy("operations")).toEqual({
+      active: ["pipeline-orders", "sync-orders"],
+      ran: { "sync-orders": 1, "pipeline-orders": 1 },
+    })
+    // One of the action's two runs is on an invoice, a type this group does not see.
+    expect(await seenBy("commercial")).toEqual({ active: [], ran: { "send-contract": 1 } })
+    expect(await seenBy("connectors")).toEqual({
+      active: ["source/events"],
+      ran: { "source/events": 1 },
+    })
+    expect(await seenBy("admins")).toEqual({
+      active: ["pipeline-customers", "pipeline-orders", "sync-customers", "sync-orders"],
+      ran: {
+        "sync-customers": 1,
+        "sync-orders": 1,
+        "pipeline-customers": 1,
+        "pipeline-orders": 1,
+        "send-contract": 2,
+      },
+    })
+    expect(await seenBy("writers")).toEqual({ active: [], ran: {} })
   })
 })
 

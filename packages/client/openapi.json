@@ -2180,6 +2180,10 @@
       "description": "The domain event log"
     },
     {
+      "name": "Runs",
+      "description": "What runs now, and how the last day went, whatever the kind of definition"
+    },
+    {
       "name": "Logs",
       "description": "Run logs"
     }
@@ -2257,7 +2261,7 @@
     },
     {
       "name": "Streams",
-      "tags": ["Events", "Logs"]
+      "tags": ["Events", "Runs", "Logs"]
     }
   ],
   "openapi": "3.0.3",
@@ -99418,6 +99422,222 @@
                     }
                   },
                   "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/active": {
+      "get": {
+        "summary": "List the runs that have not ended, whatever runs",
+        "description": "Syncs, pipelines, projections, workflows and webhooks. An Action's run is recorded once it ends, and the Agent's runs are in its threads.",
+        "tags": ["Runs"],
+        "operationId": "listActiveRuns",
+        "security": [
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "sync",
+                              "pipeline",
+                              "projection",
+                              "workflow",
+                              "action",
+                              "webhook"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "definitionId": {
+                            "type": "string",
+                            "description": "What runs. A webhook is named with its connector: `github/push`."
+                          },
+                          "connectionId": {
+                            "type": "string",
+                            "description": "The account it reads, on a sync of an OAuth connector."
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["queued", "running", "waiting"]
+                          },
+                          "startedAt": {
+                            "type": "string",
+                            "description": "When it was queued, until it starts."
+                          },
+                          "rowsRead": {
+                            "type": "number",
+                            "description": "How many rows a projection has read."
+                          },
+                          "step": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "number"
+                              },
+                              "total": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["number"],
+                            "additionalProperties": false,
+                            "description": "The step a pipeline or a workflow is at, from 1."
+                          }
+                        },
+                        "required": ["kind", "id", "definitionId", "status", "startedAt"],
+                        "additionalProperties": false
+                      },
+                      "description": "Running first, then queued, then waiting, each the newest first."
+                    },
+                    "total": {
+                      "type": "number",
+                      "description": "How many there are, those past the first hundred of a kind included."
+                    }
+                  },
+                  "required": ["runs", "total"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/day": {
+      "get": {
+        "summary": "How the last 24 hours went for each definition of a kind",
+        "description": "The runs that started in them, and those still going. A definition that did not run is left out.",
+        "tags": ["Runs"],
+        "operationId": "getRunDay",
+        "security": [
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["sync", "pipeline", "projection", "workflow", "action", "webhook"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "definitions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "definitionId": {
+                            "type": "string"
+                          },
+                          "total": {
+                            "type": "number"
+                          },
+                          "failed": {
+                            "type": "number"
+                          },
+                          "usualMs": {
+                            "type": "number",
+                            "description": "The middle duration of the runs that succeeded. Absent under three of them."
+                          },
+                          "failing": {
+                            "type": "object",
+                            "properties": {
+                              "since": {
+                                "type": "string"
+                              },
+                              "inARow": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["since", "inARow"],
+                            "additionalProperties": false,
+                            "description": "Absent when the latest run to end did not fail."
+                          },
+                          "marks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "description": "Absent while the run has not ended."
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "queued",
+                                    "running",
+                                    "waiting",
+                                    "succeeded",
+                                    "failed",
+                                    "cancelled",
+                                    "superseded"
+                                  ]
+                                },
+                                "runs": {
+                                  "type": "number",
+                                  "description": "Runs with one status and less than ten minutes between them share a mark."
+                                }
+                              },
+                              "required": ["from", "status", "runs"],
+                              "additionalProperties": false
+                            },
+                            "description": "In the order they started."
+                          }
+                        },
+                        "required": ["definitionId", "total", "failed", "marks"],
+                        "additionalProperties": false
+                      },
+                      "description": "The definitions that ran, by id."
+                    }
+                  },
+                  "required": ["from", "to", "definitions"],
                   "additionalProperties": false
                 }
               }
