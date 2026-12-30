@@ -34782,10 +34782,6 @@ export type ListActiveRunsResponses = {
        * What runs. A webhook is named with its connector: `github/push`.
        */
       definitionId: string
-      /**
-       * The account it reads, on a sync of an OAuth connector.
-       */
-      connectionId?: string
       status: "queued" | "running" | "waiting"
       /**
        * When it was queued, until it starts.

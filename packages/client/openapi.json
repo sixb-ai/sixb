@@ -100948,10 +100948,6 @@
                             "type": "string",
                             "description": "What runs. A webhook is named with its connector: `github/push`."
                           },
-                          "connectionId": {
-                            "type": "string",
-                            "description": "The account it reads, on a sync of an OAuth connector."
-                          },
                           "status": {
                             "type": "string",
                             "enum": ["queued", "running", "waiting"]

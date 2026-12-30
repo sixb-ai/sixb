@@ -165,8 +165,8 @@ function hasEnded(run: ProjectionRunRecord): boolean {
 /**
  * Whether a run that ended may be followed by another of the same identity, given what the source
  * holds since. One that succeeded is followed only where a run of another definition came after it,
- * finished or not: code rolled back asks for what it had applied before. One that someone cancelled is
- * not, or a restart would undo that, nor is a superseded one: a later version replaces either.
+ * finished or not: code rolled back asks for what it had applied before. One that someone cancelled
+ * is not, or a restart would undo that, nor is a superseded one: a later version replaces either.
  */
 function mayRunAgain(run: ProjectionRunRecord, source: OntologySourceRecord | null): boolean {
   if (run.identity.protocol !== "replacement") return false

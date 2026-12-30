@@ -158,9 +158,7 @@ export class RunLogSession {
     }
 
     this.captured += 1
-    this.pending.push({ record, bytes })
-    this.pendingBytes += bytes
-    this.bufferedBytes += bytes
+    this.enqueue(record, bytes)
 
     if (
       this.pending.length >= capture.batchMaxRecords ||
@@ -180,7 +178,7 @@ export class RunLogSession {
     this.startPump()
     await this.drain()
     this.enqueueTruncationMarker()
-    this.enqueueFailure()
+    if (this.failure) this.enqueue(this.failure, serializedBytes(this.failure))
     this.startPump()
     await this.drain()
   }
@@ -240,16 +238,11 @@ export class RunLogSession {
       )
       return
     }
-    this.pending.push({ record: marker, bytes })
-    this.pendingBytes += bytes
-    this.bufferedBytes += bytes
+    this.enqueue(marker, bytes)
   }
 
-  private enqueueFailure(): void {
-    if (!this.failure) return
-
-    const bytes = serializedBytes(this.failure)
-    this.pending.push({ record: this.failure, bytes })
+  private enqueue(record: LogRecord, bytes: number): void {
+    this.pending.push({ record, bytes })
     this.pendingBytes += bytes
     this.bufferedBytes += bytes
   }

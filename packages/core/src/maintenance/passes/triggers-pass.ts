@@ -233,7 +233,9 @@ class TriggerRecovery {
     return new Map(
       latest.map((run) => {
         const countedRun = counted.get(run.pipelineId)
-        const stepsOfCounted = countedRun ? (steps.get(countedRun.id) ?? []) : []
+        // What someone cancelled counts by when it stopped, not by what its steps read.
+        const stepsOfCounted =
+          countedRun && !wasCancelledByRequest(countedRun) ? (steps.get(countedRun.id) ?? []) : []
         const missedByRun = missed.get(run.id)
 
         return [
@@ -396,8 +398,7 @@ function hasRead(
   change: DatasetChange
 ): boolean {
   const pins = pinnedVersionIds(steps, trigger.datasetId)
-  if (pins.length > 0 && !wasCancelledByRequest(run))
-    return pins.every((versionId) => change.sameRows.has(versionId))
+  if (pins.length > 0) return pins.every((versionId) => change.sameRows.has(versionId))
 
   return isCovered(change.version, run)
 }
@@ -411,7 +412,7 @@ function unreadVersions(
   if (!counted) return versions
 
   const pins = pinnedVersionIds(stepsOfCounted, datasetId)
-  if (pins.length === 0 || wasCancelledByRequest(counted)) {
+  if (pins.length === 0) {
     return versions.filter((version) => !isCovered(version, counted))
   }
 

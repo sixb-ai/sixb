@@ -10,15 +10,7 @@ import type { WorkflowsRuntime } from "../workflows/execution"
 import { type DefinitionRunDay, summarizeRunDay, usualDuration } from "./day"
 
 /** What the project defines whose runs are kept. The agent's have a history of their own. */
-export const RUN_KINDS = [
-  "sync",
-  "pipeline",
-  "projection",
-  "workflow",
-  "action",
-  "webhook",
-] as const
-export type RunKind = (typeof RUN_KINDS)[number]
+export type RunKind = "sync" | "pipeline" | "projection" | "workflow" | "action" | "webhook"
 
 /** A run that has not ended. */
 export interface ActiveRun {
@@ -26,8 +18,6 @@ export interface ActiveRun {
   readonly id: string
   /** What runs. A webhook is named with its connector: `github/push`. */
   readonly definitionId: string
-  /** The account it reads, on a sync of an OAuth connector. */
-  readonly connectionId?: string
   readonly status: "queued" | "running" | "waiting"
   /** When it was queued, until it starts. */
   readonly startedAt: Date
@@ -172,7 +162,7 @@ export function createRunsRuntime(
 
   // Syncs, pipelines and workflows list the runs of what the caller may run, and that is what
   // cancelling one takes.
-  const activeSyncs = async (): Promise<ActivePage> => {
+  const activeSyncs = async (): Promise<ActiveRuns> => {
     const page = await syncs.runs.list({ statuses: ["running", "queued"], limit: ACTIVE_PER_KIND })
     return {
       total: page.total,
@@ -180,14 +170,13 @@ export function createRunsRuntime(
         kind: "sync",
         id: run.id,
         definitionId: run.syncId,
-        ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
         ...activeTimes(run),
         canCancel: true,
       })),
     }
   }
 
-  const activePipelines = async (): Promise<ActivePage> => {
+  const activePipelines = async (): Promise<ActiveRuns> => {
     const page = await pipelines.runs.list({
       statuses: ["running", "queued"],
       limit: ACTIVE_PER_KIND,
@@ -213,7 +202,7 @@ export function createRunsRuntime(
     }
   }
 
-  const activeProjections = async (): Promise<ActivePage> => {
+  const activeProjections = async (): Promise<ActiveRuns> => {
     const page = await projections.runs.list({
       statuses: ["running", "queued"],
       limit: ACTIVE_PER_KIND,
@@ -232,7 +221,7 @@ export function createRunsRuntime(
     }
   }
 
-  const activeWorkflows = async (): Promise<ActivePage> => {
+  const activeWorkflows = async (): Promise<ActiveRuns> => {
     const page = await workflows.runs.list({ statuses: ACTIVE_ORDER, limit: ACTIVE_PER_KIND })
     return {
       total: page.total,
@@ -254,7 +243,7 @@ export function createRunsRuntime(
     }
   }
 
-  const activeWebhooks = async (): Promise<ActivePage> => {
+  const activeWebhooks = async (): Promise<ActiveRuns> => {
     const connectorIds = [...new Set(webhooks().map(({ connectorId }) => connectorId))]
     const pages = await Promise.all(
       connectorIds.map((connectorId) =>
@@ -338,11 +327,6 @@ export function createRunsRuntime(
       }
     },
   }
-}
-
-interface ActivePage {
-  readonly runs: readonly ActiveRun[]
-  readonly total: number
 }
 
 function idsOf(definitions: readonly { readonly id: string }[]): readonly string[] {
