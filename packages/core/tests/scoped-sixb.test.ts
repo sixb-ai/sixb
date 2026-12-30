@@ -1470,6 +1470,6 @@ describe("bound Sixb surface", () => {
     expect(Object.keys(scoped.events).sort()).toEqual(
       ["append", "emit", "latestCursor", "read", "subscribe", "visible"].sort()
     )
-    expect(Object.keys(scoped.logs).sort()).toEqual(["assertObservable", "read", "tail"])
+    expect(Object.keys(scoped.logs).sort()).toEqual(["assertObservable", "count", "read", "tail"])
   })
 })
