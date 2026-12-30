@@ -30,6 +30,10 @@ import {
 // Section pages draw their own toasts so they never double up with a toaster of the project's.
 const SECTION_TOASTER = "sixb-sections"
 
+// On a phone the Console's top bar names its pages and holds the way back, so the page draws
+// neither; a detail page keeps its own title.
+const TITLE_IN_BAR = "in-data-console-page:max-md:sr-only"
+
 /** Toasts shown by built-in section pages. */
 export const notify = {
   /** With `action`, the toast offers the next step, such as opening what just became ready. */
@@ -99,17 +103,22 @@ export function PageFrame({
   return (
     <div
       className={cn(
-        "mx-auto flex w-full flex-col gap-8 px-5 pt-8 pb-20 md:px-10 md:pt-14",
+        "mx-auto flex w-full flex-col gap-8 px-5 pt-8 pb-20 md:px-10 md:pt-14 in-data-console-page:max-md:pt-3",
         width === "wide" ? "max-w-6xl" : "max-w-[50rem]"
       )}
     >
       {tabs}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <header
+        className={cn(
+          "flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between",
+          !back && !icon && !meta && !description && !actions && TITLE_IN_BAR
+        )}
+      >
         <div className="min-w-0">
           {back ? (
             <Link
               to={back.href}
-              className="-ml-1 mb-3 flex w-fit items-center gap-0.5 rounded-md px-1 py-0.5 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground"
+              className="-ml-1 mb-3 flex w-fit items-center gap-0.5 rounded-md px-1 py-0.5 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground in-data-console-page:max-md:hidden"
             >
               <ChevronLeft className="size-4" />
               {back.label}
@@ -118,7 +127,12 @@ export function PageFrame({
           <div className="flex min-w-0 items-center gap-3.5">
             {icon ? <div className="shrink-0">{icon}</div> : null}
             <div className="min-w-0">
-              <h1 className="truncate text-[1.625rem] leading-8 font-semibold tracking-[-0.025em]">
+              <h1
+                className={cn(
+                  "truncate text-[1.625rem] leading-8 font-semibold tracking-[-0.025em]",
+                  !back && TITLE_IN_BAR
+                )}
+              >
                 {title}
               </h1>
               {meta ? (
@@ -193,14 +207,19 @@ export function WorkspaceHeader({ back, icon, title, meta, actions }: WorkspaceH
           to={back.href}
           aria-label={back.label}
           title={back.label}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground in-data-console-page:max-md:hidden"
         >
           <ChevronLeft className="size-4" />
         </Link>
       ) : null}
       {icon ? <div className="shrink-0">{icon}</div> : null}
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[0.9375rem] leading-5 font-semibold tracking-[-0.01em]">
+        <h1
+          className={cn(
+            "truncate text-[0.9375rem] leading-5 font-semibold tracking-[-0.01em]",
+            !back && TITLE_IN_BAR
+          )}
+        >
           {title}
         </h1>
         {meta ? (

@@ -515,7 +515,7 @@ export async function generateAppEntry(
   // section. Pages without a layout keep rendering bare, as they did before the built-in pages.
   const defaultShell = sections && !hasLayout && !options.projectPages
   const sectionsImport = sections
-    ? `${defaultShell ? 'import { AppShell } from "@sixb/app"\n' : ""}import { SectionsProvider } from "@sixb/app/pages"\n`
+    ? `${defaultShell ? 'import { AppShell } from "@sixb/app"\n' : ""}import { ConsoleShell, SectionsProvider, useAtConsole } from "@sixb/app/pages"\n`
     : ""
   const sectionsStart = sections ? "<SectionsProvider enabled={!basename}>" : ""
   const sectionsEnd = sections ? "</SectionsProvider>" : ""
@@ -529,6 +529,23 @@ export async function generateAppEntry(
     : defaultShell
       ? "</AppShell>"
       : "</>"
+  // The Console takes the window in place of the project's layout, so it reads the same in every
+  // project. Its chats still show the project's tools.
+  const consoleSetup = sections
+    ? `if (useAtConsole()) {
+    return (
+      <RoutedErrorBoundary hideErrorDetails={hideErrorDetails}>
+        ${hasLayout ? "<AgentToolViewsProvider views={toolViews}>" : "<>"}
+          <ConsoleShell>
+            <AppRoutes />
+          </ConsoleShell>
+        ${hasLayout ? "</AgentToolViewsProvider>" : "</>"}
+      </RoutedErrorBoundary>
+    )
+  }
+
+  `
+    : ""
   const runtimeConfigScript = options.apiBaseUrl
     ? renderCustomAppRuntimeScript({
         api: { baseUrl: options.apiBaseUrl },
@@ -992,7 +1009,7 @@ function AppRoutes() {
 }
 
 function RoutedApp({ hideErrorDetails }: { readonly hideErrorDetails: boolean }) {
-  return (
+  ${consoleSetup}return (
     <RoutedErrorBoundary hideErrorDetails={hideErrorDetails}>
       ${layoutWrapperStart}
         <AppRoutes />

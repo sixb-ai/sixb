@@ -6,30 +6,30 @@ import {
   getAuthMembershipOptionsQueryKey,
   getAuthSessionQueryKey,
   getProjectInfoQueryKey,
-  listActionsOptions,
   listAuthInvitationsQueryKey,
   listAuthMembersQueryKey,
   listAuthServiceAccountsQueryKey,
   listAuthSessionsQueryKey,
-  listObjectTypesOptions,
   listSyncsQueryKey,
-  listWorkflowsOptions,
   objectCountOptions,
 } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
 import { type AppSectionId, AppShell, useSections } from "../src"
 import {
   ConsoleBranchesPage,
+  ConsoleShell,
   ConsoleSyncPage,
   ConsoleSyncsPage,
   SectionsProvider,
   SettingsMembersPage,
   SettingsPersonalPage,
+  useAtConsole,
 } from "../src/pages"
 import { resolveOpenSections } from "../src/sections/sections"
+import { isRootPath, parentPath } from "../src/shell/phone/routes"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
 
@@ -64,6 +64,7 @@ beforeAll(() => {
 
 afterEach(() => {
   browser.localStorage.clear()
+  browser.sessionStorage.clear()
 })
 
 afterAll(() => {
@@ -404,53 +405,111 @@ describe("section navigation", () => {
     expect(signedOut.getByRole("button", { name: "Sign-in off" })).toBeDefined()
   })
 
-  test("inside the Console the sidebar lists its pages, Data's under one heading", () => {
+  // Grants alone decide who reads an object, so its page is the app's. Regression proof: put
+  // `activeFor: ["/objects"]` back on the Objects page in the catalog.
+  test("an object's page keeps the app's own sidebar", () => {
     const view = renderApp(
       <AppShell nav={[{ label: "Quotes", href: "/quotes" }]}>
-        <ConsoleSyncsPage />
+        <p>Object page</p>
       </AppShell>,
-      { path: "/console/syncs", data: [[listSyncsQueryKey(), []]] }
+      { path: "/objects/Account/A-1005" }
     )
-    expect(view.getByRole("heading", { name: "Syncs" })).toBeDefined()
-    const nav = view.getByText("Connectors").closest('[data-slot="sidebar-group"]')
-    expect(nav?.querySelector('[data-slot="sidebar-group-label"]')?.textContent).toBe("Data")
-    expect(
-      [...(nav?.querySelectorAll("a") ?? [])].map((link) => link.getAttribute("href"))
-    ).toEqual(dataPages.map((page) => `/console/${page}`))
-    expect(view.queryByText("Quotes")).toBeNull()
-    expect(view.getByText("No syncs")).toBeDefined()
+    expect(sidebarLinks(view.container)).toEqual(["/quotes"])
   })
-  // An object's page sits outside every section so grants alone decide who reads it, yet it opens
-  // from Objects. Regression proof: drop `activeFor` from the Objects page in the catalog and the
-  // sidebar falls back to the app's nav.
-  test("an object's page keeps the Console sidebar, with Objects current", () => {
-    const counts = [
-      [listObjectTypesOptions().queryKey, []],
-      [objectCountOptions().queryKey, 15],
-      [listActionsOptions().queryKey, []],
-      [listWorkflowsOptions().queryKey, []],
-    ] as const
-    const objectPage = (session?: GetAuthSessionResponse) =>
-      renderApp(
-        <AppShell nav={[{ label: "Quotes", href: "/quotes" }]}>
-          <p>Object page</p>
-        </AppShell>,
-        { path: "/objects/Account/A-1005", session, data: counts }
-      )
+})
 
-    const view = objectPage()
-    expect(view.queryByText("Quotes")).toBeNull()
-    expect(view.getByText("Console")).toBeDefined()
-    const objects = view.getByRole("link", { name: /Objects/ })
-    expect(objects.getAttribute("href")).toBe("/console/objects")
-    expect(objects.getAttribute("data-active")).toBe("true")
+describe("the Console's own page", () => {
+  const consoleData = [
+    [listSyncsQueryKey(), []],
+    [objectCountOptions().queryKey, 78683],
+  ] as const
+
+  /** The app as generated: the project's layout, or the Console's frame in its place. */
+  function App() {
+    const page = (
+      <Routes>
+        <Route path="/console/syncs" element={<ConsoleSyncsPage />} />
+        <Route path="/quotes" element={<Link to="/console/syncs">Open the Console</Link>} />
+        <Route path="*" element={<p>Some page</p>} />
+      </Routes>
+    )
+    if (useAtConsole()) return <ConsoleShell>{page}</ConsoleShell>
+    return <div data-testid="layout">{page}</div>
+  }
+
+  test("takes the project's layout's place, with its pages in its own sidebar", () => {
+    const view = renderApp(<App />, { path: "/console/syncs", data: consoleData })
+
+    expect(view.queryByTestId("layout") === null).toBe(true)
+    expect(sidebarLinks(view.container)).toEqual(allConsolePages.map((page) => `/console/${page}`))
+    const syncs = view.getByRole("link", { name: /Syncs/ })
+    expect(syncs.getAttribute("data-active")).toBe("true")
+    const group = syncs.closest('[data-slot="sidebar-group"]')
+    expect(group?.querySelector('[data-slot="sidebar-group-label"]')?.textContent).toBe("Data")
+    expect(group?.querySelectorAll("a")).toHaveLength(dataPages.length)
+    expect(view.container.querySelector('nav[aria-label="Console"]') === null).toBe(true)
+    expect(view.getByText("78,683")).toBeDefined()
+    expect(view.getByRole("button", { name: "Search" })).toBeDefined()
+    expect(view.getByRole("button", { name: /Morgan Reyes/ })).toBeDefined()
+  })
+
+  // Regression proof: drop the effect from `useAtConsole` and the link leads home.
+  test("leads back to the page it was opened from", () => {
+    const view = renderApp(<App />, { path: "/quotes?status=sent", data: consoleData })
+    fireEvent.click(view.getByText("Open the Console"))
+
+    const back = view.container.querySelector('[data-sidebar="header"] a')
+    expect(back?.getAttribute("href")).toBe("/quotes?status=sent")
+  })
+
+  test("leads home when it was opened directly", () => {
+    const view = renderApp(<App />, { path: "/console/syncs", data: consoleData })
+    const back = view.container.querySelector('[data-sidebar="header"] a')
+    expect(back?.getAttribute("href")).toBe("/")
+  })
+
+  // Regression proof: drop `useThemeRestored` from `ConsoleShell`.
+  test("leaves no dark theme behind in a project without one", () => {
+    localStorage.setItem("sixb-theme", "dark")
+    const root = document.documentElement
+    try {
+      const view = renderApp(<App />, { path: "/quotes", data: consoleData })
+      fireEvent.click(view.getByText("Open the Console"))
+      expect(root.classList.contains("dark")).toBe(true)
+
+      fireEvent.click(view.container.querySelector('[data-sidebar="header"] a') as Element)
+      expect(view.getByTestId("layout")).toBeDefined()
+      expect(root.classList.contains("dark")).toBe(false)
+    } finally {
+      localStorage.removeItem("sixb-theme")
+      root.classList.remove("dark")
+    }
+  })
+
+  // A shared link opens one page under a grant. Regression proof: drop `enabled` from
+  // `useAtConsole`.
+  test("never opens on a shared link, and leaves Settings in the project's layout", () => {
+    const shared = render(
+      <SectionsProvider enabled={false}>
+        <MemoryRouter initialEntries={["/console/unknown"]}>
+          <App />
+        </MemoryRouter>
+      </SectionsProvider>
+    )
+    expect(shared.getByTestId("layout")).toBeDefined()
     cleanup()
 
-    // Without the section the page still opens, in the app's own sidebar.
-    const hidden = objectPage(sessionFor([], nobody))
-    expect(hidden.getByText("Quotes")).toBeDefined()
-    expect(hidden.queryByText("Console")).toBeNull()
-    expect(hidden.getByText("Object page")).toBeDefined()
+    const settings = renderApp(<App />, { path: "/settings/personal" })
+    expect(settings.getByTestId("layout")).toBeDefined()
+  })
+
+  test("on a phone, a detail page leads up to its list", () => {
+    expect(isRootPath("/console/syncs")).toBe(true)
+    expect(isRootPath("/console/syncs/orders")).toBe(false)
+    expect(parentPath("/console/syncs/orders")).toBe("/console/syncs")
+    // `/console/workflows/runs` is no page.
+    expect(parentPath("/console/workflows/runs/run-1")).toBe("/console/workflows")
+    expect(parentPath("/quotes/q-1")).toBe("/quotes")
   })
 })
 
@@ -483,12 +542,12 @@ describe("who may open a section page", () => {
 
   // A developer who opens the Console's Branches on a branch once read that they had no access,
   // beside an empty sidebar. Red check: drop the `productionOnly` case from `NotAllowed`
-  // (`section-page.tsx`), or from `sectionContains` (`sections.tsx`).
+  // (`section-page.tsx`).
   test("on a branch, a page only production has says so, with the way there", () => {
     const view = renderApp(
-      <AppShell nav={[{ label: "Quotes", href: "/quotes" }]}>
+      <ConsoleShell>
         <ConsoleBranchesPage />
-      </AppShell>,
+      </ConsoleShell>,
       {
         path: "/console/branches",
         session: sessionFor(["staff"], manager),
@@ -515,7 +574,6 @@ describe("who may open a section page", () => {
     expect(view.queryByText(/You don't have access/)).toBeNull()
     // Its section's sidebar stays, without the page.
     expect(view.getByRole("link", { name: /Logs/ }).getAttribute("href")).toBe("/console/logs")
-    expect(view.queryByText("Quotes")).toBeNull()
     expect(view.getByRole("link", { name: "Open in production" }).getAttribute("href")).toBe(
       "https://app.northline.test/console/branches"
     )

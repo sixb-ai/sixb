@@ -10,8 +10,13 @@ import { appScroller, isRootPath, normalizePath } from "./routes"
 export interface PhoneTopBarProps {
   /** Controls at the trailing end, such as Search; a page's own actions join them. */
   readonly trailing?: ReactNode
-  /** Whether the page's heading moves into the bar as it scrolls away. Off for a greeting. */
-  readonly title?: boolean
+  /** At the leading end of a top-level screen, where there is no way back, such as a menu button. */
+  readonly leading?: ReactNode
+  /**
+   * Whether the page's heading moves into the bar as it scrolls away. Off for a greeting; `always`
+   * keeps a top-level screen's heading in the bar, for a page that leaves it out below.
+   */
+  readonly title?: boolean | "always"
   /** Sit above the page's own overlays, as over a full-screen conversation. */
   readonly raised?: boolean
 }
@@ -28,7 +33,7 @@ export function PhoneTopBar(props: PhoneTopBarProps) {
   return isMobile ? <TopBar {...props} /> : null
 }
 
-function TopBar({ trailing, title = true, raised = false }: PhoneTopBarProps) {
+function TopBar({ leading, trailing, title = true, raised = false }: PhoneTopBarProps) {
   const location = useLocation()
   const back = useBack()
   const messages = useAppMessages()
@@ -36,6 +41,8 @@ function TopBar({ trailing, title = true, raised = false }: PhoneTopBarProps) {
   const heading = usePageHeading(path)
   const scrolled = useScrolled(path)
   const text = title ? (heading?.text ?? "") : ""
+  const root = isRootPath(path)
+  const titled = title === "always" && root ? true : heading?.hidden
 
   return (
     <header
@@ -45,7 +52,9 @@ function TopBar({ trailing, title = true, raised = false }: PhoneTopBarProps) {
     >
       <div className="phone-top-bar-row">
         <div className="phone-top-bar-leading">
-          {isRootPath(path) ? null : (
+          {root ? (
+            leading
+          ) : (
             <button
               type="button"
               onClick={back}
@@ -59,7 +68,7 @@ function TopBar({ trailing, title = true, raised = false }: PhoneTopBarProps) {
 
         <div
           className="phone-top-bar-title"
-          data-visible={(text !== "" && heading?.hidden) || undefined}
+          data-visible={(text !== "" && titled) || undefined}
           aria-hidden="true"
         >
           {text}

@@ -769,6 +769,29 @@ describe("createCustomApp.dev", () => {
     }
   })
 
+  // The Console's pages render outside the project's layout. Red check: drop `consoleSetup` from
+  // generateAppEntry.
+  test("gives the Console the window, in place of the project's layout", async () => {
+    const generatedDir = join(tempRoot, ".sixb", "generated")
+    await writeFile(
+      join(tempRoot, "app", "layout.tsx"),
+      "export default function RootLayout({ children }) { return children }\n"
+    )
+
+    const { runtimePath } = await generateAppEntry(tempRoot, generatedDir, { sections: true })
+    const runtime = await readFile(runtimePath, "utf-8")
+    const atConsole = runtime.indexOf("if (useAtConsole()) {")
+    expect(atConsole).toBeGreaterThan(-1)
+    expect(runtime.indexOf("<ConsoleShell>")).toBeGreaterThan(atConsole)
+    expect(runtime.indexOf("<ConsoleShell>")).toBeLessThan(runtime.indexOf("<RootLayout>"))
+    // Its chats show the project's tools too.
+    expect(runtime.match(/<AgentToolViewsProvider views=\{toolViews\}>/g)).toHaveLength(2)
+
+    // Without the built-in pages there is no Console.
+    await generateAppEntry(tempRoot, generatedDir)
+    expect(await readFile(runtimePath, "utf-8")).not.toContain("useAtConsole")
+  })
+
   // Reproduce: drop the `recordsActivity` filter in generateRouteManifest; tooling is recorded.
   test("route manifest lists the pages whose views are activity", async () => {
     const generatedDir = join(tempRoot, ".sixb", "generated")

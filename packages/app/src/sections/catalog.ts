@@ -24,8 +24,6 @@ export interface SectionPageDefinition {
   readonly requires?: readonly SectionAccess[]
   /** Pages for one item below this one, such as a single sync under Syncs. */
   readonly details?: readonly { readonly path: string; readonly exportName: string }[]
-  /** Paths outside the section that open from this page and keep the section around them. */
-  readonly activeFor?: readonly string[]
   /** Only in production: a branch's app leaves it out. */
   readonly productionOnly?: boolean
 }
@@ -110,8 +108,6 @@ export const sectionCatalog: readonly SectionDefinition[] = [
         path: "/console/objects",
         exportName: "ConsoleObjectsPage",
         group: "ontology",
-        // An object's page lives outside the section, so people who cannot open it still can.
-        activeFor: ["/objects"],
       },
       { id: "graph", path: "/console/graph", exportName: "ConsoleGraphPage", group: "ontology" },
       {

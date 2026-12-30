@@ -9,14 +9,33 @@ import {
   listWorkflowsOptions,
   objectCountOptions,
 } from "@sixb/client/hooks"
+import { useLocale } from "@sixb/ui/lib/i18n"
 import { useQuery } from "@tanstack/react-query"
+import type { NavEntry, NavItem } from "../shell/nav-items"
 import type { AppSectionId } from "./catalog"
+import { useSections } from "./sections"
+
+/** The section's pages this person may open, as its navigation lists them: each with its count. */
+export function useSectionPages(id: AppSectionId | undefined): readonly NavEntry[] {
+  const section = useSections().find((candidate) => candidate.id === id)
+  const counts = usePageCounts(section?.id)
+  const numbers = new Intl.NumberFormat(useLocale())
+  if (!section) return []
+
+  const counted = (item: NavItem): NavItem => {
+    const count = counts[item.href]
+    return count === undefined ? item : { ...item, badge: numbers.format(count) }
+  }
+  return section.pages.map((entry): NavEntry =>
+    "group" in entry ? { ...entry, items: entry.items.map(counted) } : counted(entry)
+  )
+}
 
 /**
  * How many of each thing a section's pages hold, by page path, for the counts beside them in its
  * navigation. Read only while that section is open; a count this person may not read is left out.
  */
-export function usePageCounts(section: AppSectionId | undefined): Readonly<Record<string, number>> {
+function usePageCounts(section: AppSectionId | undefined): Readonly<Record<string, number>> {
   const open = { enabled: section === "console", retry: false, staleTime: 30_000 } as const
   const types = useQuery({ ...listObjectTypesOptions(), ...open }).data
   const objects = useQuery({ ...objectCountOptions(), ...open }).data
