@@ -54,7 +54,7 @@ interface RunsPage {
 export interface DefinitionPanelProps {
   /** Its own page, for what has one. */
   readonly open?: { readonly label: string; readonly href: string }
-  /** What starts it. */
+  /** What starts it. Cancelling takes its place while a run is under way. */
   readonly action?: ReactNode
   readonly facts: readonly { readonly label: string; readonly value: ReactNode }[]
   /** Its latest runs, `PANEL_RUNS` of them, newest first. Left out for what neither runs nor is written by a run. */
@@ -97,6 +97,8 @@ export function DefinitionPanel({
     ? latest.find((run) => run.status === "succeeded")?.finishedAt
     : undefined
   const underWay = cancels ? latest.filter(isActive) : []
+  // Several are each cancelled on their own row.
+  const onlyRun = underWay.length === 1 ? underWay[0] : undefined
   const logged = latest.find((run) => run.startedAt)
 
   return (
@@ -112,10 +114,11 @@ export function DefinitionPanel({
           <CopyButton value={id} compact />
         </div>
         <div className="mt-3 flex flex-wrap gap-2 max-md:*:flex-1 max-md:[&_[data-slot=button]]:h-10 max-md:[&_[data-slot=button]]:w-full">
-          {action}
-          {cancels && underWay.length === 1 && underWay[0] ? (
-            <CancelRunButton kind={cancels} runId={underWay[0].id} name={id} />
-          ) : null}
+          {cancels && onlyRun ? (
+            <CancelRunButton kind={cancels} runId={onlyRun.id} name={id} />
+          ) : (
+            action
+          )}
           {open ? (
             <Button asChild variant="outline" size="sm">
               <Link to={open.href}>{open.label}</Link>
@@ -174,7 +177,7 @@ export function DefinitionPanel({
             href={runHref}
             cancel={
               // One run has its button at the top.
-              cancels && underWay.length > 1
+              cancels && !onlyRun
                 ? (runId) => <CancelRunButton compact kind={cancels} runId={runId} name={id} />
                 : undefined
             }

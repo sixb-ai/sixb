@@ -103,7 +103,15 @@ function Address() {
 }
 
 /** Each test lists a page of its own: closed folders are remembered by page. */
-function renderList(page: string, path = "/console/syncs") {
+function renderList(
+  page: string,
+  path = "/console/syncs",
+  underWay: readonly {
+    readonly id: string
+    readonly status: string
+    readonly startedAt: string
+  }[] = []
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
   })
@@ -127,7 +135,9 @@ function renderList(page: string, path = "/console/syncs") {
               <DefinitionPanel
                 open={{ label: "Open sync", href: `/console/syncs/${id}` }}
                 facts={[{ label: "Mode", value: "Snapshot" }]}
-                runs={{ data: { runs }, error: null }}
+                action={<button type="button">Sync now</button>}
+                cancels="sync"
+                runs={{ data: { runs: [...underWay, ...runs] }, error: null }}
               />
             )}
           />
@@ -231,4 +241,26 @@ test("an address that opens a row opens the folder it is in", () => {
 
   fireEvent.click(opened.getByRole("button", { name: "Close the panel" }))
   expect(opened.queryByRole("complementary") === null).toBe(true)
+})
+
+test("a run under way is cancelled where its sync is started, and several each on their row", () => {
+  const running = (id: string) => ({ id, status: "running", startedAt: ago(1) })
+  const offers = (underWay: Parameters<typeof renderList>[2]) => {
+    const view = renderList("syncs", "/console/syncs?open=sync-github-labels", underWay)
+    const panel = view.getByRole("complementary", { name: "Labels" })
+    const names = within(panel)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "")
+      .filter((name) => /cancel|sync now/i.test(name))
+    view.unmount()
+    return names
+  }
+
+  expect(offers([])).toEqual(["Sync now"])
+  expect(offers([running("run_3")])).toEqual(["Cancel run"])
+  expect(offers([running("run_4"), running("run_3")])).toEqual([
+    "Sync now",
+    "Cancel the run of sync-github-labels",
+    "Cancel the run of sync-github-labels",
+  ])
 })
