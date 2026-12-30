@@ -23,7 +23,7 @@ import type {
   RunSpan,
 } from "@sixb/core/storage"
 import { ActionRunError } from "@sixb/core/storage"
-import type { SqliteValue } from "./run-list-query"
+import { queryRunList, type SqliteValue } from "./run-list-query"
 import { queryRunSpans, type RunFilters } from "./run-span-query"
 import {
   closeSqliteStoreConnection,
@@ -200,39 +200,15 @@ export class SqliteActionRunStorage implements ActionRunStorage {
     const filters = actionRunFilters(input)
     if (!filters) return { runs: [], hasMore: false, total: 0 }
 
-    const { whereClauses, args } = filters
-    const where = `WHERE ${whereClauses.join(" AND ")}`
-    const order = input.order === "asc" ? "ASC" : "DESC"
-    const offset = input.offset ?? 0
-    const limit = input.limit
-
-    const totalRow = this.db
-      .query(`SELECT COUNT(*) AS count FROM action_runs ${where}`)
-      .get(...args) as { count: number }
-
-    let query = `
-      SELECT * FROM action_runs
-      ${where}
-      ORDER BY started_at ${order}, id ${order}
-    `
-    const queryArgs = [...args]
-
-    if (limit !== undefined) {
-      query += " LIMIT ? OFFSET ?"
-      queryArgs.push(limit, offset)
-    } else if (offset > 0) {
-      query += " LIMIT -1 OFFSET ?"
-      queryArgs.push(offset)
-    }
-
-    const rows = this.db.query(query).all(...queryArgs) as DatabaseRow[]
-    const runs = rows.map((row) => rowToActionRunRecord(row))
-
-    return {
-      runs,
-      hasMore: offset + runs.length < totalRow.count,
-      total: totalRow.count,
-    }
+    const { rows, total, hasMore } = queryRunList<DatabaseRow>({
+      db: this.db,
+      tableName: "action_runs",
+      ...filters,
+      order: input.order,
+      limit: input.limit,
+      offset: input.offset,
+    })
+    return { runs: rows.map(rowToActionRunRecord), hasMore, total }
   }
 
   async listSpans(input: ListActionRunSpansInput): Promise<readonly RunSpan[]> {

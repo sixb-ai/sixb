@@ -1058,7 +1058,6 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       tableName: "workflow_runs",
       ...(input.parentNodeRunId === undefined ? {} : { orderColumn: "item_index" as const }),
       ...filters,
-      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -1139,7 +1138,7 @@ function workflowRunFilters(input: ListWorkflowRunsInput): RunFilters | null {
     params.push([...input.excludeWorkflowIds])
   }
 
-  appendRunListFilters(whereClauses, params, index, input)
+  appendRunListFilters(whereClauses, params, input)
 
   return { whereClauses, params }
 }
@@ -1667,13 +1666,12 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
       whereClauses.push(`actor_id = $${index++}`)
       params.push(input.actorId)
     }
-    index = appendRunListFilters(whereClauses, params, index, input)
+    appendRunListFilters(whereClauses, params, input)
     const result = await queryRunList<WorkflowAgentNodeRunDatabaseRow>({
       sql: this.sql,
       tableName: "workflow_agent_node_runs",
       whereClauses,
       params,
-      nextIndex: index,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -1933,14 +1931,13 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       params.push(input.nodeKey)
     }
 
-    index = appendRunListFilters(whereClauses, params, index, input)
+    appendRunListFilters(whereClauses, params, input)
 
     const { rows, total, hasMore } = await queryRunList<WorkflowNodeRunDatabaseRow>({
       sql: this.sql,
       tableName: "workflow_node_runs",
       whereClauses,
       params,
-      nextIndex: index,
       order: input.order,
       ...(input.workflowRunId
         ? { orderColumn: "node_index" as const, work: "short" as const }

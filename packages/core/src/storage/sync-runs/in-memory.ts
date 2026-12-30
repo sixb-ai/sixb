@@ -181,7 +181,7 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
   async cancel(input: CancelRunInput): Promise<CancelRunResult<SyncRunRecord>> {
     const { projectId, id, error, cancelledAt } = input
     const run = this.requireRun(projectId, id)
-    const outcome = planRunCancel(run)
+    const outcome = planRunCancel(run.status, run.commitPreparedAt !== undefined)
     if (outcome !== "cancelled") return { outcome, run: cloneSyncRunRecord(run) }
 
     const ended = await this.finish({

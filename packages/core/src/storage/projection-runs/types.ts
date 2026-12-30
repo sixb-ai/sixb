@@ -319,9 +319,9 @@ export interface ProjectionRunStorage {
   /**
    * Ends the lease of a running run, whoever holds it: its execution starts no other commit, and a
    * claim may take the run after a minute. A cancel does this first, on its own: it would otherwise
-   * wait for as long as the run's commits overlap. False when the run is not running.
+   * wait for as long as the run's commits overlap.
    */
-  interrupt(params: { readonly projectId: string; readonly id: string }): Promise<boolean>
+  interrupt(params: { readonly projectId: string; readonly id: string }): Promise<void>
   /**
    * Ends the run for whichever execution holds it, once the commits it has open are over. Never
    * `saving`: what each commit wrote is recorded with it. One that never started counts as started

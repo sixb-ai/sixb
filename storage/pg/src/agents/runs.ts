@@ -541,13 +541,7 @@ export class PgAgentRunStore implements AgentRunStore {
       whereClauses.push("spec->>'runsOn' IS DISTINCT FROM 'computer'")
     }
 
-    index = appendRunListFilters(
-      whereClauses,
-      params,
-      index,
-      input,
-      "COALESCE(started_at, created_at)"
-    )
+    appendRunListFilters(whereClauses, params, input, "COALESCE(started_at, created_at)")
 
     const { rows, total, hasMore } = await queryRunList<AgentRunRow>({
       sql: this.sql,
@@ -555,7 +549,6 @@ export class PgAgentRunStore implements AgentRunStore {
       ...(readsFewRuns(input) ? { work: "short" as const } : {}),
       whereClauses,
       params,
-      nextIndex: index,
       order: input.order,
       limit: input.limit,
       offset: input.offset,

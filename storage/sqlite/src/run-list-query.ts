@@ -3,9 +3,11 @@ import type { Database } from "bun:sqlite"
 export type SqliteValue = string | number | null
 
 type SqliteRunListTable =
+  | "action_runs"
   | "agent_runs"
   | "pipeline_runs"
   | "pipeline_step_runs"
+  | "projection_runs"
   | "sync_runs"
   | "webhook_runs"
   | "workflow_runs"
@@ -73,7 +75,9 @@ export function queryRunList<TRow>(input: {
     input.orderColumn ??
     (input.tableName === "agent_runs"
       ? "COALESCE(started_at, created_at)"
-      : input.tableName === "sync_runs" || input.tableName === "pipeline_runs"
+      : input.tableName === "sync_runs" ||
+          input.tableName === "pipeline_runs" ||
+          input.tableName === "projection_runs"
         ? "COALESCE(started_at, queued_at)"
         : input.tableName === "workflow_agent_node_runs"
           ? "created_at"

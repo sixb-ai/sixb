@@ -193,7 +193,7 @@ test("a cancel waits for the commits a run has open, and for none after them", a
   const { id } = claim.run
   const open = await holdFence(claim)
 
-  expect(await storage.projectionRuns.interrupt({ projectId: PROJECT, id })).toBe(true)
+  await storage.projectionRuns.interrupt({ projectId: PROJECT, id })
   const cancel = storage.projectionRuns.cancel({
     projectId: PROJECT,
     id,

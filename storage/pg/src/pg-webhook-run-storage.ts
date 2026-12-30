@@ -178,7 +178,6 @@ export class PgWebhookRunStorage implements WebhookRunStorage {
       sql: this.sql,
       tableName: "webhook_runs",
       ...filters,
-      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -217,7 +216,7 @@ function webhookRunFilters(input: ListWebhookRunsInput): RunFilters | null {
     whereClauses.push(`idempotency_key = $${index++}`)
     params.push(input.idempotencyKey)
   }
-  appendRunListFilters(whereClauses, params, index, input)
+  appendRunListFilters(whereClauses, params, input)
 
   return { whereClauses, params }
 }

@@ -216,10 +216,10 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
     })
   }
 
-  async interrupt(params: { projectId: string; id: string }): Promise<boolean> {
+  async interrupt(params: { projectId: string; id: string }): Promise<void> {
     return this.runRootOperation(() => {
       const existing = this.requireRow(params.projectId, params.id)
-      if (existing.status !== "running") return false
+      if (existing.status !== "running") return
 
       const now = Date.now()
       const record: StoredProjectionRunRecord = {
@@ -228,14 +228,13 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
         availableAt: new Date(now + INTERRUPTED_RUN_WAIT_MS),
       }
       this.rows.set(projectionRunKey(params.projectId, params.id), structuredClone(record))
-      return true
     })
   }
 
   async cancel(input: CancelRunInput): Promise<CancelRunResult<ProjectionRunRecord>> {
     return this.runRootOperation(() => {
       const existing = this.requireRow(input.projectId, input.id)
-      const outcome = planRunCancel(existing)
+      const outcome = planRunCancel(existing.status)
       if (outcome !== "cancelled") return { outcome, run: publicProjectionRunRecord(existing) }
 
       const next: StoredProjectionRunRecord = {

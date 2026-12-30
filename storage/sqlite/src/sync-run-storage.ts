@@ -215,7 +215,7 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
     return this.db
       .transaction((): CancelRunResult<SyncRunRecord> => {
         const run = requireSqliteRun(this.db, SYNC_RUNS, projectId, id)
-        const outcome = planRunCancel(run)
+        const outcome = planRunCancel(run.status, run.commitPreparedAt !== undefined)
         if (outcome !== "cancelled") return { outcome, run }
 
         const end = { projectId, id, status: "cancelled", error, finishedAt: cancelledAt } as const

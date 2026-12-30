@@ -319,15 +319,12 @@ function lostSince(run: Omit<LostRunCandidate, "projectId">): number {
 }
 
 /**
- * The one decision every cancel makes, in the transaction that holds the run. `commitPreparedAt` is
- * when an execution last got as far as a commit nothing has recorded yet.
+ * The one decision every cancel makes, in the transaction that holds the run. It is saving once
+ * an execution got as far as a commit nothing has recorded yet.
  */
-export function planRunCancel(run: {
-  readonly status: string
-  readonly commitPreparedAt?: Date
-}): CancelRunOutcome {
-  if (run.status !== "queued" && run.status !== "running") return "ended"
-  return run.commitPreparedAt ? "saving" : "cancelled"
+export function planRunCancel(status: string, isSaving = false): CancelRunOutcome {
+  if (status !== "queued" && status !== "running") return "ended"
+  return isSaving ? "saving" : "cancelled"
 }
 
 /** What the in-memory stores keep of a claim on a run. */

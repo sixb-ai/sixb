@@ -72,8 +72,9 @@ import {
   type PgRunTable,
   renewPgRun,
 } from "./run-claim-sql"
+import { queryRunList } from "./run-list-query"
 import { queryRunSpans, type RunFilters } from "./run-span-query"
-import { lockAdvisoryKeys, type PgStoreClient, runPgRead, runPgTransaction } from "./transactions"
+import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgProjectionRunStorage implements ProjectionRunStorage {
   constructor(
@@ -161,15 +162,13 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
   }
 
   /** Changes no key, so it passes the run's open commits, which a cancel waits for (README.md). */
-  async interrupt(params: { projectId: string; id: string }): Promise<boolean> {
-    const rows = await this.sql<{ readonly id: string }[]>`
+  async interrupt(params: { projectId: string; id: string }): Promise<void> {
+    await this.sql`
       UPDATE projection_runs
       SET execution_lease_expires_at = now(),
         available_at = now() + ${INTERRUPTED_RUN_WAIT_MS} * interval '1 millisecond'
       WHERE project_id = ${params.projectId} AND id = ${params.id} AND status = 'running'
-      RETURNING id
     `
-    return rows.length > 0
   }
 
   async cancel(input: CancelRunInput): Promise<CancelRunResult<ProjectionRunRecord>> {
@@ -181,7 +180,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
       `
       if (!row) throw projectionRunNotFound(input.projectId, input.id)
       const run = rowToProjectionRunRecord(row)
-      const outcome = planRunCancel(run)
+      const outcome = planRunCancel(run.status)
       if (outcome !== "cancelled") return { outcome, run }
 
       const plan = planProjectionRunCancel(run, input)
@@ -364,40 +363,18 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
     const filters = projectionRunFilters(input)
     if (!filters) return { runs: [], hasMore: false, total: 0 }
-
-    const { whereClauses, params } = filters
-    let index = params.length + 1
-    const where = `WHERE ${whereClauses.join(" AND ")}`
-    const order = input.order === "asc" ? "ASC" : "DESC"
-    const offset = input.offset ?? 0
     assertProjectionRunListWindow(input.limit, "limit")
-    assertProjectionRunListWindow(offset, "offset")
+    assertProjectionRunListWindow(input.offset, "offset")
 
-    const queryParams = [...params]
-    let query = `
-      SELECT * FROM projection_runs
-      ${where}
-      ORDER BY COALESCE(started_at, queued_at) ${order}, id ${order}
-    `
-    if (input.limit !== undefined) {
-      query += ` LIMIT $${index++} OFFSET $${index++}`
-      queryParams.push(input.limit, offset)
-    } else if (offset > 0) {
-      query += ` OFFSET $${index++}`
-      queryParams.push(offset)
-    }
-
-    const { rows, total } = await runPgRead(this.sql, "scan", async (sql) => {
-      const [counted] = await sql.unsafe<{ count: string | number }[]>(
-        `SELECT COUNT(*)::bigint AS count FROM projection_runs ${where}`,
-        params
-      )
-      const rows = await sql.unsafe<DatabaseRow[]>(query, queryParams)
-
-      return { rows, total: Number(counted?.count ?? 0) }
+    const { rows, total, hasMore } = await queryRunList<DatabaseRow>({
+      sql: this.sql,
+      tableName: "projection_runs",
+      ...filters,
+      order: input.order,
+      limit: input.limit,
+      offset: input.offset,
     })
-    const runs = rows.map(rowToProjectionRunRecord)
-    return { runs, hasMore: offset + runs.length < total, total }
+    return { runs: rows.map(rowToProjectionRunRecord), hasMore, total }
   }
 
   async listSpans(input: ListProjectionRunSpansInput): Promise<readonly RunSpan[]> {

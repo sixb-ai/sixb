@@ -185,7 +185,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
     const { projectId, id, error, cancelledAt } = input
     return runPgTransaction(this.sql, async (tx) => {
       const run = await lockPgRun(tx, SYNC_RUNS, projectId, id)
-      const outcome = planRunCancel(run)
+      const outcome = planRunCancel(run.status, run.commitPreparedAt !== undefined)
       if (outcome !== "cancelled") return { outcome, run }
 
       const end = { projectId, id, status: "cancelled", error, finishedAt: cancelledAt } as const
@@ -272,7 +272,6 @@ export class PgSyncRunStorage implements SyncRunStorage {
       tableName: "sync_runs",
       selectList: "*, checkpoint IS NOT NULL AS checkpoint_present",
       ...filters,
-      nextIndex: filters.params.length + 1,
       order: input.order,
       limit: input.limit,
       offset: input.offset,
@@ -428,7 +427,7 @@ function syncRunFilters(input: ListSyncRunsInput): RunFilters | null {
     params.push(input.datasetId)
   }
 
-  appendRunListFilters(whereClauses, params, index, input, "COALESCE(started_at, queued_at)")
+  appendRunListFilters(whereClauses, params, input, "COALESCE(started_at, queued_at)")
 
   return { whereClauses, params }
 }
