@@ -13,6 +13,7 @@ import type {
   ListThreadSubagentsInput,
   SubagentRunRecord,
 } from "../storage/agents"
+import { runAdmissionTransaction } from "../workers/run-admission"
 import { type AgentChildApprovalAwaiting, listChildApprovalsAwaiting } from "./approvals"
 import { cancelQueuedRun, requestAgentRunCancel } from "./cancel"
 import { createSubagentExecutionId, createSubagentRunId, createSubagentThreadId } from "./ids"
@@ -230,7 +231,7 @@ export function agentRunChildren(
         runId: id,
       })
       return fenced(run.id, () =>
-        host.storage.transaction(async (tx) => {
+        runAdmissionTransaction(host.storage, { joinsQueuedRun: false }, async (tx) => {
           if (!tx.agents)
             throw new Error("[Sixb] Agent storage disappeared during child admission.")
           await ensureExecutionRecord(tx.executions, execution)

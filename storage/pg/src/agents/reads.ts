@@ -6,7 +6,8 @@ import {
   type MarkAgentThreadReadInput,
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { PgStoreClient } from "../transactions"
+import { runConversationTransaction } from "./transactions"
 
 interface AgentThreadReadStateRow {
   thread_id: string
@@ -20,7 +21,7 @@ export class PgAgentThreadReadStore implements AgentThreadReadStore {
   constructor(private readonly sql: PgStoreClient) {}
 
   async mark(input: MarkAgentThreadReadInput): Promise<AgentThreadReadState> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       // Appends and deletions hold the thread row FOR UPDATE: sharing it, the mark reads a
       // thread no retry or edit is renumbering.
       const [thread] = await tx<{ id: string }[]>`

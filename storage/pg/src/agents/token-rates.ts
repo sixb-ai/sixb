@@ -3,6 +3,7 @@ import {
   assertAgentTokenRateRecord,
 } from "@sixb/core/internal/agent-run-storage-provider"
 import type { AgentTokenRateRecord, AgentTokenRateStore } from "@sixb/core/storage"
+import type { SQLClient } from "../pg-client"
 import { type PgStoreClient, runPgTransaction } from "../transactions"
 
 interface TokenRateRow {
@@ -21,7 +22,8 @@ export class PgAgentTokenRateStore implements AgentTokenRateStore {
   async record(input: AgentTokenRateRecord): Promise<void> {
     assertAgentTokenRateRecord(input, "SixbPg")
 
-    await runPgTransaction(this.sql, async (tx) => {
+    // Short: a turn records it on its way to its next step, and only a model's few samples are held.
+    const record = async (tx: SQLClient) => {
       await tx`
         INSERT INTO agent_token_rates (
           project_id, run_id, provider_id, model_id, bytes, tokens, measured_at
@@ -47,7 +49,9 @@ export class PgAgentTokenRateStore implements AgentTokenRateStore {
             LIMIT ${AGENT_TOKEN_RATE_SAMPLES}
           )
       `
-    })
+    }
+
+    await runPgTransaction(this.sql, record, { work: "short" })
   }
 
   async listLatest(input: {

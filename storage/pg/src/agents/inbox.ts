@@ -27,8 +27,9 @@ import {
 } from "@sixb/core/storage"
 import type { SQLClient } from "../pg-client"
 import { isUniqueViolation } from "../storage-errors"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { PgStoreClient } from "../transactions"
 import { type AgentRunRow, rowToRunRecord } from "./rows"
+import { runConversationTransaction } from "./transactions"
 
 interface AgentInboxRow {
   readonly project_id: string
@@ -68,7 +69,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
     assertEnqueueAgentInboxItemInput(input, "SixbPg")
 
     try {
-      return await runPgTransaction(this.sql, async (tx) => {
+      return await runConversationTransaction(this.sql, async (tx) => {
         const [existing] = await tx<AgentInboxRow[]>`
           SELECT * FROM agent_thread_inbox
           WHERE project_id = ${input.projectId} AND id = ${input.id}
@@ -197,7 +198,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
   async update(input: UpdateAgentInboxItemInput): Promise<AgentInboxItemRecord | null> {
     assertUpdateAgentInboxItemInput(input, "SixbPg")
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const [current] = await tx<AgentInboxRow[]>`
         SELECT * FROM agent_thread_inbox
         WHERE project_id = ${input.projectId} AND id = ${input.id}
@@ -222,7 +223,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
   }
 
   async remove(input: RemoveAgentInboxItemInput): Promise<AgentInboxItemRecord | null> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const [current] = await tx<AgentInboxRow[]>`
         SELECT * FROM agent_thread_inbox
         WHERE project_id = ${input.projectId} AND id = ${input.id}
@@ -246,7 +247,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
   async takeSteers(input: TakeAgentInboxSteersInput): Promise<readonly AgentInboxItemRecord[]> {
     assertTakeAgentInboxSteersInput(input, "SixbPg")
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const run = await lockRun(tx, input.projectId, input.runId)
       assertInboxRunOwnership(run, input, "SixbPg")
 
@@ -279,7 +280,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
   async consumeClaimed(
     input: ConsumeClaimedAgentInboxInput
   ): Promise<readonly AgentInboxItemRecord[]> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const run = await lockRun(tx, input.projectId, input.runId)
       assertInboxRunOwnership(run, input, "SixbPg")
 
@@ -338,7 +339,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
   }
 
   async takeNextQueued(input: TakeNextQueuedAgentInboxInput): Promise<AgentInboxItemRecord | null> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const [thread] = await tx<ThreadSummaryRow[]>`
         SELECT id, kind, status, active_run_id FROM agent_threads
         WHERE project_id = ${input.projectId} AND id = ${input.threadId}

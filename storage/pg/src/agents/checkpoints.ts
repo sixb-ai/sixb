@@ -14,7 +14,7 @@ import {
   type DeleteAgentContextCheckpointsAfterSeqInput,
 } from "@sixb/core/storage"
 import { isUniqueViolation } from "../storage-errors"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { PgStoreClient } from "../transactions"
 import {
   type AgentContextCheckpointRow,
   type AgentMessageRow,
@@ -25,6 +25,7 @@ import {
   rowToRunRecord,
   rowToThreadRecord,
 } from "./rows"
+import { runConversationTransaction } from "./transactions"
 
 const PG_CHECKPOINT_RUN_ID_BATCH_SIZE = 10_000
 
@@ -35,7 +36,7 @@ export class PgAgentContextCheckpointStore implements AgentContextCheckpointStor
     assertCreateAgentContextCheckpointInput(input, "SixbPg")
 
     try {
-      return await runPgTransaction(this.sql, async (tx) => {
+      return await runConversationTransaction(this.sql, async (tx) => {
         // Match run finalization's lock order (run, then thread) to avoid a cross-operation deadlock.
         const [runRow] = await tx<AgentRunRow[]>`
           SELECT * FROM agent_runs
@@ -183,7 +184,7 @@ export class PgAgentContextCheckpointStore implements AgentContextCheckpointStor
   async deleteAfterSeq(input: DeleteAgentContextCheckpointsAfterSeqInput): Promise<number> {
     assertDeleteAgentContextCheckpointsAfterSeqInput(input, "SixbPg")
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       const rows = await tx<{ id: string }[]>`
         SELECT id FROM agent_context_checkpoints
         WHERE project_id = ${input.projectId}

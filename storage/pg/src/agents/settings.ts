@@ -6,7 +6,8 @@ import {
   type Principal,
 } from "@sixb/core/storage"
 import { isForeignKeyViolation } from "../storage-errors"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import type { PgStoreClient } from "../transactions"
+import { runConversationTransaction } from "./transactions"
 
 export class PgAgentApprovalModeStore implements AgentApprovalModeStore {
   constructor(private readonly sql: PgStoreClient) {}
@@ -64,7 +65,7 @@ export class PgAgentApprovalModeStore implements AgentApprovalModeStore {
   }): Promise<void> {
     if (input.mode !== null) assertAgentApprovalModeInput(input.mode, "SixbPg")
     try {
-      await runPgTransaction(this.sql, async (tx) => {
+      await runConversationTransaction(this.sql, async (tx) => {
         const [thread] = await tx<{ id: string }[]>`
           SELECT id FROM agent_threads
           WHERE project_id = ${input.projectId} AND id = ${input.threadId}

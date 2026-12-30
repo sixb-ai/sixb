@@ -29,6 +29,7 @@ import {
 import type { SQLClient } from "../pg-client"
 import { type PgStoreClient, runPgTransaction } from "../transactions"
 import { type AgentRunRow, rowToRunRecord } from "./rows"
+import { runConversationTransaction } from "./transactions"
 
 interface AgentApprovalRow {
   readonly project_id: string
@@ -60,7 +61,7 @@ export class PgAgentApprovalStore implements AgentApprovalStore {
   async request(input: RequestAgentApprovalInput): Promise<RequestAgentApprovalResult> {
     assertRequestAgentApprovalInput(input, "SixbPg")
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       // The caller's row lock serializes its requests with its `finish`, which cancels them.
       const turn = await lockRun(tx, input.projectId, input.runId)
       const caller =
@@ -194,7 +195,7 @@ export class PgAgentApprovalStore implements AgentApprovalStore {
     const clearedIds = [...new Set(input.clearedMessageIds ?? [])]
     const cancelledAt = new Date(input.cancelledAt ?? new Date())
 
-    return runPgTransaction(this.sql, async (tx) => {
+    return runConversationTransaction(this.sql, async (tx) => {
       if (clearedIds.length > 0) {
         await tx`
           UPDATE agent_approvals

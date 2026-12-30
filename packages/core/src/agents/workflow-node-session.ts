@@ -143,13 +143,16 @@ export async function openWorkflowAgentNodeSession(
 
   const transaction = <T>(
     write: (runs: WorkflowRunStorage, tx: StorageTransaction) => Promise<T>
-  ) =>
-    host.storage.transaction(async (tx) => {
+  ) => {
+    const writeIn = async (tx: StorageTransaction) => {
       if (!tx.workflowRuns) {
         throw new Error("[Sixb] Workflow storage disappeared during finalization.")
       }
       return write(tx.workflowRuns, tx)
-    })
+    }
+    // Short, as a turn's end: it never waits behind the search or the edit of another run's tool.
+    return host.storage.transaction(writeIn, { short: true })
+  }
 
   return {
     node,

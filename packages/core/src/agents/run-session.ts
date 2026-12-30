@@ -22,7 +22,7 @@ import { resolveLanguageModel } from "../models/resolve"
 import type { WebSearchModelRequest, WebSearchModelResult } from "../models/web-search-model"
 import type { Sixb } from "../runtime/sixb"
 import type { SecurityDefinitionCatalog } from "../security"
-import type { Storage } from "../storage"
+import type { Storage, StorageTransaction } from "../storage"
 import {
   type AgentInboxItemRecord,
   type AgentRunRecord,
@@ -979,21 +979,23 @@ async function finishWithRetries(
   finish: FinishAgentRunInput,
   messages: readonly AppendAgentMessageInput[]
 ): Promise<AgentRunRecord> {
+  const finishIn = async ({ agents }: StorageTransaction) => {
+    if (!agents) throw new Error("[Sixb] Agent storage is not configured.")
+    const resolved =
+      run.kind === "conversation"
+        ? await reconcileClaimedSteers(agents, run, finish.executionToken, messages)
+        : messages
+    for (const message of resolved) await agents.messages.append(message)
+    return agents.runs.finish(finish)
+  }
+
   for (let attempt = 0; ; attempt += 1) {
     try {
       if (run.kind !== "conversation" && messages.length === 0) {
         return await storage.agents.runs.finish(finish)
       }
-      return await storage.transaction(async (tx) => {
-        const agents = tx.agents
-        if (!agents) throw new Error("[Sixb] Agent storage is not configured.")
-        const resolved =
-          run.kind === "conversation"
-            ? await reconcileClaimedSteers(agents, run, finish.executionToken, messages)
-            : messages
-        for (const message of resolved) await agents.messages.append(message)
-        return agents.runs.finish(finish)
-      })
+      // Short: an answer never waits behind the search or the edit of another turn's tool.
+      return await storage.transaction(finishIn, { short: true })
     } catch (error) {
       if (error instanceof AgentRunRefusedError) throw error
       if (isTerminalOrExecutionGone(error)) throw new AgentExecutionLostError(finish.id)

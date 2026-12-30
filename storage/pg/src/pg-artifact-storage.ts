@@ -489,7 +489,10 @@ export class PgArtifactStorage implements ArtifactStorage {
     const clause = where.join(" AND ")
     const offset = input.offset ?? 0
 
-    return runPgRead(this.sql, "scan", async (sql) => {
+    // A conversation shares few artifacts, which each of its turns reads as it starts.
+    const work = input.threadId === undefined ? "scan" : "short"
+
+    return runPgRead(this.sql, work, async (sql) => {
       const [counted] = await sql.unsafe<{ total: number }[]>(
         `SELECT COUNT(*)::int AS total FROM artifacts a WHERE ${clause}`,
         params

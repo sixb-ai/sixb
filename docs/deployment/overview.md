@@ -152,6 +152,7 @@ services: {
 - **Branch copies**: while it copies production's data, the worker opens up to 4 more for each copy, two copies at a time by default: 8 at most. Give it a larger budget to copy faster: with `SIXB_DB_CONNECTIONS=30`, a copy runs on 4 lanes and opens up to 10 more.
 - **Live text on a branch**: with `PostgresBroker`, a branch holds up to 2 more while someone follows an agent reply or a shared artifact there, and keeps 1 of them afterwards. Leave room for them when you count branches.
 - **Slow work**: transactions, searches, lists and counts leave one connection of each pool free, so opening an object and `/ready` stay fast beside them. From a pool of 4, slow searches always leave room for an edit too, and waiting edits for a list.
+- **Slow agent tools**: chats go on while one's tool runs a slow search or edit, but those of several chats take turns. `SIXB_DB_CONNECTIONS: "8"` under `services.agents.env` runs up to 3 at once, and takes 4 more connections during a deploy.
 
 Each connection's `application_name` says which service opened it, such as `sixb worker`, and `sixb worker lake` for the lake's catalog, so `pg_stat_activity` shows where they go.
 
