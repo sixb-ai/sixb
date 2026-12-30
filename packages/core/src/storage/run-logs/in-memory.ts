@@ -1,8 +1,12 @@
 import type { StoredLogLine } from "../../logging/types"
+import { LogCounter } from "./count"
 import { type LogBounds, logPage, logPageStart } from "./page"
 import { LOG_CURSORS } from "./rows"
+import { LogSearch } from "./search"
 import type {
   AppendLogsInput,
+  CountLogsInput,
+  LogCount,
   LogCursor,
   LogFilter,
   LogPage,
@@ -46,12 +50,12 @@ export class InMemoryLogStorage implements LogStorage {
   async read(input: ReadLogsInput): Promise<LogPage> {
     const { lines, bounds } = this.kept(input.projectId)
     const after = logPageStart(input.after, bounds.trimmed, bounds)
+    const wanted = matcher(input)
 
     const matches: StoredLogLine[] = []
     for (let index = after - bounds.trimmed; index < lines.length; index += 1) {
       if (matches.length > input.limit) break
-      const { line } = lines[index]!
-      if (matchesFilter(line, input)) matches.push(structuredClone(line))
+      if (wanted(lines[index]!)) matches.push(structuredClone(lines[index]!.line))
     }
     return logPage("forward", matches, { limit: input.limit, bounds })
   }
@@ -59,18 +63,26 @@ export class InMemoryLogStorage implements LogStorage {
   async tail(input: TailLogsInput): Promise<LogPage> {
     const { lines, bounds } = this.kept(input.projectId)
     const before = logPageStart(input.before, bounds.end + 1, bounds)
+    const wanted = matcher(input)
 
     const matches: StoredLogLine[] = []
     for (let index = before - bounds.trimmed - 2; index >= 0; index -= 1) {
       if (matches.length > input.limit) break
-      const { line } = lines[index]!
-      if (matchesFilter(line, input)) matches.push(structuredClone(line))
+      if (wanted(lines[index]!)) matches.push(structuredClone(lines[index]!.line))
     }
     return logPage("backward", matches, { limit: input.limit, bounds })
   }
 
   async end(input: { readonly projectId: string }): Promise<LogCursor> {
     return LOG_CURSORS.format(this.kept(input.projectId).bounds.end)
+  }
+
+  async count(input: CountLogsInput): Promise<readonly LogCount[]> {
+    const counter = new LogCounter(input)
+    for (const stored of this.kept(input.projectId).lines.filter(matcher(input))) {
+      counter.add(stored.loggedAt, stored.line.level)
+    }
+    return counter.result()
   }
 
   async trim(input: TrimLogsInput): Promise<number> {
@@ -108,9 +120,16 @@ export class InMemoryLogStorage implements LogStorage {
   }
 }
 
-function matchesFilter(line: StoredLogLine, filter: LogFilter): boolean {
-  const { run } = line.context
-  if (filter.run && (run.kind !== filter.run.kind || run.id !== filter.run.id)) return false
-  if (filter.kinds && !filter.kinds.includes(run.kind)) return false
-  return !filter.levels || filter.levels.includes(line.level)
+function matcher(filter: LogFilter): (stored: StoredLine) => boolean {
+  const search = filter.search ? new LogSearch(filter.search) : undefined
+
+  return ({ line, loggedAt }) => {
+    const { run } = line.context
+    if (filter.run && (run.kind !== filter.run.kind || run.id !== filter.run.id)) return false
+    if (filter.kinds && !filter.kinds.includes(run.kind)) return false
+    if (filter.levels && !filter.levels.includes(line.level)) return false
+    if (filter.from && loggedAt < filter.from.getTime()) return false
+    if (filter.to && loggedAt >= filter.to.getTime()) return false
+    return !search || search.finds(line)
+  }
 }

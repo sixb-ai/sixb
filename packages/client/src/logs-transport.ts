@@ -18,6 +18,7 @@ export interface LogSocketOptions {
   readonly kinds?: readonly SixbRunKind[]
   readonly levels?: readonly LogLevel[]
   readonly run?: LogRunRef
+  readonly search?: string
   readonly afterCursor?: string
   readonly reconnect?: boolean
   readonly reconnectDelayMs?: number
@@ -57,6 +58,7 @@ export function createLogSocket(options: LogSocketOptions): LogSocket {
       ...(options.kinds?.length ? { kinds: options.kinds } : {}),
       ...(options.levels?.length ? { levels: options.levels } : {}),
       ...(options.run ? { run: options.run } : {}),
+      ...(options.search ? { search: options.search } : {}),
       ...(latestCursor ? { afterCursor: latestCursor } : {}),
     }),
     onMessage: (data, sink) => {

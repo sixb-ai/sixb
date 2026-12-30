@@ -1,6 +1,8 @@
 export { InMemoryLogStorage } from "./in-memory"
 export type {
   AppendLogsInput,
+  CountLogsInput,
+  LogCount,
   LogCursor,
   LogFilter,
   LogPage,

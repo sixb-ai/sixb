@@ -2,12 +2,12 @@ import type { LogLevel, StoredLogLine } from "@sixb/core"
 import type { LoggingService, LogsSubscribeInput } from "@sixb/core/internal/logging"
 import type { Elysia } from "elysia"
 import { z } from "zod"
-import { LOG_LEVELS, LogRunIdSchema, SIXB_RUN_KINDS } from "../../schemas/logs"
+import { LOG_LEVELS, LogRunIdSchema, LogSearchSchema, SIXB_RUN_KINDS } from "../../schemas/logs"
 import type { SixbServer } from "../../server"
 import { decodeWsMessage, safeSend, wsRequestSixb, wsStateKey } from "../../utils/ws"
 import { SubscriptionHub } from "./subscription-hub"
 
-type LogHubFilter = Pick<LogsSubscribeInput, "kinds" | "levels" | "run">
+type LogHubFilter = Pick<LogsSubscribeInput, "kinds" | "levels" | "run" | "search">
 
 const SubscribeSchema = z
   .object({
@@ -20,6 +20,7 @@ const SubscribeSchema = z
         id: LogRunIdSchema,
       })
       .optional(),
+    search: LogSearchSchema.optional(),
     afterCursor: z.string().optional(),
   })
   .superRefine((value, context) => {
@@ -113,7 +114,12 @@ export function registerLogStreamRoutes(app: Elysia, server: SixbServer) {
           key,
           ws,
           {
-            filter: { kinds: subscription.kinds, levels, run: subscription.run },
+            filter: {
+              kinds: subscription.kinds,
+              levels,
+              run: subscription.run,
+              search: subscription.search,
+            },
             afterCursor: subscription.afterCursor,
           },
           () =>
@@ -122,6 +128,7 @@ export function registerLogStreamRoutes(app: Elysia, server: SixbServer) {
               kinds: subscription.kinds ?? null,
               levels: levels ?? null,
               run: subscription.run ?? null,
+              search: subscription.search ?? null,
               afterCursor: subscription.afterCursor ?? null,
             })
         )

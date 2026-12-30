@@ -376,7 +376,7 @@ describe("LoggingService storage", () => {
     const errors: string[] = []
     started.push(
       await logs.subscribe({}, (lines) => fromEnd.push(...lines.map(({ message }) => message))),
-      await logs.subscribe({ from: "earliest", levels: ["error"] }, (lines) =>
+      await logs.subscribe({ start: "earliest", levels: ["error"] }, (lines) =>
         errors.push(...lines.map(({ message }) => message))
       )
     )
@@ -408,7 +408,7 @@ describe("LoggingService storage", () => {
     const handling = Promise.withResolvers<void>()
     const delivered: string[] = []
     started.push(
-      await logs.subscribe({ from: "earliest", onTrimmed }, async (lines) => {
+      await logs.subscribe({ start: "earliest", onTrimmed }, async (lines) => {
         delivered.push(...lines.map(({ message }) => message))
         if (delivered.includes("third")) done()
         await handling.promise

@@ -14,6 +14,15 @@ export interface LogFilter {
   readonly kinds?: readonly SixbRunKind[]
   readonly levels?: readonly LogLevel[]
   readonly run?: LogRunRef
+  /**
+   * Lines that hold this text, in any case, in their message, in their fields or their names, or in
+   * the ids of the run, the step and the definition that wrote them.
+   */
+  readonly search?: string
+  /** Lines stored at this time or later, on the storage's clock. */
+  readonly from?: Date
+  /** Lines stored before this time. */
+  readonly to?: Date
 }
 
 export interface AppendLogsInput {
@@ -42,6 +51,22 @@ export interface LogPage {
   readonly cursor: LogCursor
   /** Whether a line that matches was left in that direction when the page was read. */
   readonly hasMore: boolean
+}
+
+export interface CountLogsInput extends LogFilter {
+  readonly projectId: string
+  readonly from: Date
+  readonly to: Date
+  /** How long each span counted is, from `from` on. */
+  readonly everyMs: number
+}
+
+/** The lines of one level stored in one span of time. */
+export interface LogCount {
+  /** When the span starts. */
+  readonly from: Date
+  readonly level: LogLevel
+  readonly lines: number
 }
 
 export interface TrimLogsInput {
@@ -73,6 +98,9 @@ export interface LogStorage {
 
   /** Where the logs end: reading after it gives what comes next, and nothing else. */
   end(input: { readonly projectId: string }): Promise<LogCursor>
+
+  /** How many lines match in each span of time, by level, oldest first. A span without one is left out. */
+  count(input: CountLogsInput): Promise<readonly LogCount[]>
 
   /** Forgets the oldest lines, past an age, a number or a size, and returns how many. */
   trim(input: TrimLogsInput): Promise<number>

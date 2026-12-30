@@ -69,6 +69,22 @@ describe("logs builder", () => {
     expect(() => logs.workflows().run("   ")).toThrow("runId must be a non-empty string")
   })
 
+  test("reads the levels named, what a search finds, and a span of time", async () => {
+    const fake = fakeClient()
+    const builder = logs.projections({ client: fake.client }).level("info").levels("warn")
+    const from = new Date("2026-01-01T00:00:00.000Z")
+
+    await builder.search("page 2").tail({ from })
+    expect(fake.calls[0]?.options.query).toMatchObject({
+      kind: "projection",
+      level: undefined,
+      levels: ["warn"],
+      search: "page 2",
+      from: "2026-01-01T00:00:00.000Z",
+      to: undefined,
+    })
+  })
+
   test("returns the complete page contract for forward and recent reads", async () => {
     const fake = fakeClient()
     const builder = logs.workflows({ client: fake.client }).run("wf-1").level("info")
@@ -171,6 +187,26 @@ describe("log transport", () => {
     second.onopen?.()
     expect(JSON.parse(second.sent[0]).afterCursor).toBe("c2")
 
+    unsubscribe()
+  })
+
+  test("follows the levels named and what a search finds", () => {
+    const { client } = fakeClient()
+    const unsubscribe = logs
+      .projections({ client })
+      .levels("warn")
+      .search("page 2")
+      .subscribe(() => undefined)
+
+    const [socket] = FakeWebSocket.instances
+    if (!socket) throw new Error("expected a websocket")
+    socket.onopen?.()
+    expect(JSON.parse(socket.sent[0])).toEqual({
+      type: "subscribe",
+      kinds: ["projection"],
+      levels: ["warn"],
+      search: "page 2",
+    })
     unsubscribe()
   })
 

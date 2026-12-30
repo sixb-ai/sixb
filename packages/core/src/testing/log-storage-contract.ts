@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  type LogFilter,
   type LogPage,
   type LogRecord,
   type ReadLogsInput,
@@ -149,6 +150,116 @@ export function runLogStorageContractSuite<TStorage extends LogStorageContractSt
           expect(messagesOf(await read(storage, filter))).toEqual([...messages])
           expect(messagesOf(await tail(storage, filter))).toEqual([...messages])
         }
+      }))
+
+    test("finds text in what a line says and in what wrote it, in any case", () =>
+      withStorage(async (storage) => {
+        const run = { kind: "sync", id: "syncrun_42", definitionId: "stripe-invoices" } as const
+        const said: LogRecord = {
+          level: "info",
+          message: 'Page "3" of Zoë\'s\n100% stock_levels',
+          fields: { Cursor: "ABC\\9", nested: { rows: [1042, true] } },
+          at: "2026-01-01T00:00:00.000Z",
+          context: { run, stepId: "Extract" },
+        }
+        await append(storage, [logged("another"), said, logged("Résumé stocké")])
+
+        const found = [
+          "page",
+          'page "3"',
+          "zoë's\n100%",
+          "stock_l",
+          "cursor",
+          "abc\\9",
+          "ROWS",
+          "1042",
+          "true",
+          "stripe",
+          "RUN_42",
+          "extract",
+        ]
+        for (const search of found) {
+          expect({ search, found: messagesOf(await read(storage, { search })) }).toEqual({
+            search,
+            found: [said.message],
+          })
+          expect(messagesOf(await tail(storage, { search }))).toEqual([said.message])
+        }
+        // An accent keeps its case apart in some databases.
+        expect(messagesOf(await read(storage, { search: "RÉSUMÉ" }))).toEqual(["Résumé stocké"])
+      }))
+
+    // Reproduce: search the stored JSON as text. Every line holds the names it is written with.
+    test("finds nothing in how a line is stored", () =>
+      withStorage(async (storage) => {
+        await append(storage, [logged("one", { level: "error" }), logged("two")])
+
+        for (const search of ["message", "context", "error", "2026-01", '":"', "stock%", "t_o"]) {
+          expect(messagesOf(await read(storage, { search }))).toEqual([])
+        }
+      }))
+
+    // Reproduce: search only as many lines as the page has; the match before them is never read.
+    test("a search goes on past the lines that only look like it", () =>
+      withStorage(async (storage) => {
+        // Each holds "level", but says it nowhere.
+        const noise = Array.from({ length: 2_100 }, (_, index) => logged(`line ${index}`))
+        await append(storage, [logged("water level"), ...noise])
+
+        const page = await tail(storage, { search: "level", limit: 1 })
+        expect(messagesOf(page)).toEqual(["water level"])
+        expect(page.hasMore).toBe(false)
+      }))
+
+    test("reads from a time and up to one, whichever way it reads", () =>
+      withStorage(async (storage) => {
+        await append(storage, [logged("1"), logged("2")])
+        await options.elapse(storage, 60 * MINUTE)
+        await append(storage, [logged("3"), logged("4")])
+        const between = new Date(Date.now() - 30 * MINUTE)
+
+        expect(messagesOf(await read(storage, { from: between }))).toEqual(["3", "4"])
+        expect(messagesOf(await read(storage, { to: between }))).toEqual(["1", "2"])
+
+        const page = await tail(storage, { to: between, limit: 1 })
+        expect(messagesOf(page)).toEqual(["2"])
+        expect(page.hasMore).toBe(true)
+        expect(messagesOf(await read(storage, { after: page.cursor }))).toEqual(["3", "4"])
+      }))
+
+    test("counts lines by the span they were stored in and their level", () =>
+      withStorage(async (storage) => {
+        await append(storage, [logged("too old")])
+        await options.elapse(storage, 60 * MINUTE)
+        await append(storage, [
+          logged("page 1"),
+          logged("page 2"),
+          logged("page 3", { level: "error" }),
+          logged("page 4", { run: { kind: "sync", id: "s1" } }),
+        ])
+        await append(storage, [logged("elsewhere")], "another-project")
+        await options.elapse(storage, 20 * MINUTE)
+        await append(storage, [logged("page 5")])
+
+        const to = new Date(Date.now() + MINUTE)
+        const from = new Date(to.getTime() - 30 * MINUTE)
+        const count = async (filter: LogFilter = {}) =>
+          (await storage.logs.count({ projectId, from, to, everyMs: 15 * MINUTE, ...filter })).map(
+            (counted) => [
+              (counted.from.getTime() - from.getTime()) / MINUTE,
+              counted.level,
+              counted.lines,
+            ]
+          )
+
+        expect(await count()).toEqual([
+          [0, "error", 1],
+          [0, "info", 3],
+          [15, "info", 1],
+        ])
+        expect(await count({ kinds: ["sync"] })).toEqual([[0, "info", 1]])
+        expect(await count({ search: "PAGE 5" })).toEqual([[15, "info", 1]])
+        expect(await count({ search: "nowhere" })).toEqual([])
       }))
 
     // Reproduce: give a page's cursor as its last match; the lines in between are read again.
