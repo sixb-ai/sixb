@@ -8,7 +8,7 @@ import {
   parseLineId,
 } from "../src/pages/console/run-logs/lines"
 import { dayBars } from "../src/pages/console/run-logs/log-day"
-import { createLogWindow } from "../src/pages/console/run-logs/log-window"
+import { createLogWindow, linesAround } from "../src/pages/console/run-logs/log-window"
 
 const START = Date.parse("2026-12-30T12:00:00.000Z")
 
@@ -36,6 +36,27 @@ describe("rows of log lines", () => {
     // A row keeps its key as the run writes the same again.
     const grown = groupLines([line(6, {}, "a"), ...read], "newest first")
     expect(grown[0]?.key).toBe(groups[0]?.key ?? "")
+  })
+
+  // The list draws a row again only when it is another object.
+  test("stay the same object while a new line leaves them as they are", () => {
+    const read = [line(5, {}, "a"), line(4, {}, "a"), line(3), line(2)]
+    const groups = groupLines(read, "newest first")
+
+    const [repeated, ...others] = groupLines([line(6, {}, "a"), ...read], "newest first", groups)
+    expect(repeated?.lines).toHaveLength(3)
+    expect(others.map((group, index) => group === groups[index + 1])).toEqual([true, true])
+    // The oldest line on the page names its run, until one before it does.
+    const older = groupLines(
+      [...read, line(1, { message: "Began." }, "run_2")],
+      "newest first",
+      groups
+    )
+    expect(older.slice(0, 3).map((group, index) => group === groups[index])).toEqual([
+      true,
+      true,
+      true,
+    ])
   })
 
   test("say what their lines share and how the others differ, and leave out what is zero", () => {
@@ -237,5 +258,65 @@ describe("the lines on the page", () => {
     await settled()
     expect(store.get()).toMatchObject({ loaded: true, error: refusal, connection: "disconnected" })
     expect(followedAfter()).toEqual([])
+  })
+
+  test("are asked for again at the place that could not be loaded", async () => {
+    const { builder } = logsOf(900)
+    let down = false
+    const store = createLogWindow({
+      ...builder,
+      tail: (options) => (down ? Promise.reject(new Error("Down")) : builder.tail(options)),
+    })
+    store.open()
+    await settled()
+    down = true
+    store.goTo(new Date(START + 301_000))
+    await settled()
+    // What was there stays to read.
+    expect(store.get()).toMatchObject({ connection: "disconnected", target: { cursor: "l1.900" } })
+    expect(store.get().lines).toHaveLength(200)
+
+    down = false
+    store.retry()
+    await settled()
+    expect(store.get()).toMatchObject({ error: undefined, target: { cursor: "l1.300" } })
+  })
+
+  // Removal proof: drop the check of `KEPT_AWAY`, and the lines grow for as long as the page is open.
+  test("stop growing for a reader who scrolled away, and go on from there", async () => {
+    const { builder, write, followedAfter } = logsOf(1)
+    const store = createLogWindow(builder)
+    store.open()
+    await settled()
+    store.follow(false)
+    for (let count = 0; count < 4_500; count++) write()
+    expect(store.get().lines).toHaveLength(4_000)
+    expect(store.get()).toMatchObject({ hasNewer: true, connection: undefined })
+    expect(followedAfter()).toEqual([])
+
+    for (let page = 0; page < 3; page++) {
+      store.loadNewer()
+      await settled()
+    }
+    expect(places(store.get().lines).slice(0, 2)).toEqual([4_501, 4_500])
+    expect(store.get()).toMatchObject({ hasNewer: false, connection: "live" })
+    store.follow(true)
+    write()
+    expect(store.get().lines).toHaveLength(2_000)
+  })
+
+  test("around a line are read from both sides of it, though it is gone", async () => {
+    const { builder } = logsOf(100)
+    const around = async (place: number) => {
+      const part = await linesAround(builder, `l1.${place}`, 10)
+      return { ...part, lines: places(part.lines) }
+    }
+    expect(await around(50)).toEqual({
+      lines: [45, 46, 47, 48, 49, 50, 51, 52, 53, 54],
+      moreBefore: true,
+      moreAfter: true,
+    })
+    expect(await around(1)).toEqual({ lines: [1, 2, 3, 4, 5], moreBefore: false, moreAfter: true })
+    expect((await around(400)).lines).toEqual([96, 97, 98, 99, 100])
   })
 })

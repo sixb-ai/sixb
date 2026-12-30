@@ -11,7 +11,7 @@ import { logLineHref } from "../../routes"
 import { PageSection, Panel, PanelEmpty, useSectionUiMessages } from "../../section-ui"
 import { useOpenPanel, useRowKeys } from "../definitions/open-panel"
 import { runLogs } from "./builders"
-import { LinePanel, useOpenLine } from "./line-panel"
+import { LinePanel, MissingLinePanel, useOpenLine } from "./line-panel"
 import { LineRow } from "./line-row"
 import { groupLines, lineId, type LogKind } from "./lines"
 import { useLogMessages } from "./messages"
@@ -72,12 +72,14 @@ export function RunLogs({
       {open.line ? (
         <LinePanel
           line={open.line}
-          runLines={open.runLines}
+          runPart={open.runPart}
           name={nameRun(open.line.context.run)}
           rowProps={rowProps}
           onClose={close}
           onRunPage
         />
+      ) : open.missing ? (
+        <MissingLinePanel onClose={close} />
       ) : null}
     </PageSection>
   )

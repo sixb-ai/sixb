@@ -23,7 +23,7 @@ import { PageTabs, PanelEmpty, SkeletonText, useLoadFailure } from "../../sectio
 import { useOpenPanel, useRowKeys } from "../definitions/open-panel"
 import { DAY_REFRESH_MS } from "../definitions/run-day"
 import { isLogKind, logKinds, logsOf } from "./builders"
-import { LinePanel, useOpenLine } from "./line-panel"
+import { LinePanel, MissingLinePanel, useOpenLine } from "./line-panel"
 import { LogDay, markView } from "./log-day"
 import { LogList, type LogView } from "./log-list"
 import { createLogWindow, type LogWindow } from "./log-window"
@@ -99,6 +99,11 @@ function Logs() {
             {messages.title}
           </h1>
           <Connection window={window} />
+          {window.error && window.lines.length > 0 ? (
+            <Button type="button" variant="outline" size="sm" onClick={store.retry}>
+              {messages.retry}
+            </Button>
+          ) : null}
           <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full">
             <Find
               value={params.get("search") ?? ""}
@@ -166,7 +171,7 @@ function Logs() {
             ? {}
             : {
                 action: (
-                  <Button type="button" variant="outline" size="sm" onClick={() => store.goTo()}>
+                  <Button type="button" variant="outline" size="sm" onClick={store.retry}>
                     {messages.retry}
                   </Button>
                 ),
@@ -181,11 +186,13 @@ function Logs() {
       {open.line ? (
         <LinePanel
           line={open.line}
-          runLines={open.runLines}
+          runPart={open.runPart}
           name={nameRun(open.line.context.run)}
           rowProps={rowProps}
           onClose={close}
         />
+      ) : open.missing ? (
+        <MissingLinePanel onClose={close} />
       ) : null}
     </>
   )

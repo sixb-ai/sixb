@@ -4,6 +4,8 @@ import type { LogsBuilder, SixbLogLine } from "@sixb/client/logs"
 const PAGE = 200
 /** How many lines a reader who follows the latest ones keeps. */
 const KEPT = 2000
+/** And how many it may come to for one who has scrolled down, whose lines stay where they are. */
+const KEPT_AWAY = 2 * KEPT
 
 /** The lines on the page: a run of them without a gap, which grows at both ends. */
 export interface LogWindow {
@@ -28,6 +30,8 @@ export interface LogWindowStore {
   readonly open: () => () => void
   /** Goes to the last line stored before a time, or to the latest one. */
   readonly goTo: (time?: Date) => void
+  /** Goes again to the place that could not be loaded. */
+  readonly retry: () => void
   readonly loadOlder: () => void
   readonly loadNewer: () => void
   /** Whether the reader is at the latest lines, so those that scrolled far off can go. */
@@ -48,6 +52,7 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
   let paging = false
   // What an earlier place asked for is no longer wanted.
   let place = 0
+  let asked: Date | undefined
   let stop: (() => void) | undefined
 
   const update = (change: Partial<LogWindow>) => {
@@ -65,6 +70,13 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
   const listen = (afterCursor: string | undefined) => {
     stop = builder.subscribe(
       (line) => {
+        // What comes in from here on is loaded once they scroll back up to it.
+        if (!following && current.lines.length >= KEPT_AWAY) {
+          stop?.()
+          stop = undefined
+          update({ hasNewer: true, connection: undefined })
+          return
+        }
         const lines = [line, ...current.lines]
         const kept = following && lines.length > KEPT
         update(kept ? { lines: lines.slice(0, KEPT), hasOlder: true } : { lines })
@@ -81,6 +93,7 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
 
   const goTo = async (time?: Date) => {
     leave()
+    asked = time
     const here = place
     try {
       const [older, newer] = await Promise.all([
@@ -135,6 +148,7 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
       return leave
     },
     goTo: (time) => void goTo(time),
+    retry: () => void goTo(asked),
     loadOlder: () => {
       const beforeCursor = current.lines.at(-1)?.cursor
       if (!current.hasOlder || !beforeCursor) return
@@ -157,5 +171,33 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
     follow: (value) => {
       following = value
     },
+  }
+}
+
+/** A stretch of the logs around a line, oldest first. */
+export interface LogPart {
+  readonly lines: readonly SixbLogLine[]
+  /** There are more, before or after these. How many is not known. */
+  readonly moreBefore: boolean
+  readonly moreAfter: boolean
+}
+
+/** Up to `limit` lines on both sides of a place, with the one at that place if it is still there. */
+export async function linesAround(
+  builder: LogsBuilder,
+  cursor: string,
+  limit: number
+): Promise<LogPart> {
+  const before = await builder.tail({ beforeCursor: cursor, limit: limit / 2 })
+  // Read from the line before it, since a read leaves out the line it starts at.
+  const afterCursor = before.lines.at(-1)?.cursor
+  const from = await builder.read({
+    limit: limit / 2,
+    ...(afterCursor === undefined ? {} : { afterCursor }),
+  })
+  return {
+    lines: [...before.lines, ...from.lines],
+    moreBefore: before.hasMore,
+    moreAfter: from.hasMore,
   }
 }
