@@ -6,10 +6,12 @@ import {
   getAuthMembershipOptionsQueryKey,
   getAuthSessionQueryKey,
   getProjectInfoQueryKey,
+  listActiveRunsQueryKey,
   listAuthInvitationsQueryKey,
   listAuthMembersQueryKey,
   listAuthServiceAccountsQueryKey,
   listAuthSessionsQueryKey,
+  listPipelinesQueryKey,
   listSyncsQueryKey,
   objectCountOptions,
 } from "@sixb/client/hooks"
@@ -451,6 +453,50 @@ describe("the Console's own page", () => {
     expect(view.getByText("78,683")).toBeDefined()
     expect(view.queryByRole("button", { name: "Search" }) === null).toBe(true)
     expect(view.getByRole("button", { name: /Morgan Reyes/ })).toBeDefined()
+  })
+
+  test("marks the pages where something fails, and counts what runs on the Overview", () => {
+    const sync = (id: string, status: string, accounts?: object) => ({
+      id: `sync-${id}`,
+      mode: "snapshot",
+      connector: { id: "outlook", type: "outlook" },
+      triggers: [],
+      latestRun: { id: `run-${id}`, status, startedAt: "2026-12-30T12:00:00.000Z" },
+      ...(accounts
+        ? { accounts: { total: 2, running: 0, failing: 0, synced: 1, ...accounts } }
+        : {}),
+    })
+    const run = (id: string, status: string) => ({ kind: "sync", id, definitionId: id, status })
+    const view = renderApp(<App />, {
+      path: "/console/unknown",
+      data: [
+        [
+          listSyncsQueryKey(),
+          [
+            sync("orders", "failed"),
+            sync("quotes", "succeeded"),
+            sync("mail", "failed", { needsReconnecting: 1 }),
+            sync("calendar", "failed", { needsReconnecting: 1 }),
+          ],
+        ],
+        [listPipelinesQueryKey(), []],
+        [
+          listActiveRunsQueryKey(),
+          { runs: [run("a", "running"), run("b", "running"), run("c", "queued")], total: 3 },
+        ],
+      ],
+    })
+    const badge = (page: string) =>
+      view.container
+        .querySelector(`a[href="/console/${page}"]`)
+        ?.parentElement?.querySelector('[data-slot="sidebar-menu-badge"]')?.textContent
+
+    // The two syncs that wait on one connector are one thing to mend.
+    expect(badge("overview")).toBe("2 running22 failing2")
+    expect(badge("syncs")).toBe("3 failing4")
+    expect(badge("pipelines")).toBe("0")
+    // Neither loaded nor failing, so nothing is said.
+    expect(badge("workflows")).toBeUndefined()
   })
 
   // Regression proof: drop the effect from `useAtConsole` and the link leads home.
