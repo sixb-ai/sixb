@@ -1,10 +1,8 @@
 import { cn } from "@sixb/ui/lib/utils"
-import { ViewportPortal } from "@xyflow/react"
 import { Check, Link2 } from "lucide-react"
 import { useCopyFeedback } from "../../copy-feedback"
 import { useArtifactMessages } from "../../messages"
 import { TOOL } from "./dock"
-import { place, useBoxes } from "./presence"
 
 /**
  * Copies the link to a board or a section, and says so for a moment. By an item's name it shows
@@ -46,22 +44,5 @@ export function CopyLinkButton({
     >
       <Icon className={tool ? undefined : "size-3.5"} aria-hidden="true" />
     </button>
-  )
-}
-
-/** Outlines the item a link opened the canvas on, for a moment: which of those in view it is. */
-export function Arrival({ id, onEnd }: { readonly id: string; readonly onEnd: () => void }) {
-  const box = useBoxes([id]).get(id)
-  if (!box) return null
-
-  return (
-    <ViewportPortal>
-      <div
-        data-arrival={id}
-        className="sixb-canvas-arrival pointer-events-none absolute rounded-[8px]"
-        style={place(box, 4)}
-        onAnimationEnd={onEnd}
-      />
-    </ViewportPortal>
   )
 }

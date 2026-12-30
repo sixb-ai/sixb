@@ -131,8 +131,33 @@ export const PresenceLayer = memo(function PresenceLayer({
   )
 })
 
+/**
+ * What the reader has selected, framed where nothing arranges it: on a canvas they only read, or
+ * with the hand. Where they arrange it, each item's own frame resizes it instead.
+ */
+export function SelectedFrames({ ids }: { readonly ids: ReadonlySet<string> }) {
+  const boxes = useBoxes([...ids])
+  if (boxes.size === 0) return null
+
+  return (
+    <ViewportPortal>
+      {[...boxes].map(([id, box]) => (
+        <div
+          key={id}
+          data-selected-frame={id}
+          className="pointer-events-none absolute rounded-[2px]"
+          style={{
+            ...place(box, 0),
+            boxShadow: `0 0 0 calc(1.5px * ${NAME_SCALE_VALUE}) var(--primary)`,
+          }}
+        />
+      ))}
+    </ViewportPortal>
+  )
+}
+
 /** A box drawn `margin` pixels around an item. */
-export function place(box: Box, margin: number) {
+function place(box: Box, margin: number) {
   return {
     transform: `translate(${box.x - margin}px, ${box.y - margin}px)`,
     width: box.w + margin * 2,
@@ -141,7 +166,7 @@ export function place(box: Box, margin: number) {
 }
 
 /** The boxes of these items, read again only as one of them moves or changes size. */
-export function useBoxes(ids: readonly string[]): ReadonlyMap<string, Box> {
+function useBoxes(ids: readonly string[]): ReadonlyMap<string, Box> {
   const key = ids.join("\n")
   const select = useCallback(
     (state: { readonly nodeLookup: ReadonlyMap<string, InternalNode> }) => {

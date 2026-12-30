@@ -75,14 +75,16 @@ const NEW_SIZES: Readonly<Record<NewItem, readonly [number, number]>> = {
 /**
  * The board while it is read, or edited: its nodes and arrows, and, editing, what React Flow
  * needs to select, drag, resize, and connect them, the items' editing, adding one in the middle of
- * the view, the bar that styles what is selected, and the keys.
+ * the view, the bar that styles what is selected, and the keys. What is selected is so whether the
+ * canvas is read or edited: `initial` as it opens, kept as editing starts and ends.
  * A drag, a resize, a connection, and each key are one change; what is selected stays selected as
  * the canvas changes under it.
  */
 export function useBoardEditing(
   canvas: Canvas,
   edit: CanvasEditor | undefined,
-  onOpenBoard: ((id: string) => void) | undefined
+  onOpenBoard: ((id: string) => void) | undefined,
+  initial?: string
 ) {
   const messages = useArtifactMessages().canvas.toolbar
   const store = useStoreApi()
@@ -94,8 +96,10 @@ export function useBoardEditing(
   // Which of the graph's nodes and edges each one drawn now was made from: one whose item did
   // not change is kept as it is, so React Flow draws again only the items that changed.
   const [madeFrom] = useState(() => new WeakMap<object, object>())
-  const selected = useRef<ReadonlySet<string>>(new Set())
-  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
+  const [selection, setSelection] = useState<ReadonlySet<string>>(
+    () => new Set(initial === undefined ? [] : [initial])
+  )
+  const selected = useRef(selection)
   const [typing, setTyping] = useState<string | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
 
@@ -150,11 +154,7 @@ export function useBoardEditing(
     }
   }
   useEffect(() => {
-    if (!editing) {
-      selected.current = new Set()
-      setSelection(new Set())
-      setTyping(null)
-    }
+    if (!editing) setTyping(null)
   }, [editing])
 
   /** Selects these items, in the nodes and arrows drawn now and in those drawn next. */
@@ -208,7 +208,14 @@ export function useBoardEditing(
   )
 
   if (!edit) {
-    return { nodes: read.nodes, edges: read.edges, editing: false as const, root }
+    return {
+      nodes: read.nodes,
+      edges: read.edges,
+      editing: false as const,
+      root,
+      selection,
+      select,
+    }
   }
 
   const chosenItems = canvas.items.filter((item) => selection.has(item.id))
@@ -328,6 +335,8 @@ export function useBoardEditing(
     edges,
     editing: true as const,
     root,
+    selection,
+    select,
     items,
     add,
     toolbar,

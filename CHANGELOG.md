@@ -69,6 +69,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Copy a link to one board or section of a canvas, from the button by its name. The link opens the
   canvas zoomed to it. Copied from an opened board, it opens that board
   ([Write a canvas](docs/artifacts/overview.md#write-a-canvas)).
+  - The page's address names the board or section you select, or the board you open. On a canvas you can
+    only read, a click on a board's name selects it too.
   - A link anyone can open takes `?part=` and `&open=1` too, for every kind of artifact.
 
 ### Upgrade notes

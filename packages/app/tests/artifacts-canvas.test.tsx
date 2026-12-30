@@ -16,6 +16,7 @@ import { AppWindow } from "lucide-react"
 import { useState } from "react"
 import { EditSessionProvider } from "../src/artifacts/edit-session"
 import { frameLinkKey } from "../src/artifacts/frame"
+import { type CanvasAddress, useCanvasAddress } from "../src/artifacts/renderers/canvas/address"
 import {
   ItemTile,
   LiveBoard,
@@ -1216,63 +1217,219 @@ describe("a board opened over its canvas", () => {
     view?.unmount()
   })
 
-  test("opens zoomed to the item an address names, outlined for a moment", async () => {
+  const EDITOR = { apply() {}, undo() {}, redo() {} }
+
+  /** A canvas under an address that follows it, as the artifact's page keeps one. */
+  const addressed = async (address: CanvasAddress) => {
+    const { default: CanvasBoard } = await import("../src/artifacts/renderers/canvas/canvas")
+    const asked: CanvasAddress[] = []
+    let go: (next: CanvasAddress) => void = () => {}
+    let edits: (editing: boolean) => void = () => {}
+    function Page() {
+      const [at, setAt] = useState(address)
+      const [editing, setEditing] = useState(false)
+      go = setAt
+      edits = setEditing
+      return (
+        <CanvasBoard
+          canvas={CANVAS}
+          version={version}
+          title="Checkout"
+          mode="light"
+          {...(at.part ? { focus: at.part } : {})}
+          openFocus={at.open}
+          onShown={(shown) => {
+            asked.push(shown)
+            setAt(shown)
+          }}
+          {...(editing ? { edit: EDITOR } : {})}
+        />
+      )
+    }
+    const view = render(
+      <QueryClientProvider client={client()}>
+        <Page />
+      </QueryClientProvider>
+    )
+    await act(async () => {})
+    return {
+      view,
+      asked,
+      go: (next: CanvasAddress) => act(async () => go(next)),
+      edit: () => act(async () => edits(true)),
+      press: (selector: string) =>
+        act(async () => {
+          const element = view.container.querySelector(selector)
+          if (!element) throw new Error(`Expected ${selector}.`)
+          fireEvent.click(element)
+        }),
+      zoomed: () =>
+        view.container.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform,
+      selected: () =>
+        [...view.container.querySelectorAll("[data-selected-frame]")].map((frame) =>
+          frame.getAttribute("data-selected-frame")
+        ),
+      over: () => view.queryByRole("dialog")?.getAttribute("aria-label"),
+    }
+  }
+  const node = (id: string) => `.react-flow__node[data-id="${id}"]`
+
+  test("opens zoomed to the item an address names, selected", async () => {
     // Reproduce by dropping `openFocus` from `opened` in canvas.tsx: the board opens over the
     // canvas. Drop `framed` from the fit options: the view is the whole canvas's.
-    const { default: CanvasBoard } = await import("../src/artifacts/renderers/canvas/canvas")
-    const open = async (focus: string, openFocus = false) => {
-      const view = render(
-        <QueryClientProvider client={client()}>
-          <CanvasBoard
-            canvas={CANVAS}
-            version={version}
-            title="Checkout"
-            mode="light"
-            focus={focus}
-            openFocus={openFocus}
-          />
-        </QueryClientProvider>
-      )
-      await act(async () => {})
-      const opened = {
-        zoomed: view.container.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform,
-        outlined: view.container.querySelector("[data-arrival]")?.getAttribute("data-arrival"),
-        over: view.queryByRole("dialog")?.getAttribute("aria-label"),
-      }
-      return { view, opened }
-    }
-
-    // An id the canvas no longer has opens the whole of it.
-    const whole = await open("gone")
-    expect(whole.opened.outlined).toBeUndefined()
-    expect(whole.opened.over).toBeUndefined()
+    // An id the canvas no longer has opens the whole of it, its address left as it is.
+    const whole = await addressed({ part: "gone", open: false })
+    expect(whole.selected()).toEqual([])
+    expect(whole.over()).toBeUndefined()
+    expect(whole.asked).toEqual([])
     whole.view.unmount()
 
-    const board = await open("pay")
-    expect(board.opened.over).toBeUndefined()
-    expect(board.opened.outlined).toBe("pay")
-    expect(board.opened.zoomed).not.toBe(whole.opened.zoomed)
-    const outline = board.view.container.querySelector("[data-arrival]")
-    if (!outline) throw new Error("Expected the outline.")
-    fireEvent.animationEnd(outline)
-    expect(board.view.container.querySelector("[data-arrival]") === null).toBe(true)
+    const board = await addressed({ part: "pay", open: false })
+    expect(board.over()).toBeUndefined()
+    expect(board.selected()).toEqual(["pay"])
+    expect(board.zoomed()).not.toBe(whole.zoomed())
     board.view.unmount()
 
-    const section = await open("flow")
-    expect(section.opened.over).toBeUndefined()
-    expect(section.opened.outlined).toBe("flow")
+    const section = await addressed({ part: "flow", open: false })
+    expect(section.over()).toBeUndefined()
+    expect(section.selected()).toEqual(["flow"])
     section.view.unmount()
 
-    // Asked to, the board opens over the canvas, zoomed to it behind; a section has no page to.
-    const full = await open("pay", true)
-    expect(full.opened.over).toBe("pay, opened from the canvas")
-    expect(full.opened.outlined).toBeUndefined()
-    expect(full.opened.zoomed).toBe(board.opened.zoomed)
+    // Asked to, the board opens over the canvas; a section has no page to.
+    const full = await addressed({ part: "pay", open: true })
+    expect(full.over()).toBe("pay, opened from the canvas")
     full.view.unmount()
 
-    const sectionFull = await open("flow", true)
-    expect(sectionFull.opened.over).toBeUndefined()
+    const sectionFull = await addressed({ part: "flow", open: true })
+    expect(sectionFull.over()).toBeUndefined()
     sectionFull.view.unmount()
+  })
+
+  test("names in the address what the reader selects and opens, and lets go beside it", async () => {
+    // Reproduce by dropping `onClick` from the canvas's `reading`: nothing is selected. Drop
+    // `onPaneClick`: nothing lets go of it. Drop `select([id])` from `close`: back on the canvas,
+    // Home is no longer selected.
+    const canvas = await addressed({ open: false })
+    await canvas.press(node("home"))
+    expect(canvas.selected()).toEqual(["home"])
+    await canvas.press(node("pay"))
+    expect(canvas.selected()).toEqual(["pay"])
+    await canvas.press(".react-flow__pane")
+    expect(canvas.selected()).toEqual([])
+
+    await canvas.press('button[aria-label="Open Home"]')
+    await canvas.press('[role="dialog"] button')
+    expect(canvas.over()).toBeUndefined()
+    expect(canvas.selected()).toEqual(["home"])
+    await act(async () => {
+      fireEvent.keyDown(canvas.view.getByRole("region"), { key: "Escape" })
+    })
+
+    expect(canvas.asked).toEqual([
+      { part: "home", open: false },
+      { part: "pay", open: false },
+      { open: false },
+      { part: "home", open: true },
+      { part: "home", open: false },
+      { open: false },
+    ])
+    canvas.view.unmount()
+  })
+
+  test("keeps the address's item selected as editing starts, as a press selects it", async () => {
+    // A live canvas is edited a moment after it opens. Reproduce by clearing the selection while
+    // the canvas is read, in useBoardEditing: Pay has no frame to resize it by.
+    const canvas = await addressed({ part: "pay", open: false })
+    await canvas.edit()
+    const chosen = () =>
+      [...canvas.view.container.querySelectorAll(".react-flow__node.selected")].map((each) =>
+        each.getAttribute("data-id")
+      )
+    expect(chosen()).toEqual(["pay"])
+    // Its own frame resizes it, in place of the one a reader sees.
+    expect(canvas.selected()).toEqual([])
+    expect(canvas.view.getByRole("toolbar", { name: "Selection" })).toBeTruthy()
+
+    await canvas.press(node("home"))
+    expect(chosen()).toEqual(["home"])
+    await canvas.press(".react-flow__pane")
+    expect(chosen()).toEqual([])
+    expect(canvas.asked).toEqual([{ part: "home", open: false }, { open: false }])
+    canvas.view.unmount()
+  })
+
+  test("lets go of a board as the reader presses into another's page", async () => {
+    // A page takes its own presses: the window loses the focus to its frame, and hears nothing as
+    // the focus goes on to another's. Reproduce by dropping the interval from canvas.tsx: Home
+    // stays selected.
+    const canvas = await addressed({ part: "home", open: false })
+    const pageOf = (id: string) => {
+      const frame = document.createElement("iframe")
+      canvas.view.container.querySelector(node(id))?.append(frame)
+      return frame
+    }
+    const pages = { home: pageOf("home"), pay: pageOf("pay") }
+    let focused = pages.home
+    Object.defineProperty(document, "activeElement", { configurable: true, get: () => focused })
+    jest.useFakeTimers()
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("blur"))
+        jest.advanceTimersByTime(1_000)
+      })
+      expect(canvas.selected()).toEqual(["home"])
+
+      focused = pages.pay
+      await act(async () => {
+        jest.advanceTimersByTime(1_000)
+      })
+      expect(canvas.selected()).toEqual([])
+    } finally {
+      jest.useRealTimers()
+      Reflect.deleteProperty(document, "activeElement")
+      pages.home.remove()
+      pages.pay.remove()
+      canvas.view.unmount()
+    }
+  })
+
+  test("moves to an address given while it shows, never back to one it asked for", async () => {
+    // Reproduce by dropping `asked` from useCanvasAddress: Home's address, late, takes the reader
+    // back from Pay.
+    const canvas = await addressed({ open: false })
+    const whole = canvas.zoomed()
+    await canvas.go({ part: "pay", open: false })
+    expect(canvas.selected()).toEqual(["pay"])
+    expect(canvas.asked).toEqual([])
+    await canvas.go({ part: "home", open: true })
+    expect(canvas.over()).toBe("Home, opened from the canvas")
+    await canvas.go({ open: false })
+    expect(canvas.over()).toBeUndefined()
+    expect(canvas.selected()).toEqual([])
+    canvas.view.unmount()
+    expect(whole).toBeTruthy()
+
+    const taken: (string | undefined)[] = []
+    const shown: (string | undefined)[] = []
+    const Follows = (props: { readonly address?: string; readonly shown?: string }) => {
+      useCanvasAddress({
+        address: { ...(props.address ? { part: props.address } : {}), open: false },
+        shown: { ...(props.shown ? { part: props.shown } : {}), open: false },
+        onShown: ({ part }) => shown.push(part),
+        onAddress: ({ part }) => taken.push(part),
+      })
+      return null
+    }
+    const late = render(<Follows />)
+    late.rerender(<Follows shown="home" />)
+    late.rerender(<Follows shown="pay" />)
+    late.rerender(<Follows shown="pay" address="home" />)
+    late.rerender(<Follows shown="pay" address="pay" />)
+    expect(shown).toEqual(["home", "pay"])
+    expect(taken).toEqual([])
+    late.rerender(<Follows shown="pay" address="home" />)
+    expect(taken).toEqual(["home"])
+    late.unmount()
   })
 
   test("opens on a tall board with its name clear of the zoom menu", async () => {
