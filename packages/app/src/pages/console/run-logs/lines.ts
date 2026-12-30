@@ -44,7 +44,7 @@ export function groupLines(
   })
 }
 
-export function isSameRun(a: SixbLogLine, b: SixbLogLine): boolean {
+function isSameRun(a: SixbLogLine, b: SixbLogLine): boolean {
   return a.context.run.kind === b.context.run.kind && a.context.run.id === b.context.run.id
 }
 
@@ -90,7 +90,7 @@ export function lineFields({ fields }: SixbLogLine): Readonly<Record<string, unk
   return rest
 }
 
-export interface LineError {
+interface LineError {
   readonly name?: string
   /** The code of a failed run's error. */
   readonly code?: string
@@ -128,7 +128,7 @@ function errorOf(fields: SixbLogLine["fields"]): Record<string, unknown> | undef
     : undefined
 }
 
-export interface StackFrame {
+interface StackFrame {
   /** Absent for a call outside any function. */
   readonly call?: string
   /** Its last folders and line: `mercury/src/client.ts:64`. */
@@ -138,7 +138,7 @@ export interface StackFrame {
 
 const FRAME = /^\s*at (?:(.+?) \()?(.+?):(\d+)(?::\d+)?\)?$/
 
-export function stackFrames(stack: string): readonly StackFrame[] {
+function stackFrames(stack: string): readonly StackFrame[] {
   return stack.split("\n").flatMap((line) => {
     const [, call, path, number] = FRAME.exec(line) ?? []
     if (!path) return []
@@ -157,7 +157,7 @@ export function lineId({ context: { run }, cursor }: SixbLogLine): string {
   return `${run.kind}:${run.id}:${cursor}`
 }
 
-export interface LineAddress {
+interface LineAddress {
   readonly kind: string
   readonly runId: string
   readonly cursor: string
