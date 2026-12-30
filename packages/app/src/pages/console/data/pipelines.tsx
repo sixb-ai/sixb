@@ -1,3 +1,4 @@
+import type { ListPipelinesResponse } from "@sixb/client"
 import {
   getDatasetOptions,
   getPipelineOptions,
@@ -47,13 +48,16 @@ import {
   useRunStatusLabels,
 } from "../../section-ui"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
 import { useRunDay } from "../definitions/run-day"
 import { useRunFigures } from "../definitions/run-figures"
 import { MetaSkeleton, PillSkeleton, SkeletonBlock } from "../skeletons"
 import { datasetGridColumns } from "./datasets"
 import { useDatasetLiveUpdates, usePipelineLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
-import { ScheduleMeta } from "./shared"
+import { scheduleFacts, ScheduleMeta } from "./shared"
+import { WhereItSits } from "./source-strip"
 
 /** Console › Pipelines: what turns datasets into new ones, and how its day went. */
 export function ConsolePipelinesPage() {
@@ -66,7 +70,6 @@ export function ConsolePipelinesPage() {
     id,
     folder,
     keywords: graph.nodes.flatMap(({ step }) => [step.id, step.output.id]),
-    href: pipelineHref(id),
     ...figures.of(id, latestRun),
   }))
 
@@ -84,7 +87,86 @@ export function ConsolePipelinesPage() {
         title: messages.pipelines.emptyTitle,
         description: messages.pipelines.emptyDescription,
       }}
+      panel={(id) => <PipelinePanel pipeline={data?.find((pipeline) => pipeline.id === id)} />}
     />
+  )
+}
+
+function PipelinePanel({
+  pipeline,
+}: {
+  readonly pipeline: ListPipelinesResponse[number] | undefined
+}) {
+  const messages = useDataMessages()
+  const { open } = useDefinitionMessages()
+  const pipelineId = pipeline?.id ?? ""
+  const runs = useQuery({
+    ...listPipelineRunsOptions({ query: { pipelineId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: pipeline !== undefined,
+    retry: false,
+    refetchInterval: pollRuns,
+  })
+  if (!pipeline) return null
+
+  return (
+    <DefinitionPanel
+      open={{ label: open.pipeline, href: pipelineHref(pipelineId) }}
+      action={<RunPipelineButton key={pipelineId} pipeline={pipeline} variant="outline" />}
+      facts={[
+        ...scheduleFacts(pipeline.triggers, messages),
+        {
+          label: messages.pipelines.steps,
+          value: pipeline.graph.nodes.map(({ step }) => step.id).join(", "),
+        },
+      ]}
+      runs={runs}
+      runHref={(runId) => pipelineHref(pipelineId, runId)}
+      logs="pipeline"
+    >
+      <WhereItSits kind="pipeline" id={pipelineId} inPanel />
+    </DefinitionPanel>
+  )
+}
+
+/** Starts a pipeline, and shows it at work until its run ends. */
+export function RunPipelineButton({
+  pipeline: { id: pipelineId, latestRun },
+  variant,
+  onStarted,
+}: {
+  readonly pipeline: Pick<ListPipelinesResponse[number], "id" | "latestRun">
+  readonly variant?: "default" | "outline"
+  readonly onStarted?: (runId: string) => void
+}) {
+  const messages = useDataMessages().pipelines
+  const statusLabels = useRunStatusLabels()
+  const queryClient = useQueryClient()
+  const request = useMutation({
+    ...requestPipelineRunMutation(),
+    onSuccess: async (data) => {
+      notify.success(messages.started)
+      onStarted?.(data.runId)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getPipelineQueryKey({ path: { pipelineId } }) }),
+        queryClient.invalidateQueries({ queryKey: listPipelinesQueryKey() }),
+        queryClient.invalidateQueries({ queryKey: listPipelineRunsQueryKey() }),
+      ])
+    },
+    onError: (error) => notify.error(apiErrorMessage(error, messages.requestFailed)),
+  })
+  const running = latestRun?.status === "queued" || latestRun?.status === "running"
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      disabled={request.isPending || running}
+      onClick={() => request.mutate({ path: { pipelineId } })}
+    >
+      {request.isPending || running ? <Loader2 className="animate-spin" /> : <Play />}
+      {request.isPending ? messages.starting : running ? statusLabels.running : messages.runNow}
+    </Button>
   )
 }
 
@@ -104,9 +186,7 @@ export function ConsolePipelinePage() {
 }
 
 function PipelineDetail({ pipelineId }: { readonly pipelineId: string }) {
-  const statusLabels = useRunStatusLabels()
   const messages = useDataMessages()
-  const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedRunParam = searchParams.get("run")
   const [runsOpen, setRunsOpen] = useState(selectedRunParam !== null)
@@ -140,21 +220,6 @@ function PipelineDetail({ pipelineId }: { readonly pipelineId: string }) {
       },
       { replace: true }
     )
-
-  const request = useMutation({
-    ...requestPipelineRunMutation(),
-    onSuccess: async (data) => {
-      notify.success(messages.pipelines.started)
-      setRunsOpen(true)
-      selectRun(data.runId)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: getPipelineQueryKey({ path: { pipelineId } }) }),
-        queryClient.invalidateQueries({ queryKey: listPipelinesQueryKey() }),
-        queryClient.invalidateQueries({ queryKey: listPipelineRunsQueryKey() }),
-      ])
-    },
-    onError: (error) => notify.error(apiErrorMessage(error, messages.pipelines.requestFailed)),
-  })
 
   const back = folderBack(
     { href: "/console/pipelines", label: messages.pipelines.title },
@@ -199,8 +264,6 @@ function PipelineDetail({ pipelineId }: { readonly pipelineId: string }) {
     )
   }
 
-  const running = latestRun?.status === "queued" || latestRun?.status === "running"
-
   return (
     <SectionWorkspace section="console" page="pipelines">
       <WorkspaceHeader
@@ -236,19 +299,13 @@ function PipelineDetail({ pipelineId }: { readonly pipelineId: string }) {
               <History />
               <span className="hidden sm:inline">{messages.common.runs}</span>
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={request.isPending || running}
-              onClick={() => request.mutate({ path: { pipelineId } })}
-            >
-              {request.isPending || running ? <Loader2 className="animate-spin" /> : <Play />}
-              {request.isPending
-                ? messages.pipelines.starting
-                : running
-                  ? statusLabels.running
-                  : messages.pipelines.runNow}
-            </Button>
+            <RunPipelineButton
+              pipeline={pipeline}
+              onStarted={(runId) => {
+                setRunsOpen(true)
+                selectRun(runId)
+              }}
+            />
           </>
         }
       />

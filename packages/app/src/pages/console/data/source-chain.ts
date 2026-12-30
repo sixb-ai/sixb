@@ -38,14 +38,31 @@ export interface ChainStep {
   readonly others: number
 }
 
-/** The whole way through one sync, dataset or projection. */
+/** The whole way through one sync, dataset, pipeline or projection. */
 export function chainThrough(
   flow: DataFlow,
-  kind: "sync" | "dataset" | "projection",
+  kind: "sync" | "dataset" | "pipeline" | "projection",
   id: string
 ): readonly ChainStep[] {
   if (kind === "dataset") {
     return once([...above(flow, id, new Set()), ...below(flow, id, new Set())])
+  }
+
+  if (kind === "pipeline") {
+    const pipeline = flow.pipelines.find((candidate) => candidate.id === id)
+    if (!pipeline) return []
+    const steps = stepsOf(pipeline)
+    const results = [...new Set(steps.map(({ output }) => output.id))].filter(
+      (output) => !steps.some(({ inputs }) => inputs.some(({ dataset }) => dataset.id === output))
+    )
+    // What something reads says more than what nothing does.
+    const result =
+      results.find((output) => below(flow, output, new Set()).length > 0) ??
+      results[0] ??
+      steps.at(-1)?.output.id
+    return result === undefined
+      ? [step("pipeline", id, { run: pipeline.latestRun })]
+      : once([...above(flow, result, new Set()), ...below(flow, result, new Set())])
   }
 
   if (kind === "sync") {

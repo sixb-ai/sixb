@@ -150,6 +150,7 @@ function renderActions(options: { readonly branch?: string; readonly simulates?:
 
 async function openForm(view: ReturnType<typeof render>) {
   fireEvent.click(await view.findByTitle("sendInvoice"))
+  fireEvent.click(await view.findByRole("button", { name: "Request" }))
   return within(await view.findByRole("dialog"))
 }
 

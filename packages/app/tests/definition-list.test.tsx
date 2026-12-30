@@ -1,14 +1,15 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { getAuthSessionQueryKey } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render } from "@testing-library/react"
+import { cleanup, fireEvent, render, within } from "@testing-library/react"
 import { RefreshCw } from "lucide-react"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter, useLocation } from "react-router-dom"
 import { SectionsProvider } from "../src/pages"
 import {
   type DefinitionItem,
   DefinitionList,
 } from "../src/pages/console/definitions/definition-list"
+import { DefinitionPanel } from "../src/pages/console/definitions/definition-panel"
 import type { DefinitionDay, RunDay } from "../src/pages/console/definitions/run-day"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
@@ -48,7 +49,6 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 const item = (id: string, folder: string, more: Partial<DefinitionItem> = {}): DefinitionItem => ({
   id,
   folder,
-  href: `/console/syncs/${id}`,
   failing: false,
   lastRanAt: ago(30),
   figures: ["120", "4s"],
@@ -86,6 +86,22 @@ const day: RunDay = {
   ),
 }
 
+const runs = [
+  {
+    id: "run_2",
+    status: "failed",
+    startedAt: ago(5),
+    finishedAt: ago(5),
+    error: { code: "sync.execution_failed", message: "GitHub answered 401" },
+  },
+  { id: "run_1", status: "succeeded", startedAt: ago(200), finishedAt: ago(199) },
+]
+
+function Address() {
+  const { pathname, search } = useLocation()
+  return <output>{pathname + search}</output>
+}
+
 /** Each test lists a page of its own: closed folders are remembered by page. */
 function renderList(page: string, path = "/console/syncs") {
   const queryClient = new QueryClient({
@@ -97,6 +113,7 @@ function renderList(page: string, path = "/console/syncs") {
     <QueryClientProvider client={queryClient}>
       <SectionsProvider>
         <MemoryRouter initialEntries={[path]}>
+          <Address />
           <DefinitionList
             page={page}
             kind="sync"
@@ -106,6 +123,13 @@ function renderList(page: string, path = "/console/syncs") {
             error={null}
             day={day}
             empty={{ icon: RefreshCw, title: "No syncs", description: "" }}
+            panel={(id) => (
+              <DefinitionPanel
+                open={{ label: "Open sync", href: `/console/syncs/${id}` }}
+                facts={[{ label: "Mode", value: "Snapshot" }]}
+                runs={{ data: { runs }, error: null }}
+              />
+            )}
           />
         </MemoryRouter>
       </SectionsProvider>
@@ -165,4 +189,46 @@ test("a search and a filter look inside closed folders", () => {
 
   type("invoices")
   expect(view.getByText("Nothing matches")).toBeDefined()
+})
+
+test("a row opens its panel, the arrow keys go to its neighbours, and Escape closes it", () => {
+  const view = renderList("workflows", "/console/syncs?show=all")
+  const address = () => view.container.querySelector("output")?.textContent
+  const press = (key: string) => fireEvent.keyDown(document.body, { key })
+
+  fireEvent.click(view.getByTitle("sync-github-commits"))
+  const panel = within(view.getByRole("complementary", { name: "Commits" }))
+  expect(panel.getByText("GitHub answered 401")).toBeDefined()
+  expect(panel.getByText(/^4 runs in a row, since/)).toBeDefined()
+  expect(panel.getByText("Last success")).toBeDefined()
+  expect(panel.getByRole("link", { name: "Open sync" }).getAttribute("href")).toBe(
+    "/console/syncs/sync-github-commits"
+  )
+
+  press("ArrowDown")
+  expect(view.getByRole("complementary", { name: "Labels" })).toBeDefined()
+  press("ArrowDown")
+  press("ArrowUp")
+  expect(address()).toBe("/console/syncs?show=all&open=sync-github-labels")
+  // Typing in the list is not moving through it.
+  fireEvent.keyDown(view.getByLabelText("Find in Syncs"), { key: "ArrowDown" })
+  expect(address()).toEndWith("open=sync-github-labels")
+
+  press("Escape")
+  expect(view.queryByRole("complementary") === null).toBe(true)
+  // Back at the list it was opened from, not at the row looked at before.
+  expect(address()).toBe("/console/syncs?show=all")
+})
+
+test("an address that opens a row opens the folder it is in", () => {
+  const view = renderList("actions")
+  fireEvent.click(view.getByRole("button", { name: /^github/ }))
+  view.unmount()
+
+  const opened = renderList("actions", "/console/syncs?open=sync-github-labels")
+  const row = opened.container.querySelector("a[data-definition][aria-current]")
+  expect(row?.getAttribute("title")).toBe("sync-github-labels")
+
+  fireEvent.click(opened.getByRole("button", { name: "Close the panel" }))
+  expect(opened.queryByRole("complementary") === null).toBe(true)
 })

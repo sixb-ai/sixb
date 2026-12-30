@@ -1,5 +1,6 @@
 import { ActionRunFailedError, type ListActionsResponse } from "@sixb/client"
 import {
+  listActionRunsOptions,
   listActionsOptions,
   listObjectsInfiniteOptions,
   useActionRunMutation,
@@ -29,13 +30,15 @@ import {
 } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
-import { AlertCircle, Loader2, SquareActivity } from "lucide-react"
+import { AlertCircle, Loader2, Play, SquareActivity } from "lucide-react"
 import { type SyntheticEvent, useCallback, useMemo, useRef, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useSectionOpen } from "../../../sections/sections"
 import { actionRunHref } from "../../routes"
 import { notify, SectionPage } from "../../section-page"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
 import { useRunDay } from "../definitions/run-day"
 import { useRunFigures } from "../definitions/run-figures"
 import { ACTION_RUNS_HREF, ActionRuns } from "./action-runs"
@@ -105,16 +108,10 @@ function ActionList() {
   const figures = useRunFigures(day)
   const { data, error } = useQuery({ ...listActionsOptions(), retry: false })
 
-  const requestHref = (id: string) => {
-    const next = new URLSearchParams(params)
-    next.set(REQUEST_PARAM, id)
-    return `?${next}`
-  }
   const items = data?.map(({ id, folder, description, objectTypeId }): DefinitionItem => ({
     id,
     folder,
     keywords: [humanizeIdentifier(id), description ?? "", objectTypeId ?? "global"],
-    href: requestHref(id),
     ...figures.of(id, day.byId.get(id)?.latest ?? null),
     // Only its day is known, not whether it ran before.
     never: "",
@@ -140,6 +137,7 @@ function ActionList() {
         title: "No actions registered",
         description: "Define actions to request changes to the project's objects.",
       }}
+      panel={(id) => <ActionPanel action={data?.find((action) => action.id === id)} />}
     >
       {shown.current ? (
         <ActionRequestDialog
@@ -158,6 +156,50 @@ function ActionList() {
         />
       ) : null}
     </DefinitionList>
+  )
+}
+
+function ActionPanel({ action }: { action: ActionCatalogItem | undefined }) {
+  const [, setParams] = useSearchParams()
+  const location = useLocation()
+  const messages = useDefinitionMessages()
+  const actionId = action?.id ?? ""
+  const runs = useQuery({
+    ...listActionRunsOptions({ query: { actionId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: action !== undefined,
+    retry: false,
+    refetchInterval: pollRuns,
+  })
+  if (!action) return null
+
+  const request = () =>
+    setParams(
+      (current) => {
+        current.set(REQUEST_PARAM, action.id)
+        return current
+      },
+      { replace: true, state: location.state }
+    )
+  return (
+    <DefinitionPanel
+      open={{
+        label: messages.allRuns,
+        href: `${ACTION_RUNS_HREF}&action=${encodeURIComponent(action.id)}`,
+      }}
+      action={
+        <Button type="button" variant="outline" size="sm" onClick={request}>
+          <Play />
+          Request
+        </Button>
+      }
+      facts={[
+        ...(action.description ? [{ label: "Description", value: action.description }] : []),
+        { label: "Object type", value: action.objectTypeId ?? "None" },
+      ]}
+      runs={runs}
+      runHref={actionRunHref}
+      logs="action"
+    />
   )
 }
 

@@ -94,7 +94,7 @@ describe("where data comes from and goes", () => {
     expect(chainToObjectType(flow, "Person")).toEqual({ steps: [], moreProjections: 0 })
   })
 
-  test("reads the same from a sync, a dataset and a projection", () => {
+  test("reads the same from a sync, a dataset, a pipeline and a projection", () => {
     const rest = "projection deals (never) > objectType Deal"
 
     expect(line(chainThrough(flow, "sync", "crm.deals"))).toBe(
@@ -102,6 +102,9 @@ describe("where data comes from and goes", () => {
     )
     expect(line(chainThrough(flow, "dataset", "raw.deals"))).toBe(
       `${whole} > pipeline clean-deals > dataset clean.deals +1 > ${rest}`
+    )
+    expect(line(chainThrough(flow, "pipeline", "clean-deals"))).toBe(
+      `${whole} +1 > pipeline clean-deals > dataset clean.deals > ${rest}`
     )
     expect(line(chainThrough(flow, "projection", "deals"))).toBe(
       `${whole} +1 > pipeline clean-deals > dataset clean.deals > ${rest}`

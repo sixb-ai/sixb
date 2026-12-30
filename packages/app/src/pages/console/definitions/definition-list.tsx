@@ -4,6 +4,8 @@
  *
  * On a narrow page a name sits over its day, and a folder shows what is failing or running, then how
  * many more it holds.
+ *
+ * A row opens its panel beside the list, and the arrow keys then go from row to row.
  */
 import { Button, Input } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
@@ -12,7 +14,8 @@ import { ChevronDown, Folder, type LucideIcon } from "lucide-react"
 import {
   createContext,
   type ReactNode,
-  use,
+  useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,10 +23,10 @@ import {
   useRef,
   useState,
 } from "react"
-import { Link, useSearchParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
+import { isKeyTaken } from "../../../shell/console-panel"
 import { SectionPage } from "../../section-page"
 import {
-  formatDuration,
   PageTabs,
   Panel,
   PanelEmpty,
@@ -33,7 +36,9 @@ import {
   Warning,
 } from "../../section-ui"
 import { LateEvents } from "../late-events"
+import { age, Elapsed, formatSpan, useNow } from "./clock"
 import { DayAxis, DayLines, DayTimeline } from "./day-timeline"
+import { OpenDefinitionContext } from "./definition-panel"
 import { useDefinitionMessages } from "./messages"
 import {
   DAY_MS,
@@ -43,14 +48,13 @@ import {
   mergeMarks,
   type RunDay,
 } from "./run-day"
-import { definitionTree, folderPath, type TreeFolder, type TreeRow } from "./tree"
+import { definitionTree, folderPath, shortName, type TreeFolder, type TreeRow } from "./tree"
 
 export interface DefinitionItem {
   readonly id: string
   readonly folder?: string
   /** What else a search finds it by, such as what it reads and fills. */
   readonly keywords?: readonly string[]
-  readonly href: string
   /** A mark for where it comes from, such as a connector's, and what to compare it by. */
   readonly icon?: { readonly key: string; readonly mark: ReactNode }
   /** Its latest run failed, however long ago. */
@@ -89,6 +93,8 @@ export interface DefinitionListProps {
   readonly views?: ReactNode
   /** Where every run of this kind is listed. */
   readonly runsHref?: string
+  /** A definition's `DefinitionPanel`, for the row that is open. */
+  readonly panel: (id: string) => ReactNode
   /** What the page shows under the list, whether or not the list has anything. */
   readonly children?: ReactNode
 }
@@ -102,6 +108,14 @@ interface Entry extends DefinitionItem {
 
 const NOW_EVERY_MS = 30_000
 
+/** The row whose panel is open, in the address. */
+const OPEN_PARAM = "open"
+
+/** Marks an address its list went to, so closing the panel is a step back. */
+interface ListState {
+  readonly fromList?: boolean
+}
+
 export function DefinitionList({
   page,
   kind,
@@ -113,6 +127,7 @@ export function DefinitionList({
   empty,
   views,
   runsHref,
+  panel,
   children,
 }: DefinitionListProps) {
   const messages = useDefinitionMessages()
@@ -133,6 +148,10 @@ export function DefinitionList({
       }) ?? [],
     [items, day, now]
   )
+  const opened = entries.find((entry) => entry.id === params.get(OPEN_PARAM))
+  const close = useClosePanel()
+  useRowKeys(opened !== undefined)
+
   const running = entries.filter((entry) => entry.state.active)
   const failing = entries.filter((entry) => entry.state.failing)
   const shown = { all: entries, running, failing }[show].filter((entry) =>
@@ -219,6 +238,7 @@ export function DefinitionList({
             kind={kind}
             columns={columns}
             entries={shown}
+            opened={opened}
             now={now}
             behindMs={day.behindMs}
             settled={views !== undefined}
@@ -227,14 +247,64 @@ export function DefinitionList({
         )}
         {children}
       </div>
+      {opened ? (
+        <OpenDefinitionContext.Provider
+          value={{ ...opened, name: shortName(opened, kind), now, behindMs: day.behindMs, close }}
+        >
+          {panel(opened.id)}
+        </OpenDefinitionContext.Provider>
+      ) : null}
     </SectionPage>
   )
 }
+
+/** Back to the list alone: a step back when a row of it opened the panel. */
+function useClosePanel(): () => void {
+  const navigate = useNavigate()
+  const location = useLocation()
+  return useCallback(() => {
+    if ((location.state as ListState | null)?.fromList) {
+      navigate(-1)
+      return
+    }
+    const params = new URLSearchParams(location.search)
+    params.delete(OPEN_PARAM)
+    navigate({ search: params.toString() }, { replace: true })
+  }, [navigate, location])
+}
+
+const ROW_SELECTOR = "a[data-definition]"
+
+/** With a panel open, up and down open the row before and after it. */
+function useRowKeys(open: boolean) {
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
+      const target = event.target instanceof Element ? event.target : null
+      if (step === 0 || isKeyTaken(event) || target?.closest("aside, [role=tab]")) return
+
+      const rows = Array.from(document.querySelectorAll<HTMLElement>(ROW_SELECTOR))
+      const at = rows.findIndex((row) => row.hasAttribute("aria-current"))
+      const next = at === -1 ? undefined : rows[at + step]
+      event.preventDefault()
+      next?.focus()
+      next?.click()
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [open])
+}
+
+/** How much a list has room for: a name over its day, one figure beside it, or both. */
+type Layout = "narrow" | "medium" | "wide"
 
 interface TreeContext {
   readonly now: number
   readonly behindMs: number
   readonly narrow: boolean
+  readonly layout: Layout
+  readonly openId: string | undefined
   /** Rows keep their figures whatever their day was. */
   readonly settled: boolean
   /** Whether a folder shows what it holds; undefined until the reader says. */
@@ -245,7 +315,7 @@ interface TreeContext {
 const TreeContext = createContext<TreeContext | null>(null)
 
 function useTree(): TreeContext {
-  const tree = use(TreeContext)
+  const tree = useContext(TreeContext)
   if (!tree) throw new Error("[SixbApp] A definition's row belongs in a DefinitionList.")
   return tree
 }
@@ -253,14 +323,16 @@ function useTree(): TreeContext {
 /** The folders someone opened or closed, by page and path, until they reload the app. */
 const foldedFolders = new Map<string, boolean>()
 
-/** Under this width a name goes over its day. */
-const NARROW_WIDTH = 640
+/** Under these widths a name goes over its day, and a row has one figure. */
+const NARROW_WIDTH = 480
+const MEDIUM_WIDTH = 640
 
 function Tree({
   page,
   kind,
   columns,
   entries,
+  opened,
   now,
   behindMs,
   settled,
@@ -270,6 +342,7 @@ function Tree({
   readonly kind: string
   readonly columns: readonly [string, string]
   readonly entries: readonly Entry[]
+  readonly opened: Entry | undefined
   readonly now: number
   readonly behindMs: number
   readonly settled: boolean
@@ -278,7 +351,8 @@ function Tree({
 }) {
   const requested = useSearchParams()[0].get("folder")
   const ref = useRef<HTMLDivElement>(null)
-  const narrow = useNarrow(ref)
+  const layout = useLayout(ref)
+  const narrow = layout === "narrow"
   const [, setFolds] = useState(0)
   const tree = useMemo(() => definitionTree(entries, kind), [entries, kind])
 
@@ -298,10 +372,32 @@ function Tree({
       ?.scrollIntoView({ block: "center" })
   }, [requested, page])
 
+  // An address can open a row of a folder that is closed, or one further down.
+  const openId = opened?.id
+  const openFolder = opened?.folder
+  useLayoutEffect(() => {
+    if (openId === undefined) return
+    const show = () => {
+      const row = ref.current?.querySelector(`${ROW_SELECTOR}[aria-current]`)
+      row?.scrollIntoView({ block: "nearest" })
+      return row != null
+    }
+    if (show() || !openFolder) return
+    const folders = openFolder.split("/")
+    folders.forEach((_, depth) => {
+      foldedFolders.set(`${page}:${folders.slice(0, depth + 1).join("/")}`, false)
+    })
+    setFolds((count) => count + 1)
+    const frame = requestAnimationFrame(show)
+    return () => cancelAnimationFrame(frame)
+  }, [openId, openFolder, page])
+
   const context: TreeContext = {
     now,
     behindMs,
     narrow,
+    layout,
+    openId,
     settled,
     folded: (path) => (narrowed ? false : foldedFolders.get(`${page}:${path}`)),
     fold: (path, folded) => {
@@ -313,8 +409,8 @@ function Tree({
   return (
     // Out by a row's padding, so names start under the title.
     <div ref={ref} className="-mx-2">
-      <DayFrame now={now} columns={columns} narrow={narrow}>
-        <TreeContext value={context}>
+      <DayFrame now={now} columns={columns} layout={layout}>
+        <TreeContext.Provider value={context}>
           <ul className="flex flex-col gap-3">
             {tree.folders.map((folder) => (
               <FolderItem key={folder.path} folder={folder} depth={0} />
@@ -329,17 +425,20 @@ function Tree({
               </li>
             ) : null}
           </ul>
-        </TreeContext>
+        </TreeContext.Provider>
       </DayFrame>
     </div>
   )
 }
 
 const rowClass = "grid items-center rounded-lg px-2 text-[0.8125rem]"
-/** Name, day and two figures, on one line. */
-const wideClass = "grid-cols-[minmax(180px,290px)_minmax(0,1fr)_62px_74px] gap-x-5"
-/** Name and one figure, over the day. */
-const narrowClass = "grid-cols-[minmax(0,1fr)_auto] gap-x-3"
+const layoutClass: Record<Layout, string> = {
+  /** Name, day and two figures, on one line. */
+  wide: "grid-cols-[minmax(180px,290px)_minmax(0,1fr)_62px_74px] gap-x-5",
+  medium: "grid-cols-[minmax(150px,200px)_minmax(0,1fr)_84px] gap-x-4",
+  /** Name and one figure, over the day. */
+  narrow: "grid-cols-[minmax(0,1fr)_auto] gap-x-3",
+}
 const narrowDayClass = "col-span-2 rounded-[3px] bg-muted"
 const figureClass = "text-right whitespace-nowrap tabular-nums text-muted-foreground"
 
@@ -350,17 +449,18 @@ const figureClass = "text-right whitespace-nowrap tabular-nums text-muted-foregr
 function DayFrame({
   now,
   columns,
-  narrow,
+  layout,
   children,
 }: {
   readonly now: number
   readonly columns: readonly [string, string]
-  readonly narrow: boolean
+  readonly layout: Layout
   readonly children: ReactNode
 }) {
   const dayRef = useRef<HTMLSpanElement>(null)
   const [at, setAt] = useState<number>()
-  const layout = cn("grid px-2", narrow ? "grid-cols-1" : wideClass)
+  const narrow = layout === "narrow"
+  const gridClass = cn("grid px-2", narrow ? "grid-cols-1" : layoutClass[layout])
 
   return (
     <div
@@ -375,7 +475,7 @@ function DayFrame({
     >
       <div
         className={cn(
-          layout,
+          gridClass,
           "sticky top-0 z-10 h-8 items-center bg-background text-xs text-muted-foreground"
         )}
       >
@@ -383,7 +483,7 @@ function DayFrame({
         <DayAxis now={now} dayRef={dayRef} at={at} />
         {narrow
           ? null
-          : columns.map((column) => (
+          : columns.slice(layout === "medium" ? 1 : 0).map((column) => (
               <span key={column} className="text-right">
                 {column}
               </span>
@@ -392,7 +492,7 @@ function DayFrame({
       {narrow ? null : (
         <div
           aria-hidden
-          className={cn(layout, "pointer-events-none absolute inset-x-0 top-8 bottom-0")}
+          className={cn(gridClass, "pointer-events-none absolute inset-x-0 top-8 bottom-0")}
         >
           <span />
           <DayLines now={now} at={at} />
@@ -410,7 +510,7 @@ function FolderItem({
   readonly folder: TreeFolder<Entry>
   readonly depth: number
 }) {
-  const { narrow, folded, fold } = useTree()
+  const { narrow, layout, folded, fold } = useTree()
   const id = useId()
   const choice = folded(folder.path)
   if (narrow && choice !== false) return <FolderBrief folder={folder} />
@@ -426,7 +526,7 @@ function FolderItem({
         onClick={() => fold(folder.path, open)}
         className={cn(
           rowClass,
-          narrow ? narrowClass : wideClass,
+          layoutClass[layout],
           "w-full text-left outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
         )}
       >
@@ -482,7 +582,7 @@ function FolderBrief({ folder }: { readonly folder: TreeFolder<Entry> }) {
         data-folder={folder.path}
         aria-expanded={false}
         onClick={openAll}
-        className={cn(rowClass, narrowClass, "w-full text-left")}
+        className={cn(rowClass, layoutClass.narrow, "w-full text-left")}
       >
         <FolderName folder={folder} depth={0} open={false} />
       </button>
@@ -503,7 +603,7 @@ function FolderBrief({ folder }: { readonly folder: TreeFolder<Entry> }) {
           aria-label={eventful.length > 0 ? undefined : messages.items(quiet.length)}
           className={cn(
             rowClass,
-            narrowClass,
+            layoutClass.narrow,
             "w-full gap-y-1 pt-1.5 pb-2 text-left text-muted-foreground"
           )}
         >
@@ -575,7 +675,7 @@ function FolderName({
 /** A closed folder's runs on one line, with how many of what it holds need a look. */
 function FolderDay({ folder }: { readonly folder: TreeFolder<Entry> }) {
   const messages = useDefinitionMessages()
-  const { now } = useTree()
+  const { now, layout } = useTree()
   const failing = folder.all.filter((row) => row.item.state.failing).length
   const active = folder.all.filter((row) => row.item.state.active)
   return (
@@ -588,7 +688,7 @@ function FolderDay({ folder }: { readonly folder: TreeFolder<Entry> }) {
       <span
         className={cn(
           figureClass,
-          "col-span-2",
+          layout === "wide" && "col-span-2",
           failing > 0 && "font-medium text-red-600 dark:text-red-400"
         )}
       >
@@ -611,18 +711,33 @@ function DefinitionRow({
   readonly depth: number
   readonly within?: string
 }) {
-  const { now, narrow } = useTree()
+  const { now, narrow, layout, openId } = useTree()
+  const [params] = useSearchParams()
+  const location = useLocation()
   const iconed = depth === 0 && item.icon !== undefined
   const dot = <StateDot state={item.state} />
+  const open = item.id === openId
+  const target = new URLSearchParams(params)
+  target.set(OPEN_PARAM, item.id)
+  // The way back from a panel is the list, however many rows were looked at.
+  const state: ListState = openId === undefined ? { fromList: true } : location.state
   return (
     <li>
       <Link
-        to={item.href}
+        to={{ search: target.toString() }}
+        replace={openId !== undefined}
+        state={state}
+        data-definition
+        aria-current={open || undefined}
         title={item.id}
         className={cn(
           rowClass,
-          narrow ? [narrowClass, "gap-y-1 pt-1.5 pb-2"] : wideClass,
-          "outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
+          layoutClass[layout],
+          narrow && "gap-y-1 pt-1.5 pb-2",
+          "scroll-mt-10 scroll-mb-4 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          open
+            ? "relative bg-card shadow-[0_0_0_1px_var(--border),0_1px_3px_0_rgb(0_0_0/0.06)]"
+            : "hover:bg-foreground/[0.04]"
         )}
       >
         <span
@@ -679,7 +794,13 @@ function StateDot({ state }: { readonly state: DefinitionState }) {
   // Ringed by the page, so a folder's line does not run into it.
   if (!tone) return null
   const dot = (
-    <i aria-hidden className={cn("block size-[7px] rounded-full ring-3 ring-background", tone)} />
+    <i
+      aria-hidden
+      className={cn(
+        "block size-[7px] rounded-full ring-3 ring-background in-[[aria-current]]:ring-card",
+        tone
+      )}
+    />
   )
   return settled ? (
     <>
@@ -696,13 +817,13 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
   const messages = useDefinitionMessages()
   const statusLabels = useRunStatusLabels()
   const locale = useLocale()
-  const { now, behindMs, settled } = useTree()
+  const { now, behindMs, layout, settled } = useTree()
   const { failing, active } = item.state
-  const both = cn(figureClass, narrow ? "text-sm" : "col-span-2")
+  const both = cn(figureClass, narrow ? "text-sm" : layout === "wide" ? "col-span-2" : "truncate")
   const [first, second] = item.figures
   const figures = (
     <>
-      {narrow ? null : <span className={figureClass}>{first}</span>}
+      {layout === "wide" ? <span className={figureClass}>{first}</span> : null}
       <span className={cn(figureClass, narrow && "text-sm")}>
         {narrow ? (item.brief ?? second) : second}
       </span>
@@ -712,7 +833,7 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
   if (settled) return figures
   if (failing) {
     return (
-      <span className={cn(both, "font-medium text-red-600 dark:text-red-400")}>
+      <span title={item.problem} className={cn(both, "font-medium text-red-600 dark:text-red-400")}>
         {item.problem ??
           (failing.since
             ? messages.failingFor(age(now - failing.since.getTime(), locale))
@@ -725,9 +846,7 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
     return (
       <span
         title={
-          active.late && usualMs !== undefined
-            ? messages.usually(formatDuration(iso(0), iso(usualMs)))
-            : undefined
+          active.late && usualMs !== undefined ? messages.usually(formatSpan(usualMs)) : undefined
         }
         className={cn(
           both,
@@ -763,12 +882,6 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
   return figures
 }
 
-/** How long a run has been going, counting. */
-function Elapsed({ since, behindMs }: { readonly since: Date; readonly behindMs: number }) {
-  const now = useNow(1000) + behindMs
-  return <>{formatDuration(since.toISOString(), iso(Math.max(now, since.getTime())))}</>
-}
-
 /** The list while it loads: folders of names, with nothing on their day yet. */
 function ListSkeleton() {
   return (
@@ -794,42 +907,22 @@ function isWithin(folder: string, ancestor: string): boolean {
   return folder === ancestor || folder.startsWith(`${ancestor}/`)
 }
 
-function useNarrow(ref: { readonly current: HTMLElement | null }): boolean {
-  const [narrow, setNarrow] = useState(false)
+function useLayout(ref: { readonly current: HTMLElement | null }): Layout {
+  const [layout, setLayout] = useState<Layout>("wide")
   useLayoutEffect(() => {
     const element = ref.current
     if (!element) return
-    const measure = () => setNarrow(element.clientWidth > 0 && element.clientWidth < NARROW_WIDTH)
+    const measure = () => {
+      const width = element.clientWidth
+      // Not laid out yet, or never, as in a test.
+      if (width === 0) return
+      setLayout(width < NARROW_WIDTH ? "narrow" : width < MEDIUM_WIDTH ? "medium" : "wide")
+    }
     measure()
     if (typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
   }, [ref])
-  return narrow
-}
-
-function useNow(everyMs: number): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), everyMs)
-    return () => clearInterval(timer)
-  }, [everyMs])
-  return now
-}
-
-/** The largest unit alone: "7h", "3d". */
-function age(ms: number, locale: string): string {
-  const minutes = Math.max(1, Math.floor(ms / 60_000))
-  const [value, unit] =
-    minutes < 60
-      ? [minutes, "minute"]
-      : minutes < 60 * 24
-        ? [Math.floor(minutes / 60), "hour"]
-        : [Math.floor(minutes / (60 * 24)), "day"]
-  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(value)
-}
-
-function iso(time: number): string {
-  return new Date(time).toISOString()
+  return layout
 }

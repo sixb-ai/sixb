@@ -23,6 +23,21 @@ export const en = {
   more: (count: number) => `${count} more`,
   items: (count: number) => plural("en", count, { one: "1 item", other: `${count} items` }),
   usually: (duration: string) => `Usually ${duration}`,
+  usualLabel: "Usually",
+  waiting: "Waiting",
+  lastSuccess: "Last success",
+  latestRuns: "Latest runs",
+  runsUnavailable: "Its runs could not be loaded.",
+  since: (time: string) => `Since ${time}`,
+  inARow: (count: number, time: string) => `${count} runs in a row, since ${time}`,
+  moreInDay: (_count: number, formatted: string) => `${formatted} more in 24 hours`,
+  open: {
+    sync: "Open sync",
+    pipeline: "Open pipeline",
+    projection: "Open projection",
+    workflow: "Open workflow",
+    dataset: "Browse rows",
+  },
 } satisfies MessageTree
 
 export const fr: Translation<typeof en> = {
@@ -47,6 +62,25 @@ export const fr: Translation<typeof en> = {
   more: (count: number) => plural("fr", count, { one: "1 autre", other: `${count} autres` }),
   items: (count: number) => plural("fr", count, { one: "1 élément", other: `${count} éléments` }),
   usually: (duration: string) => `D’habitude ${duration}`,
+  usualLabel: "D’habitude",
+  waiting: "En attente",
+  lastSuccess: "Dernier succès",
+  latestRuns: "Dernières exécutions",
+  runsUnavailable: "Impossible de charger ses exécutions.",
+  since: (time: string) => `Depuis ${time}`,
+  inARow: (count: number, time: string) => `${count} exécutions de suite, depuis ${time}`,
+  moreInDay: (count: number, formatted: string) =>
+    plural("fr", count, {
+      one: `${formatted} autre en 24 heures`,
+      other: `${formatted} autres en 24 heures`,
+    }),
+  open: {
+    sync: "Ouvrir la synchronisation",
+    pipeline: "Ouvrir le pipeline",
+    projection: "Ouvrir la projection",
+    workflow: "Ouvrir le workflow",
+    dataset: "Parcourir les lignes",
+  },
 }
 
 export const useDefinitionMessages = defineMessages<typeof en>({ en, fr }).useMessages

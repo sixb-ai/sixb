@@ -1,0 +1,332 @@
+import { Button } from "@sixb/ui/components"
+import { useLocale } from "@sixb/ui/lib/i18n"
+import { cn } from "@sixb/ui/lib/utils"
+import { createContext, type ReactNode, useContext } from "react"
+import { Link } from "react-router-dom"
+import { ConsolePanel, ConsolePanelSection } from "../../../shell/console-panel"
+import {
+  apiErrorMessage,
+  CopyButton,
+  FailureSummary,
+  formatDuration,
+  humanize,
+  isUnrecorded,
+  SkeletonText,
+  useNumbers,
+  useRunStatusLabels,
+  useSectionUiMessages,
+} from "../../section-ui"
+import { LatestLogs, type LogsKind } from "../logs"
+import { clockTime, Elapsed, formatSpan } from "./clock"
+import { useDefinitionMessages } from "./messages"
+import { DAY_MS, DAY_REFRESH_MS, type DefinitionDay, type DefinitionState } from "./run-day"
+
+/** The row a panel is open on, from its list. */
+export interface OpenDefinition {
+  readonly id: string
+  /** What the list calls it. */
+  readonly name: string
+  readonly problem?: string
+  readonly day: DefinitionDay | undefined
+  readonly state: DefinitionState
+  readonly now: number
+  readonly behindMs: number
+  readonly close: () => void
+}
+
+export const OpenDefinitionContext = createContext<OpenDefinition | null>(null)
+
+interface PanelRun {
+  readonly id: string
+  readonly status: string
+  readonly queuedAt?: string
+  readonly startedAt?: string
+  readonly finishedAt?: string
+  readonly error?: { readonly code: string; readonly message: string }
+}
+
+interface RunsPage {
+  readonly runs: readonly PanelRun[]
+}
+
+export interface DefinitionPanelProps {
+  /** Its own page. */
+  readonly open: { readonly label: string; readonly href: string }
+  /** What starts it. */
+  readonly action?: ReactNode
+  readonly facts: readonly { readonly label: string; readonly value: ReactNode }[]
+  /** Its latest runs, `PANEL_RUNS` of them, newest first. Left out for what no run writes. */
+  readonly runs?: { readonly data: RunsPage | undefined; readonly error: unknown }
+  /** Where one of its runs has a page. */
+  readonly runHref?: (runId: string) => string
+  /** The kind its runs log as. */
+  readonly logs?: LogsKind
+  /** Between its facts and its runs, such as where it sits. */
+  readonly children?: ReactNode
+}
+
+/** How many runs a panel shows. */
+export const PANEL_RUNS = "8"
+
+/** Live updates refresh the kinds that have them; polling follows a run to its end on the others. */
+export function pollRuns(query: { readonly state: { readonly data?: RunsPage } }): number {
+  return query.state.data?.runs.some(isActive) ? 5000 : DAY_REFRESH_MS
+}
+
+/** One definition beside its list: what is wrong, when it runs, and how its latest runs went. */
+export function DefinitionPanel({
+  open,
+  action,
+  facts,
+  runs,
+  runHref,
+  logs,
+  children,
+}: DefinitionPanelProps) {
+  const messages = useDefinitionMessages()
+  const locale = useLocale()
+  const { id, name, problem, day, state, now, behindMs, close } = useOpenDefinition()
+  const latest = runs?.data?.runs ?? []
+  const { active } = state
+  const lastSuccess = state.failing
+    ? latest.find((run) => run.status === "succeeded")?.finishedAt
+    : undefined
+  const logged = latest.find((run) => run.startedAt)
+
+  return (
+    <ConsolePanel label={humanize(name)} onClose={close}>
+      <header>
+        <h2 className="pr-10 text-lg leading-7 font-semibold tracking-[-0.015em] break-words">
+          {humanize(name)}
+        </h2>
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={id}>
+            {id}
+          </span>
+          <CopyButton value={id} compact />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2 max-md:*:flex-1 max-md:[&_[data-slot=button]]:h-10 max-md:[&_[data-slot=button]]:w-full">
+          {action}
+          <Button asChild variant="outline" size="sm">
+            <Link to={open.href}>{open.label}</Link>
+          </Button>
+        </div>
+      </header>
+
+      {state.failing ? (
+        <Failing
+          failure={latest.find((run) => run.status === "failed")?.error}
+          problem={problem}
+          since={state.failing.since}
+          inARow={day?.failing?.inARow}
+        />
+      ) : null}
+
+      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.8125rem] leading-5 empty:hidden">
+        {active ? (
+          <PanelFact label={active.status === "running" ? messages.running : messages.waiting}>
+            <span
+              className={cn(
+                active.status === "running" && "text-blue-600 dark:text-blue-400",
+                active.late && "text-amber-700 dark:text-amber-400"
+              )}
+            >
+              <Elapsed since={active.since} behindMs={behindMs} />
+            </span>
+          </PanelFact>
+        ) : null}
+        {day?.usualMs !== undefined ? (
+          <PanelFact label={messages.usualLabel}>{formatSpan(day.usualMs)}</PanelFact>
+        ) : null}
+        {lastSuccess ? (
+          <PanelFact label={messages.lastSuccess}>
+            {clockTime(new Date(lastSuccess), now, locale)}
+          </PanelFact>
+        ) : null}
+        {facts.map(({ label, value }) => (
+          <PanelFact key={label} label={label}>
+            {value}
+          </PanelFact>
+        ))}
+      </dl>
+
+      {children}
+
+      {runs ? (
+        <ConsolePanelSection title={messages.latestRuns}>
+          <LatestRuns
+            page={runs.data}
+            error={runs.error}
+            total={day?.total}
+            now={now}
+            behindMs={behindMs}
+            href={runHref}
+          />
+        </ConsolePanelSection>
+      ) : null}
+
+      {logs && logged ? <LatestLogs key={logged.id} kind={logs} runId={logged.id} /> : null}
+    </ConsolePanel>
+  )
+}
+
+function PanelFact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </>
+  )
+}
+
+/** Why it fails, and since when. */
+function Failing({
+  failure,
+  problem,
+  since,
+  inARow = 1,
+}: {
+  readonly failure: PanelRun["error"]
+  readonly problem: string | undefined
+  readonly since: Date | undefined
+  readonly inARow: number | undefined
+}) {
+  const messages = useDefinitionMessages()
+  const locale = useLocale()
+  const { now } = useOpenDefinition()
+  const from = since && clockTime(since, now, locale)
+  const spell = from && (inARow > 1 ? messages.inARow(inARow, from) : messages.since(from))
+
+  return (
+    <div className="rounded-xl bg-red-500/[0.08] px-3.5 py-3 text-[0.8125rem] leading-5">
+      <p className="line-clamp-6 break-words text-red-700 dark:text-red-400">
+        {failure?.message ?? problem ?? messages.failing}
+      </p>
+      <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
+        {failure && problem ? <span>{problem}</span> : null}
+        {spell ? <span>{spell}</span> : null}
+        {failure ? <FailureSummary failure={failure} detailsOnly /> : null}
+      </div>
+    </div>
+  )
+}
+
+function LatestRuns({
+  page,
+  error,
+  total,
+  now,
+  behindMs,
+  href,
+}: {
+  readonly page: RunsPage | undefined
+  readonly error: unknown
+  /** How many ran in the last 24 hours. */
+  readonly total: number | undefined
+  readonly now: number
+  readonly behindMs: number
+  readonly href?: (runId: string) => string
+}) {
+  const messages = useDefinitionMessages()
+  const { unrecorded } = useSectionUiMessages()
+  const statusLabels: Record<string, string> = useRunStatusLabels()
+  const numbers = useNumbers()
+  const locale = useLocale()
+
+  if (!page) {
+    if (!error) return <RunsSkeleton />
+    return (
+      <PanelNote>
+        {isUnrecorded(error)
+          ? unrecorded.title(messages.runs)
+          : apiErrorMessage(error, messages.runsUnavailable)}
+      </PanelNote>
+    )
+  }
+  if (page.runs.length === 0) return <PanelNote>{messages.neverRun}</PanelNote>
+
+  const inDay = page.runs.filter((run) => now - beganAt(run).getTime() < DAY_MS).length
+  const more = inDay === page.runs.length ? (total ?? 0) - inDay : 0
+  return (
+    <>
+      <ul className="-mx-2">
+        {page.runs.map((run) => {
+          const began = beganAt(run)
+          const row = (
+            <>
+              <i aria-hidden className={cn("size-[7px] rounded-full", dotClass(run.status))} />
+              <span className="truncate tabular-nums">{clockTime(began, now, locale)}</span>
+              <span className="text-muted-foreground">
+                {statusLabels[run.status] ?? run.status}
+              </span>
+              <span className="text-right text-muted-foreground tabular-nums">
+                {run.finishedAt ? (
+                  formatDuration(run.startedAt, run.finishedAt)
+                ) : run.status === "running" ? (
+                  <Elapsed since={began} behindMs={behindMs} />
+                ) : null}
+              </span>
+            </>
+          )
+          const rowClass =
+            "grid h-8 grid-cols-[7px_minmax(0,1fr)_auto_4rem] items-center gap-x-3 rounded-md px-2 text-[0.8125rem] max-md:h-10"
+          return (
+            <li key={run.id}>
+              {href ? (
+                <Link
+                  to={href(run.id)}
+                  className={cn(
+                    rowClass,
+                    "outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
+                  )}
+                >
+                  {row}
+                </Link>
+              ) : (
+                <div className={rowClass}>{row}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {more > 0 ? <PanelNote>{messages.moreInDay(more, numbers.count(more))}</PanelNote> : null}
+    </>
+  )
+}
+
+function PanelNote({ children }: { readonly children: ReactNode }) {
+  return <p className="mt-1 text-[0.8125rem] leading-5 text-muted-foreground">{children}</p>
+}
+
+function RunsSkeleton() {
+  return (
+    <div aria-hidden>
+      {["w-16", "w-14", "w-16"].map((width, index) => (
+        <div key={`${width}${index}`} className="flex h-8 items-center justify-between">
+          <SkeletonText className={cn("ml-5 h-2.5", width)} />
+          <SkeletonText className="h-2.5 w-8" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function dotClass(status: string): string {
+  if (status === "failed") return "bg-red-600 dark:bg-red-400"
+  if (status === "running") return "bg-blue-500 motion-safe:animate-pulse dark:bg-blue-400"
+  return status === "succeeded" ? "bg-foreground/35" : "bg-foreground/15"
+}
+
+function beganAt(run: PanelRun): Date {
+  return new Date(run.startedAt ?? run.queuedAt ?? 0)
+}
+
+function isActive({ status }: Pick<PanelRun, "status">): boolean {
+  return status === "queued" || status === "running" || status === "waiting"
+}
+
+function useOpenDefinition(): OpenDefinition {
+  const open = useContext(OpenDefinitionContext)
+  if (!open) throw new Error("[SixbApp] A DefinitionPanel belongs in a DefinitionList.")
+  return open
+}

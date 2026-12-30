@@ -19,6 +19,7 @@ import { consoleCameFrom } from "../sections/console-address"
 import { useSectionPages } from "../sections/counts"
 import { useRegisterSectionNav } from "../sections/sections"
 import { AppShellProvider } from "./app-shell"
+import { ConsolePanelSlot } from "./console-panel"
 import { NavItems } from "./nav-items"
 import { appName } from "./page-title"
 import { PhoneTopBar } from "./phone/top-bar"
@@ -53,19 +54,23 @@ export function ConsoleShell({ children }: { readonly children: ReactNode }) {
 // Inside the provider, to know whether this is a phone.
 function ConsoleFrame({ children }: { readonly children: ReactNode }) {
   const { isMobile } = useSidebar()
+  const [panelSlot, setPanelSlot] = useState<HTMLElement | null>(null)
 
   return (
     <>
       <ConsoleSidebar />
       <SidebarInset
         data-console-page=""
-        className={cn("min-h-0 overflow-hidden", isMobile && "phone-shell")}
+        className={cn("@container/console min-h-0 overflow-hidden", isMobile && "phone-shell")}
         // A phone's way around is the drawer, so the page runs to the bottom of the screen.
         data-tab-bar={isMobile ? "hidden" : undefined}
       >
         <PhoneTopBar title="always" leading={<MenuButton />} />
-        <div data-app-scroll className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          {children}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <div data-app-scroll className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            <ConsolePanelSlot.Provider value={panelSlot}>{children}</ConsolePanelSlot.Provider>
+          </div>
+          <div ref={setPanelSlot} className="contents" />
         </div>
       </SidebarInset>
       <SearchCommand placement="shortcut" />
