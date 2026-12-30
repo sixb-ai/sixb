@@ -3,7 +3,7 @@ import type { GetAuthSessionResponse } from "@sixb/client"
 import { getAgentQueryKey, getAuthSessionQueryKey } from "@sixb/client/hooks"
 import { Sidebar, SidebarFooter, SidebarProvider } from "@sixb/ui/components"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render } from "@testing-library/react"
+import { cleanup, fireEvent, render } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { AppShell, UserMenu } from "../src"
@@ -20,6 +20,7 @@ const browser = installDom([
   "Event",
   "MouseEvent",
   "KeyboardEvent",
+  "CustomEvent",
   "MutationObserver",
   "ResizeObserver",
   "DOMRect",
@@ -158,4 +159,28 @@ test("the agent waits docked beside app pages, but not on Home or without an age
   expect(launcher("/threads", true)).toBe(false)
   expect(launcher("/threads/thread-1", true)).toBe(false)
   expect(launcher("/quotes", false)).toBe(false)
+})
+
+// Regression proof: open the dock under another persistence key, as the button once did, and the
+// surface stays collapsed.
+test("a phone's top bar opens the docked agent", async () => {
+  const wide = browser.innerWidth
+  browser.happyDOM.setViewport({ width: 390 })
+  try {
+    const view = renderInApp(
+      <AppShell nav={[{ label: "Quotes", href: "/quotes" }]}>
+        <p>Page</p>
+      </AppShell>,
+      "/quotes",
+      { sections: true, agent: true }
+    )
+    const button = view.container.querySelector<HTMLElement>(
+      ".phone-bar-action[aria-label='Ask the agent']"
+    )
+    expect(button === null).toBe(false)
+    fireEvent.click(button as HTMLElement)
+    expect(view.container.querySelector("[data-agent-surface='dock']") === null).toBe(false)
+  } finally {
+    browser.happyDOM.setViewport({ width: wide })
+  }
 })
