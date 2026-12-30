@@ -26012,6 +26012,10 @@
                                 "type": "string",
                                 "enum": ["event"]
                               },
+                              "topic": {
+                                "type": "string",
+                                "description": "Such as `objects`."
+                              },
                               "eventTypes": {
                                 "type": "array",
                                 "items": {

@@ -21,6 +21,7 @@ function serializeTrigger(trigger: ScheduleTriggerDefinition, projectTimeZone: s
   const { source, condition } = trigger
   return {
     type: trigger.type,
+    topic: source.topic,
     eventTypes: [...(source.types ?? [])],
     objectTypeId: source.objectTypeId,
     primaryId: source.primaryId,

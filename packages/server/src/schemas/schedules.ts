@@ -13,6 +13,7 @@ const CronTriggerSchema = z.object({
 
 const EventTriggerSchema = z.object({
   type: z.literal("event"),
+  topic: z.string().optional().describe("Such as `objects`."),
   eventTypes: z
     .array(z.string())
     .describe("Such as `object.updated`. Empty when any event about what it names counts."),

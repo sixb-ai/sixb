@@ -61,7 +61,7 @@ import {
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
 import { useDefinitionMessages } from "../definitions/messages"
-import { type RunDay, useRunDay, writersDay } from "../definitions/run-day"
+import { mergeDays, type RunDay, useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock } from "../skeletons"
 import { useDatasetLiveUpdates, usePipelineLiveUpdates, useSyncLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
@@ -112,7 +112,7 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
       failed: syncs.failed || pipelines.failed,
       byId: new Map(
         data?.flatMap(({ id, syncIds, targetPipelineIds }) => {
-          const itsDay = writersDay(id, [
+          const itsDay = mergeDays(id, [
             ...syncIds.map((syncId) => syncs.byId.get(syncId)),
             ...targetPipelineIds.map((pipelineId) => pipelines.byId.get(pipelineId)),
           ])

@@ -86,7 +86,7 @@ export interface DefinitionListProps {
   }
   /**
    * The page's own views, in place of All, Running and Failing. Such a list is of what runs write,
-   * not of what runs: a row keeps its figures whatever its day was.
+   * not of what runs: a row keeps its figures whatever its day was. `false` leaves the place empty.
    */
   readonly views?: ReactNode
   /** Where every run of this kind is listed. */
@@ -127,7 +127,7 @@ export function DefinitionList({
   const now = useNow(NOW_EVERY_MS) + day.behindMs
   const requested = params.get("show")
   const show: Show =
-    !views && (requested === "running" || requested === "failing") ? requested : "all"
+    views === undefined && (requested === "running" || requested === "failing") ? requested : "all"
   const query = search.trim().toLowerCase()
 
   const entries = useMemo(
@@ -168,7 +168,9 @@ export function DefinitionList({
             autoComplete="off"
             className="h-[34px] bg-card shadow-none max-sm:h-10 max-sm:min-w-32 max-sm:flex-1 sm:w-44"
           />
-          {views ?? (
+          {views !== undefined ? (
+            views
+          ) : (
             <PageTabs
               variant="segmented"
               className="mt-0 self-center max-sm:order-last max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center"

@@ -58,7 +58,7 @@ export const en = {
     closePanel: "Close the panel",
     console: {
       label: "Console",
-      groups: { data: "Data", ontology: "Ontology" },
+      groups: { data: "Data", ontology: "Ontology", automation: "Automation" },
       pages: {
         overview: "Overview",
         logs: "Logs",
@@ -71,6 +71,7 @@ export const en = {
         objects: "Objects",
         actions: "Actions",
         workflows: "Workflows",
+        schedules: "Schedules",
         branches: "Branches",
       },
     },
@@ -156,7 +157,7 @@ export const fr: Translation<AppMessages> = {
     closePanel: "Fermer le panneau",
     console: {
       label: "Console",
-      groups: { data: "Données", ontology: "Ontologie" },
+      groups: { data: "Données", ontology: "Ontologie", automation: "Automatisation" },
       pages: {
         overview: "Vue d’ensemble",
         logs: "Journaux",
@@ -169,6 +170,7 @@ export const fr: Translation<AppMessages> = {
         objects: "Objets",
         actions: "Actions",
         workflows: "Workflows",
+        schedules: "Planifications",
         branches: "Branches",
       },
     },

@@ -82,6 +82,7 @@ describe("schedule routes", () => {
         id: "invoices-updated",
         trigger: {
           type: "event",
+          topic: "datasets",
           eventTypes: ["dataset.version.committed"],
           datasetId: "raw.invoices",
           conditional: false,

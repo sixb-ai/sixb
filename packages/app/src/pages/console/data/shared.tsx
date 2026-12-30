@@ -1,5 +1,7 @@
 import { cn } from "@sixb/ui/lib/utils"
 import { Cable, CalendarClock } from "lucide-react"
+import { Link } from "react-router-dom"
+import { scheduleHref } from "../../routes"
 import { MetaDot } from "../../section-ui"
 import { type DataMessages, useDataMessages } from "./messages"
 
@@ -97,9 +99,14 @@ export function scheduleFacts(
       value: (
         <span className="flex flex-col font-mono text-xs leading-5">
           {triggers.map(({ scheduleId }) => (
-            <span key={scheduleId} className="truncate" title={scheduleId}>
+            <Link
+              key={scheduleId}
+              to={scheduleHref(scheduleId)}
+              className="truncate hover:underline"
+              title={scheduleId}
+            >
               {scheduleId}
-            </span>
+            </Link>
           ))}
         </span>
       ),
@@ -113,10 +120,14 @@ export function ScheduleMeta({ id }: { readonly id: string }) {
   return (
     <>
       <MetaDot />
-      <span className="inline-flex min-w-0 items-center gap-1" title={messages.schedule}>
+      <Link
+        to={scheduleHref(id)}
+        className="inline-flex min-w-0 items-center gap-1 hover:text-foreground hover:underline"
+        title={messages.schedule}
+      >
         <CalendarClock className="size-3.5 shrink-0" />
         <span className="truncate">{id}</span>
-      </span>
+      </Link>
     </>
   )
 }

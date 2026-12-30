@@ -117,23 +117,29 @@ export const sectionCatalog: readonly SectionDefinition[] = [
         group: "ontology",
       },
       {
-        id: "actions",
-        path: "/console/actions",
-        exportName: "ConsoleActionsPage",
-        group: "ontology",
-        details: [{ path: "/console/actions/runs/:runId", exportName: "ConsoleActionRunPage" }],
-      },
-      {
         id: "workflows",
         path: "/console/workflows",
         exportName: "ConsoleWorkflowsPage",
-        group: "ontology",
+        group: "automation",
         details: [
           { path: "/console/workflows/:workflowId", exportName: "ConsoleWorkflowPage" },
           { path: "/console/workflows/runs/:runId", exportName: "ConsoleWorkflowRunPage" },
         ],
       },
-      // Logs read across Data and Ontology, so they close the list rather than open it.
+      {
+        id: "actions",
+        path: "/console/actions",
+        exportName: "ConsoleActionsPage",
+        group: "automation",
+        details: [{ path: "/console/actions/runs/:runId", exportName: "ConsoleActionRunPage" }],
+      },
+      {
+        id: "schedules",
+        path: "/console/schedules",
+        exportName: "ConsoleSchedulesPage",
+        group: "automation",
+      },
+      // Logs read across every group, so they close the list rather than open it.
       {
         id: "logs",
         path: "/console/logs",

@@ -8675,6 +8675,10 @@ export type ListSchedulesResponses = {
       | {
           type: "event"
           /**
+           * Such as `objects`.
+           */
+          topic?: string
+          /**
            * Such as `object.updated`. Empty when any event about what it names counts.
            */
           eventTypes: Array<string>
