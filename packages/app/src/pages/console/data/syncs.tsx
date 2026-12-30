@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CalendarClock, RefreshCw } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { syncHref } from "../../routes"
+import { scheduleHref, syncHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -27,6 +27,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
+import { CancelRunButton, isCancellable } from "../definitions/cancel-run"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
 import { isSyncFailing } from "../definitions/failing"
@@ -113,6 +114,7 @@ export function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] |
       ]}
       runs={runs}
       logs="sync"
+      cancels="sync"
     >
       <WhereItSits kind="sync" id={syncId} inPanel />
     </DefinitionPanel>
@@ -346,7 +348,12 @@ export function ConsoleSyncPage() {
                   needsReconnecting(run) ? (
                     <Pill tone="warn">{messages.syncs.needsReconnecting}</Pill>
                   ) : (
-                    <RunStatusPill status={run.status} />
+                    <>
+                      <RunStatusPill status={run.status} />
+                      {isCancellable(run.status) ? (
+                        <CancelRunButton compact kind="sync" runId={run.id} name={sync.id} />
+                      ) : null}
+                    </>
                   )
                 }
               >
@@ -390,13 +397,14 @@ export function ConsoleSyncPage() {
                       value: (
                         <span className="flex flex-wrap gap-1.5">
                           {sync.triggers.map((trigger) => (
-                            <span
+                            <Link
                               key={trigger.scheduleId}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-0.5 font-mono text-xs"
+                              to={scheduleHref(trigger.scheduleId)}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-0.5 font-mono text-xs transition-colors hover:border-foreground/25"
                             >
                               <CalendarClock className="size-3.5 text-muted-foreground" />
                               {trigger.scheduleId}
-                            </span>
+                            </Link>
                           ))}
                         </span>
                       ),

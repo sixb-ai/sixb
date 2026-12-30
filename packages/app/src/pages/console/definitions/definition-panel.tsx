@@ -18,6 +18,7 @@ import {
 } from "../../section-ui"
 import type { LogKind } from "../run-logs/lines"
 import { LatestLogs } from "../run-logs/one-run"
+import { type CancellableKind, CancelRunButton, isCancellable } from "./cancel-run"
 import { clockTime, Elapsed, formatSpan } from "./clock"
 import { useDefinitionMessages } from "./messages"
 import { DAY_MS, DAY_REFRESH_MS, type DefinitionDay, type DefinitionState } from "./run-day"
@@ -51,17 +52,19 @@ interface RunsPage {
 }
 
 export interface DefinitionPanelProps {
-  /** Its own page. */
-  readonly open: { readonly label: string; readonly href: string }
+  /** Its own page, for what has one. */
+  readonly open?: { readonly label: string; readonly href: string }
   /** What starts it. */
   readonly action?: ReactNode
   readonly facts: readonly { readonly label: string; readonly value: ReactNode }[]
-  /** Its latest runs, `PANEL_RUNS` of them, newest first. Left out for what no run writes. */
+  /** Its latest runs, `PANEL_RUNS` of them, newest first. Left out for what neither runs nor is written by a run. */
   readonly runs?: { readonly data: RunsPage | undefined; readonly error: unknown }
   /** Where one of its runs has a page. */
   readonly runHref?: (runId: string) => string
   /** The kind its runs log as. */
   readonly logs?: LogKind
+  /** Set when the reader may cancel its runs. */
+  readonly cancels?: CancellableKind
   /** Between its facts and its runs, such as where it sits. */
   readonly children?: ReactNode
 }
@@ -82,6 +85,7 @@ export function DefinitionPanel({
   runs,
   runHref,
   logs,
+  cancels,
   children,
 }: DefinitionPanelProps) {
   const messages = useDefinitionMessages()
@@ -92,6 +96,7 @@ export function DefinitionPanel({
   const lastSuccess = state.failing
     ? latest.find((run) => run.status === "succeeded")?.finishedAt
     : undefined
+  const underWay = cancels ? latest.filter(isActive) : []
   const logged = latest.find((run) => run.startedAt)
 
   return (
@@ -108,13 +113,18 @@ export function DefinitionPanel({
         </div>
         <div className="mt-3 flex flex-wrap gap-2 max-md:*:flex-1 max-md:[&_[data-slot=button]]:h-10 max-md:[&_[data-slot=button]]:w-full">
           {action}
-          <Button asChild variant="outline" size="sm">
-            <Link to={open.href}>{open.label}</Link>
-          </Button>
+          {cancels && underWay.length === 1 && underWay[0] ? (
+            <CancelRunButton kind={cancels} runId={underWay[0].id} name={id} />
+          ) : null}
+          {open ? (
+            <Button asChild variant="outline" size="sm">
+              <Link to={open.href}>{open.label}</Link>
+            </Button>
+          ) : null}
         </div>
       </header>
 
-      {state.failing ? (
+      {runs && state.failing ? (
         <Failing
           failure={latest.find((run) => run.status === "failed")?.error}
           problem={problem}
@@ -124,7 +134,7 @@ export function DefinitionPanel({
       ) : null}
 
       <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.8125rem] leading-5 empty:hidden">
-        {active ? (
+        {runs && active ? (
           <PanelFact label={active.status === "running" ? messages.running : messages.waiting}>
             <span
               className={cn(
@@ -136,7 +146,7 @@ export function DefinitionPanel({
             </span>
           </PanelFact>
         ) : null}
-        {day?.usualMs !== undefined ? (
+        {runs && day?.usualMs !== undefined ? (
           <PanelFact label={messages.usualLabel}>{formatSpan(day.usualMs)}</PanelFact>
         ) : null}
         {lastSuccess ? (
@@ -162,6 +172,12 @@ export function DefinitionPanel({
             now={now}
             behindMs={behindMs}
             href={runHref}
+            cancel={
+              // One run has its button at the top.
+              cancels && underWay.length > 1
+                ? (runId) => <CancelRunButton compact kind={cancels} runId={runId} name={id} />
+                : undefined
+            }
           />
         </ConsolePanelSection>
       ) : null}
@@ -219,6 +235,7 @@ function LatestRuns({
   now,
   behindMs,
   href,
+  cancel,
 }: {
   readonly page: RunsPage | undefined
   readonly error: unknown
@@ -227,6 +244,8 @@ function LatestRuns({
   readonly now: number
   readonly behindMs: number
   readonly href?: (runId: string) => string
+  /** What cancels one that has not ended, at the end of its row. */
+  readonly cancel?: (runId: string) => ReactNode
 }) {
   const messages = useDefinitionMessages()
   const { unrecorded } = useSectionUiMessages()
@@ -272,7 +291,10 @@ function LatestRuns({
           const rowClass =
             "grid h-8 grid-cols-[7px_minmax(0,1fr)_auto_4rem] items-center gap-x-3 rounded-md px-2 text-[0.8125rem] max-md:h-10"
           return (
-            <li key={run.id}>
+            <li
+              key={run.id}
+              className={cn(cancel && "flex items-center *:first:min-w-0 *:first:flex-1")}
+            >
               {href ? (
                 <Link
                   to={href(run.id)}
@@ -286,6 +308,9 @@ function LatestRuns({
               ) : (
                 <div className={rowClass}>{row}</div>
               )}
+              {cancel ? (
+                <span className="w-8 shrink-0">{isActive(run) ? cancel(run.id) : null}</span>
+              ) : null}
             </li>
           )
         })}
@@ -323,7 +348,7 @@ function beganAt(run: PanelRun): Date {
 }
 
 function isActive({ status }: Pick<PanelRun, "status">): boolean {
-  return status === "queued" || status === "running" || status === "waiting"
+  return isCancellable(status)
 }
 
 function useOpenDefinition(): OpenDefinition {

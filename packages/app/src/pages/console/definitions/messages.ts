@@ -38,6 +38,25 @@ export const en = {
     workflow: "Open workflow",
     dataset: "Browse rows",
   },
+  cancel: {
+    label: (name: string) => `Cancel the run of ${name}`,
+    title: (name: string) => `Cancel this run of ${name}?`,
+    /** What stays of a cancelled run's work. */
+    keeps: {
+      sync: "The rows it has read are discarded, and the dataset stays as it is.",
+      pipeline:
+        "Steps that are done keep what they wrote. The step under way writes nothing, and the steps after it do not run.",
+      projection:
+        "Objects it has already updated keep their new values. The rest are updated when the dataset next changes, or when the project starts again.",
+      workflow: "Steps that are done stay done. The runs it started stop too.",
+    },
+    dismiss: "Keep running",
+    confirm: "Cancel run",
+    done: "Run cancelled.",
+    saving: "The run is saving its rows, so it can no longer be cancelled.",
+    ended: "The run has already ended.",
+    failed: "The run could not be cancelled.",
+  },
 } satisfies MessageTree
 
 export const fr: Translation<typeof en> = {
@@ -80,6 +99,25 @@ export const fr: Translation<typeof en> = {
     projection: "Ouvrir la projection",
     workflow: "Ouvrir le workflow",
     dataset: "Parcourir les lignes",
+  },
+  cancel: {
+    label: (name: string) => `Annuler l’exécution de ${name}`,
+    title: (name: string) => `Annuler cette exécution de ${name} ?`,
+    keeps: {
+      sync: "Les lignes déjà lues sont abandonnées, et le jeu de données reste tel quel.",
+      pipeline:
+        "Les étapes terminées gardent ce qu’elles ont écrit. L’étape en cours n’écrit rien, et les suivantes ne s’exécutent pas.",
+      projection:
+        "Les objets déjà mis à jour gardent leurs nouvelles valeurs. Les autres le seront au prochain changement du jeu de données, ou au prochain démarrage du projet.",
+      workflow:
+        "Les étapes terminées restent faites. Les exécutions qu’elle a lancées s’arrêtent aussi.",
+    },
+    dismiss: "Ne pas annuler",
+    confirm: "Annuler l’exécution",
+    done: "Exécution annulée.",
+    saving: "L’exécution enregistre ses lignes : elle ne peut plus être annulée.",
+    ended: "L’exécution est déjà terminée.",
+    failed: "Impossible d’annuler l’exécution.",
   },
 }
 
