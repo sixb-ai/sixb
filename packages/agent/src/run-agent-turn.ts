@@ -11,7 +11,7 @@ import {
   runModelLoop,
 } from "@sixb/core/internal/agents"
 import { isAbortError } from "@sixb/core/internal/workers"
-import { type ModelMessage, ModelProviderError, type ModelStep } from "@sixb/core/models"
+import { type ModelAssistantPart, type ModelMessage, ModelProviderError } from "@sixb/core/models"
 import {
   type AgentRunDiagnostic,
   type AgentRunFinishReason,
@@ -31,10 +31,12 @@ import {
 } from "./errors"
 import type { ResolvedAgentExecutionPlan } from "./execution-plan"
 import type { ConversationReaders } from "./message-authors"
+import { CANCELLED_TOOL_RESULT_TEXT, UNANSWERED_TOOL_RESULT_TEXT } from "./model-adapters"
 import type { ConversationAgentExecutionEnvironment } from "./run-environment"
+import type { RunWork } from "./run-work"
 import { monitorSandboxReadiness } from "./sandbox-readiness"
 import type { LoadedAgentThreadModelContext } from "./thread-context"
-import { TurnInbox, turnResultMessages, turnWorkMessages } from "./turn-inbox"
+import { TurnInbox, turnStepMessages } from "./turn-inbox"
 import { type AgentTurnRuntime, createAgentTurnRuntime } from "./turn-runtime"
 import type { AgentTurnContext } from "./types"
 
@@ -74,11 +76,8 @@ export interface RunAgentTurnInput {
     readonly measuredBytesPerToken?: () => number | undefined
     readonly compactInTurn?: ConversationAgentExecutionEnvironment["compactInTurn"]
   }
-  /**
-   * Handed the answer so far after each step that completed, as the messages the turn would
-   * append: a turn that fails then records them with its failure, and keeps that work.
-   */
-  readonly onWork?: (messages: readonly AppendAgentMessageInput[]) => void
+  /** Where the turn keeps its steps as it goes. One that fails ends with them too. */
+  readonly work: RunWork
 }
 
 /**
@@ -104,7 +103,7 @@ export interface TurnChildren {
 
 /** Drive one provider-neutral model/tool turn to completion and persist it. */
 export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRecord> {
-  const { context, plan, run, signal } = input
+  const { context, plan, run, signal, work } = input
   const { id: projectId, tools } = context
   const runId = run.id
 
@@ -124,7 +123,6 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
     sandboxReadiness.signal,
     ...(context.environmentFailureSignal ? [context.environmentFailureSignal] : []),
   ])
-  let interruptedMessages: readonly AppendAgentMessageInput[] | undefined
   const stopReason = () =>
     stoppedByWorker(signal, input.stopSignal) ? { finishReason: "interrupted" as const } : {}
 
@@ -139,7 +137,7 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
       run,
       modelId: plan.model.modelId,
       ...stopReason(),
-      messages: interruptedMessages,
+      messages: work.messages,
     })
   }
 
@@ -229,24 +227,25 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
       return { ...recovered, messages }
     })
 
-  const finishedSteps: ModelStep[] = []
-  const recordStep = (step: ModelStep) => {
-    finishedSteps.push(step)
-    const snapshot = turnWorkMessages({
-      steps: finishedSteps,
-      run,
-      deliveries: turnInbox.deliveries,
-      ...(guard?.reducedFromStep() === undefined
-        ? {}
-        : { reducedFromStep: guard.reducedFromStep() }),
-      stepRequests,
-      ...(context.outputFileOf === undefined ? {} : { outputFileOf: context.outputFileOf }),
-      ...(context.authorPrincipal === undefined
-        ? {}
-        : { authorPrincipal: context.authorPrincipal }),
-    })
-    interruptedMessages = snapshot
-    input.onWork?.(snapshot)
+  const keepStep = (
+    stepIndex: number,
+    content: readonly ModelAssistantPart[],
+    missingToolResultText?: string
+  ) => {
+    work.keep(
+      stepIndex,
+      turnStepMessages({
+        stepIndex,
+        content,
+        missingToolResultText,
+        run,
+        deliveries: turnInbox.deliveries,
+        reducedFromStep: guard?.reducedFromStep(),
+        request: stepRequests[stepIndex],
+        outputFileOf: context.outputFileOf,
+        authorPrincipal: context.authorPrincipal,
+      })
+    )
   }
 
   try {
@@ -266,7 +265,8 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
         ...(plan.maxSteps === undefined ? {} : { maxSteps: plan.maxSteps }),
         prepareStep,
         ...(recoverStep ? { recoverStep } : {}),
-        onStepEnd: recordStep,
+        onToolCalls: (step, index) => keepStep(index, step.content, UNANSWERED_TOOL_RESULT_TEXT),
+        onStepEnd: (step, index) => keepStep(index, step.content),
         // Mid-run steers and unread child questions arrive before the answer ends the turn.
         beforeComplete: async (_step, stepIndex) => {
           const arrived = await turnInbox.take(stepIndex + 1, { afterAnswer: true })
@@ -301,18 +301,9 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
       throw error
     }
 
-    interruptedMessages = turnResultMessages(result, {
-      run,
-      deliveries: turnInbox.deliveries,
-      ...(guard?.reducedFromStep() === undefined
-        ? {}
-        : { reducedFromStep: guard.reducedFromStep() }),
-      stepRequests,
-      ...(context.outputFileOf === undefined ? {} : { outputFileOf: context.outputFileOf }),
-      ...(context.authorPrincipal === undefined
-        ? {}
-        : { authorPrincipal: context.authorPrincipal }),
-    })
+    if (result.status === "aborted" && result.partialContent.length > 0) {
+      keepStep(result.steps.length, result.partialContent, CANCELLED_TOOL_RESULT_TEXT)
+    }
 
     const interruptedAfterModel = await finalizeIfInterrupted()
     if (interruptedAfterModel) return interruptedAfterModel
@@ -323,7 +314,7 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
         run,
         modelId: plan.model.modelId,
         ...stopReason(),
-        messages: interruptedMessages,
+        messages: work.messages,
       })
     }
 
@@ -351,9 +342,10 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
       outputLimitDiagnostic(finishReason),
       finishReason === "awaiting_approval" ? undefined : stepLimitDiagnostic(result),
     ].filter((diagnostic) => diagnostic !== undefined)
+    const { messages } = work
     const committedMessages: readonly AppendAgentMessageInput[] =
-      interruptedMessages !== undefined && interruptedMessages.length > 0
-        ? interruptedMessages
+      messages.length > 0
+        ? messages
         : [
             {
               id: createAgentMessageId(),
@@ -460,10 +452,9 @@ async function finalizeInterruptedTurn(input: {
   readonly run: ConversationAgentRunRecord
   readonly modelId?: string
   readonly finishReason?: "interrupted"
-  readonly messages?: readonly AppendAgentMessageInput[]
+  readonly messages: readonly AppendAgentMessageInput[]
 }): Promise<AgentRunRecord> {
-  const { session, context, run, modelId, finishReason } = input
-  const messages = input.messages && input.messages.length > 0 ? input.messages : undefined
+  const { session, context, run, modelId, finishReason, messages } = input
 
   const unsaved = await saveWorkspace(context)
 
@@ -473,7 +464,7 @@ async function finalizeInterruptedTurn(input: {
     ...(finishReason === undefined ? {} : { finishReason }),
     ...(unsaved === undefined ? {} : { diagnostics: [unsaved] }),
   }
-  if (!messages) {
+  if (messages.length === 0) {
     const finalizedRun = await session.finish(outcome)
     await session.events.publishRunFinished(finalizedRun)
     return finalizedRun

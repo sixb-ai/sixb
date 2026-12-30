@@ -8,7 +8,7 @@ import {
   toModelMessages,
 } from "@sixb/core/internal/agents"
 import { createSixbError, withFailureMessage } from "@sixb/core/internal/errors"
-import type { ModelMessage, ModelStep } from "@sixb/core/models"
+import type { ModelAssistantPart, ModelMessage, ModelStep } from "@sixb/core/models"
 import {
   type AgentRunFinishReason,
   type AgentThreadRecord,
@@ -24,10 +24,12 @@ import { throwIfExecutionLost } from "./errors"
 import type { ResolvedAgentExecutionPlan } from "./execution-plan"
 import {
   type AgentToolOutputFileOf,
-  agentTraceFromModelSteps,
-  agentTraceFromPartialModelLoop,
+  agentTraceFromStepContent,
+  CANCELLED_TOOL_RESULT_TEXT,
+  UNANSWERED_TOOL_RESULT_TEXT,
 } from "./model-adapters"
 import type { SubagentAgentExecutionEnvironment } from "./run-environment"
+import type { RunWork } from "./run-work"
 import { monitorSandboxReadiness } from "./sandbox-readiness"
 import {
   subagentContextFailure,
@@ -37,7 +39,7 @@ import {
 } from "./subagent-context"
 import type { SubagentHistory } from "./subagent-continuation"
 import type { SubagentDelivery, SubagentInbox } from "./subagent-inbox"
-import { markReducedSteps } from "./turn-inbox"
+import { markStepRequest } from "./turn-inbox"
 import type { AgentTurnRuntime } from "./turn-runtime"
 import type { AgentRunFiles, AgentTurnContext } from "./types"
 
@@ -70,10 +72,10 @@ export async function runSubagent(input: {
   /** Created by the worker before the run's tools, which share its signal and accounting. */
   readonly runtime: AgentTurnRuntime
   /**
-   * Handed what the child did so far after each step, and once its model loop returned: its steps,
-   * and each message its parent sent it where it read it. Its thread keeps it however its run ends.
+   * Where the child keeps its steps as it goes, each after what its parent sent it right before it.
+   * Its thread keeps them however its run ends.
    */
-  readonly onWork?: (messages: readonly AppendAgentMessageInput[]) => void
+  readonly work: RunWork
   /** Where it finds the files its parent handed over, and leaves the ones it returns. */
   readonly runFiles: AgentRunFiles
   /**
@@ -82,7 +84,7 @@ export async function runSubagent(input: {
    */
   readonly inbox: SubagentInbox
 }): Promise<SubagentRunRecord> {
-  const { context, plan, run, thread, runtime, inbox } = input
+  const { context, plan, run, thread, runtime, inbox, work } = input
   const { budget, compactInRun, bytesPerToken, measuredBytesPerToken } = input.contextLimits
   const caching = subagentPromptCaching({
     projectId: context.id,
@@ -132,9 +134,24 @@ export async function runSubagent(input: {
     sandboxReadiness.signal,
     ...(context.environmentFailureSignal ? [context.environmentFailureSignal] : []),
   ])
-  const workOf = (did: PausableModelLoopResult) =>
-    subagentWorkMessages(did, run, inbox.deliveries, guard.reducedFromStep(), context.outputFileOf)
-  const finishedSteps: ModelStep[] = []
+  const keepStep = (
+    stepIndex: number,
+    content: readonly ModelAssistantPart[],
+    missingToolResultText?: string
+  ) => {
+    work.keep(
+      stepIndex,
+      subagentStepMessages({
+        stepIndex,
+        content,
+        missingToolResultText,
+        run,
+        deliveries: inbox.deliveries,
+        reducedFromStep: guard.reducedFromStep(),
+        outputFileOf: context.outputFileOf,
+      })
+    )
+  }
   let chunkIndex = 0
   const generation = await runModelLoop({
     model: plan.model,
@@ -165,10 +182,8 @@ export async function runSubagent(input: {
       }
     },
     recoverStep: guard.recoverStep,
-    onStepEnd: (step) => {
-      finishedSteps.push(step)
-      input.onWork?.(workOf({ status: "paused", steps: finishedSteps }))
-    },
+    onToolCalls: (step, index) => keepStep(index, step.content, UNANSWERED_TOOL_RESULT_TEXT),
+    onStepEnd: (step, index) => keepStep(index, step.content),
     // One that arrives as the child answers is read too: it writes its result again, after it.
     beforeComplete: async (_step, stepIndex) => {
       const mail = await inbox.take(stepIndex + 1, { afterAnswer: true })
@@ -186,13 +201,14 @@ export async function runSubagent(input: {
     context.environmentFailureSignal?.throwIfAborted()
     throw subagentContextFailure(error, run) ?? error
   })
-  const work = workOf(generation)
-  input.onWork?.(work)
+  if (generation.status === "aborted") {
+    keepStep(generation.steps.length, generation.partialContent, CANCELLED_TOOL_RESULT_TEXT)
+  }
 
   return settleSubagent({
     ...input,
     generation,
-    work,
+    work: work.messages,
     abortSignal,
     sandboxReadiness,
     lastMessageAt: inbox.deliveries.at(-1)?.afterSteps ?? 0,
@@ -324,60 +340,41 @@ async function finishSubagent(input: {
 }
 
 /**
- * What a child run did, as the messages its thread keeps: its steps, the one cut short included,
- * and each message its parent sent it, where it read it. Each has the run's id.
+ * What one step of a child adds to its thread: each message its parent sent it that it read right
+ * before the step, then the step. A step cut short before it produced anything adds only those.
  */
-function subagentWorkMessages(
-  generation: PausableModelLoopResult,
-  run: SubagentRunRecord,
-  deliveries: readonly SubagentDelivery[],
+function subagentStepMessages(input: {
+  readonly stepIndex: number
+  readonly content: readonly ModelAssistantPart[]
+  /** What its calls without a result say. */
+  readonly missingToolResultText?: string
+  readonly run: SubagentRunRecord
+  readonly deliveries: readonly SubagentDelivery[]
   /** The first step whose request the guard reduced: it and those after it are marked so. */
-  reducedFromStep: number | undefined,
-  outputFileOf: AgentToolOutputFileOf | undefined
-): readonly AppendAgentMessageInput[] {
-  const details = { threadId: run.threadId, runId: run.id }
-  const messages: AppendAgentMessageInput[] = []
-  const push = (role: "user" | "assistant", parts: readonly AgentMessagePart[]) => {
-    messages.push({
-      id: createAgentMessageId(),
-      projectId: run.projectId,
-      threadId: run.threadId,
-      runId: run.id,
-      role,
-      parts,
-    })
-  }
-  // Steps from `from` on, the ones whose request was reduced marked so.
-  const pushSteps = (parts: readonly AgentMessagePart[], from: number) => {
-    const marked = markReducedSteps(
-      parts,
-      reducedFromStep === undefined ? undefined : reducedFromStep - from
-    )
-    if (marked.some((part) => part.type !== "step-start")) push("assistant", marked)
-  }
+  readonly reducedFromStep?: number
+  readonly outputFileOf?: AgentToolOutputFileOf
+}): readonly AppendAgentMessageInput[] {
+  const { stepIndex, run, outputFileOf, missingToolResultText } = input
+  const message = (role: "user" | "assistant", parts: readonly AgentMessagePart[]) => ({
+    id: createAgentMessageId(),
+    projectId: run.projectId,
+    threadId: run.threadId,
+    runId: run.id,
+    role,
+    parts,
+  })
+  const mail = input.deliveries
+    .filter((delivery) => delivery.afterSteps === stepIndex)
+    .map((delivery) => message("user", delivery.parts))
+  if (input.content.length === 0) return mail
 
-  let from = 0
-  for (const delivery of deliveries) {
-    pushSteps(
-      agentTraceFromModelSteps(
-        generation.steps.slice(from, delivery.afterSteps),
-        details,
-        outputFileOf
-      ),
-      from
-    )
-    push("user", delivery.parts)
-    from = delivery.afterSteps
-  }
-
-  const rest = generation.steps.slice(from)
-  pushSteps(
-    generation.status === "aborted"
-      ? agentTraceFromPartialModelLoop(rest, generation.partialContent, details, outputFileOf)
-      : agentTraceFromModelSteps(rest, details, outputFileOf),
-    from
-  )
-  return messages
+  const trace = agentTraceFromStepContent(input.content, {
+    errorDetails: { threadId: run.threadId, runId: run.id },
+    outputFileOf,
+    missingToolResultText,
+  })
+  const reduced = input.reducedFromStep !== undefined && stepIndex >= input.reducedFromStep
+  return [...mail, message("assistant", markStepRequest(trace, { reduced }))]
 }
 
 function assertSubagentCanFinalize(input: {

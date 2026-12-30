@@ -67,7 +67,12 @@ interface ModelLoopOptions {
     input: RecoverModelStepInput
   ) => PrepareModelStepResult | undefined | Promise<PrepareModelStepResult | undefined>
   readonly onEvent?: (event: ModelUiChunk) => void | Promise<void>
-  readonly onStepEnd?: (step: ModelStep) => void | Promise<void>
+  /**
+   * Told before a step runs its local tools, with the step so far, unless every one of them only
+   * reads: what they do may outlast a loop that never learns they did it.
+   */
+  readonly onToolCalls?: (step: ModelStep, stepIndex: number) => void | Promise<void>
+  readonly onStepEnd?: (step: ModelStep, stepIndex: number) => void | Promise<void>
   /**
    * Asked after each step that ran local tools, once `onStepEnd` settled: `true` ends the loop
    * there, before the next provider call. Its tool results are the last thing the loop produced.
@@ -341,7 +346,7 @@ export async function runModelLoop(
     if (response.finishReason === "pause" && localCalls.length === 0) {
       const step = modelStep(response, responseId, response.content, cost)
       steps.push(step)
-      await input.onStepEnd?.(step)
+      await input.onStepEnd?.(step, stepIndex)
       messages = [...requestMessages, { role: "assistant", content: response.content }]
       if (stepIndex + 1 === maxSteps) {
         throw new ModelStreamError(
@@ -353,7 +358,7 @@ export async function runModelLoop(
     if (localCalls.length === 0) {
       const step = modelStep(response, responseId, response.content, cost)
       steps.push(step)
-      await input.onStepEnd?.(step)
+      await input.onStepEnd?.(step, stepIndex)
 
       // An answer cut short by the output limit ends the loop as it is.
       const canContinue = response.finishReason !== "length" && stepIndex + 1 < maxSteps
@@ -408,14 +413,16 @@ export async function runModelLoop(
       return { status: "completed", output, steps, finishReason: response.finishReason }
     }
 
-    const toolResults = await executeToolCalls(
-      localCalls,
-      (call) => tools.get(call.part.toolName)?.readOnly === true,
-      (call) => executeToolCall(call, tools, callId, input.signal, input.onEvent)
+    const readsOnly = (call: ParsedToolCall) => tools.get(call.part.toolName)?.readOnly === true
+    if (!localCalls.every(readsOnly)) {
+      await input.onToolCalls?.(modelStep(response, responseId, response.content, cost), stepIndex)
+    }
+    const toolResults = await executeToolCalls(localCalls, readsOnly, (call) =>
+      executeToolCall(call, tools, callId, input.signal, input.onEvent)
     )
     const step = modelStep(response, responseId, [...response.content, ...toolResults], cost)
     steps.push(step)
-    await input.onStepEnd?.(step)
+    await input.onStepEnd?.(step, stepIndex)
 
     if (input.signal.aborted) {
       return {

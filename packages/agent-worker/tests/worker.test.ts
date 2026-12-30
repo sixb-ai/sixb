@@ -13911,7 +13911,7 @@ describe("AgentWorker", () => {
     ).toMatchObject({ activeRunId: null })
   })
 
-  // Guard proof: drop onWork from onStepEnd in runAgentTurn, or in runSubagent; a runner that
+  // Guard proof: drop keepStep from onStepEnd in runAgentTurn, or in runSubagent; a runner that
   // disappears, as a computer that goes to sleep, takes every step it finished with it.
   test("keeps each step of a turn and of a child as it finishes", async () => {
     const steppingModel = () => {
@@ -13957,6 +13957,87 @@ describe("AgentWorker", () => {
       await bothSteps(agentStorageOf(family), spawned.runId)
     } finally {
       stop.abort(new DOMException("The worker stopped.", "AbortError"))
+      await ran
+    }
+  })
+
+  // Guard proof: drop onToolCalls from runAgentTurn, or from runSubagent; whoever ends the run
+  // while its tool runs keeps no word of the call, and the next turn does it again.
+  test("keeps a call of a turn and of a child before it answers", async () => {
+    const callOnce = () => {
+      let calls = 0
+      return new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async () => {
+          calls += 1
+          return calls > 1
+            ? answerStream("Sent.")
+            : toolCallStream("call_1", "send_report", { to: "Ava" })
+        },
+      })
+    }
+    const sender = () => {
+      const sent = Promise.withResolvers<void>()
+      const tool = defineAgentTool("send_report")
+        .description("Send the report.")
+        .input({ to: "string" })
+        .run(async ({ input }) => {
+          await sent.promise
+          return { sentTo: input.to }
+        })
+      return { sent, tool }
+    }
+    const keptUnanswered = (storage: AgentStorage, id: string) =>
+      waitFor(
+        async () => {
+          const steps = await storage.runs.getWork({ projectId: PROJECT_ID, id })
+          return steps.flatMap(({ messages }) => messages.flatMap(({ parts }) => parts)).at(-1)
+        },
+        { label: "the call kept" }
+      )
+    const unanswered = {
+      type: "tool-call",
+      toolName: "send_report",
+      state: "output-error",
+      errorText: expect.stringContaining("it may have run"),
+    }
+
+    const turn = sender()
+    const sixb = buildSixb(callOnce(), new InMemoryBroker(), new RecordingSandboxFactory(), {
+      agentTools: [turn.tool],
+    })
+    const request = await requestAgent(sixb, { text: "Send it." })
+    const worker = new AgentWorker(sixb, workerOptions())
+    await worker.start()
+    try {
+      expect(await keptUnanswered(agentStorageOf(sixb), request.run.id)).toMatchObject(unanswered)
+      turn.sent.resolve()
+      await waitForTerminalRun(agentStorageOf(sixb), request.run.id)
+    } finally {
+      turn.sent.resolve()
+      await worker.stop()
+    }
+    // A call that answered says what it answered.
+    const { messages } = await agentStorageOf(sixb).messages.list({
+      projectId: PROJECT_ID,
+      threadId: request.run.threadId,
+    })
+    expect(JSON.stringify(messages)).toContain('"sentTo":"Ava"')
+    expect(JSON.stringify(messages)).not.toContain("it may have run")
+
+    const child = sender()
+    const family = buildSixb(callOnce(), new InMemoryBroker(), new RecordingSandboxFactory(), {
+      agentTools: [child.tool],
+    })
+    const {
+      children: [spawned],
+    } = await spawnChildOfRunningTurn(family, { text: "Delegate." })
+    if (!spawned) throw new Error("Expected the child.")
+    const ran = runChildren(family, [spawned.runId])
+    try {
+      expect(await keptUnanswered(agentStorageOf(family), spawned.runId)).toMatchObject(unanswered)
+    } finally {
+      child.sent.resolve()
       await ran
     }
   })
@@ -16219,8 +16300,8 @@ describe("context within a turn", () => {
 
   test("records on each step what its request sent: the prompt by section, the tools, the history", async () => {
     // Reproduce: leave systemPromptSize out of the turn context runEnvironment builds; the steps
-    // then count the whole prompt as Sixb's own, without the project's instructions. Drop the
-    // recordStepRequests calls from runAgentTurn instead, and no step records anything.
+    // then count the whole prompt as Sixb's own, without the project's instructions. Drop
+    // `request` from what runAgentTurn gives turnStepMessages, and no step records anything.
     const requests: LanguageModelRequest[] = []
     const model = chapterReadingModel({ chapters: 1, requests })
     const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory(), {
@@ -17419,7 +17500,7 @@ describe("context of a child and of a workflow step", () => {
   )
 
   test("a child weighs its continuation by what it replays after its run cleared results", async () => {
-    // Reproduce: drop the markReducedSteps call from subagentWorkMessages; the continuation then
+    // Reproduce: drop `reduced` from subagentStepMessages; the continuation then
     // goes by the cleared call and a rate measured on it, and its first call replays every
     // chapter, past the 83,616-token limit. Drop `replaysReduced` from the summary's input limit
     // instead; its summary then reads that whole replay at once, past the limit too.
@@ -17543,7 +17624,7 @@ describe("context of a child and of a workflow step", () => {
   })
 
   // Reproduce: pass no toolOutputs to startAgentEnvironment in startSubagentEnvironment, or no
-  // outputFileOf to subagentWorkMessages; the continuation's new sandbox then lacks the file the
+  // outputFileOf to subagentStepMessages; the continuation's new sandbox then lacks the file the
   // child's preview names.
   test("a child saves a large output in its own sandbox, and its continuation's has it again", async () => {
     const ANSWERS = ["The second edition."]
@@ -17691,7 +17772,7 @@ describe("tool outputs too large for the context", () => {
   // Reproduce: return `tools` as they are from ToolOutputFiles.wrap; the model then reads the
   // whole report. Pass no toolOutputs to startAgentEnvironment in createConversationAgentEnvironment;
   // the next turn's sandbox then lacks the file its preview names. Pass no outputFileOf to
-  // agentTraceFromModelSteps in runAgentTurn; the part then names no stored file.
+  // turnStepMessages in runAgentTurn; the part then names no stored file.
   test("reach the model as a preview, in a file every later turn's sandbox has again", async () => {
     const calls: LanguageModelRequest[] = []
     const model = new WorkerTestModel({

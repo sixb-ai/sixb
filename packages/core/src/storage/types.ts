@@ -54,6 +54,7 @@ export type {
   AgentRunFailureCode,
   AgentRunKind,
   AgentRunRecord,
+  AgentRunStepWork,
   AgentStorage,
   AgentThreadRecord,
   AgentThreadSandboxParams,

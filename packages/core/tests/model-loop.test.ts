@@ -1165,6 +1165,54 @@ describe("runModelLoop", () => {
     })
   })
 
+  // Guard proof: call `onToolCalls` after `executeToolCalls` in `runModelLoop`, and nobody knows of
+  // a call that is still running; drop its read-only check, and a step that only reads is told too.
+  test("tells of a step's calls before they run, unless they only read", async () => {
+    const order: string[] = []
+    const tool = (name: string, readOnly: boolean): ModelTool<{ value: string }> => ({
+      ...echo,
+      name,
+      readOnly,
+      async execute(input) {
+        order.push(`run ${name}`)
+        return input.value
+      },
+    })
+    const calls = (...names: string[]): LanguageModelStreamEvent[] => [
+      { type: "stream-start" },
+      ...names.map((toolName, index) => ({
+        type: "tool-call" as const,
+        toolCallId: `${toolName}-${index}`,
+        toolName,
+        input: '{"value":"a"}',
+      })),
+      finish("tool-calls"),
+    ]
+
+    await runModelLoop({
+      model: modelFromCalls([calls("read"), calls("read", "send")]),
+      messages: [{ role: "user", content: [{ type: "text", text: "Go" }] }],
+      tools: [tool("read", true), tool("send", false)],
+      maxSteps: 2,
+      signal: new AbortController().signal,
+      onToolCalls: (step, index) => {
+        order.push(`asked ${index}: ${step.content.map((part) => part.type)}`)
+      },
+      onStepEnd: (step, index) => {
+        order.push(`ended ${index}: ${step.content.length}`)
+      },
+    })
+
+    expect(order).toEqual([
+      "run read",
+      "ended 0: 2",
+      "asked 1: tool-call,tool-call",
+      "run read",
+      "run send",
+      "ended 1: 4",
+    ])
+  })
+
   // Guard proof: drop the `pauseAfterStep` check from the tool branch of `runModelLoop`; the
   // loop calls the model a second time and completes instead of pausing.
   test("pauses after a step that ran tools, once its tools and onStepEnd settled", async () => {

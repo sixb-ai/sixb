@@ -2143,7 +2143,7 @@ function normalizeInboxSpec(spec: AgentInboxSpec | undefined): AgentInboxSpec | 
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** A run's saved work as a provider stores it. */
+/** What a run saved of one step, as a provider stores it. */
 export function serializeAgentRunWork(messages: readonly AppendAgentMessageInput[]): string {
   return JSON.stringify(messages)
 }

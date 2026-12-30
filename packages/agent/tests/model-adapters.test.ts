@@ -18,7 +18,8 @@ import type { ModelAssistantPart, ModelStep, ProviderData } from "@sixb/core/mod
 import {
   agentToolErrorText,
   agentTraceFromModelSteps,
-  agentTraceFromPartialModelLoop,
+  agentTraceFromStepContent,
+  CANCELLED_TOOL_RESULT_TEXT,
   projectModelTools,
 } from "../src/model-adapters"
 import { WorkerTestModel } from "./worker-model-fixture"
@@ -109,7 +110,8 @@ describe("owned model adapters", () => {
     })
     expect(result.status).toBe("aborted")
     if (result.status !== "aborted") throw new Error("Expected cancellation")
-    expect(agentTraceFromPartialModelLoop(result.steps, result.partialContent)).toEqual([
+    expect(result.partialContent).toEqual([])
+    expect(agentTraceFromModelSteps(result.steps)).toEqual([
       { type: "step-start" },
       {
         type: "tool-call",
@@ -365,7 +367,7 @@ describe("owned model adapters", () => {
         output: { type: "error-json", value: { error: "unavailable" } },
       },
     ])
-    expect(agentTraceFromPartialModelLoop([step], [call])).toEqual([
+    expect(agentTraceFromModelSteps([step])).toEqual([
       { type: "step-start" },
       {
         type: "tool-call",
@@ -375,6 +377,10 @@ describe("owned model adapters", () => {
         state: "output-error",
         errorText: '{"error":"unavailable"}',
       },
+    ])
+    expect(
+      agentTraceFromStepContent([call], { missingToolResultText: CANCELLED_TOOL_RESULT_TEXT })
+    ).toEqual([
       { type: "step-start" },
       {
         type: "tool-call",
@@ -389,7 +395,6 @@ describe("owned model adapters", () => {
       state: "output-error",
       errorText: "Tool call did not produce a result.",
     })
-    expect(agentTraceFromPartialModelLoop([step], [])).toEqual(agentTraceFromModelSteps([step]))
   })
 })
 

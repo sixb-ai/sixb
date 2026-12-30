@@ -44,6 +44,7 @@ export type {
   AgentRunKind,
   AgentRunRecord,
   AgentRunStatus,
+  AgentRunStepWork,
   AgentRunStore,
   AgentStorage,
   AgentThreadComputer,

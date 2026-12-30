@@ -827,7 +827,7 @@ describe("a turn that ends while a child waits on its question", () => {
       expect(west).toMatchObject({ finishReason: "awaiting_answer" })
 
       // The next turn reads the question where this one did. Removal proof: leave
-      // `delivery.questions` out of turnWorkMessages.
+      // `delivery.questions` out of turnStepMessages.
       await requestTurn(harness, "Thanks.", run.threadId)
       expectOnlyAppends(harness.parentRequests)
     } finally {

@@ -564,20 +564,25 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       const session = await claim(host, { run, leaseExpiresAt: LAPSED })
       if (!session) throw new Error("Expected the run to be claimed.")
       const step = (index: number) => ({
-        id: `message-step-${index}`,
-        projectId: PROJECT_ID,
-        threadId: run.threadId,
-        runId: run.id,
-        role: "assistant" as const,
-        parts: [{ type: "text" as const, text: `Step ${index}.` }],
+        step: index,
+        messages: [
+          {
+            id: `message-step-${index}`,
+            projectId: PROJECT_ID,
+            threadId: run.threadId,
+            runId: run.id,
+            role: "assistant" as const,
+            parts: [{ type: "text" as const, text: `Step ${index}.` }],
+          },
+        ],
       })
       const kept = async () =>
-        (await storage.agents.runs.getWork({ projectId: PROJECT_ID, id: run.id })).map(
-          (message) => message.id
+        (await storage.agents.runs.getWork({ projectId: PROJECT_ID, id: run.id })).flatMap(
+          ({ messages }) => messages.map((message) => message.id)
         )
 
       await session.saveWork([step(0)])
-      await session.saveWork([step(0), step(1)])
+      await session.saveWork([step(1)])
       expect(await kept()).toEqual(["message-step-0", "message-step-1"])
 
       const next = await claim(host, { run: session.run, leaseExpiresAt: LEASE })

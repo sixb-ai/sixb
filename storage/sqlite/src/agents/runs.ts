@@ -21,9 +21,9 @@ import { serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
   AGENT_RUN_FAILURE_CODES,
   type AgentRunRecord,
+  type AgentRunStepWork,
   type AgentRunStore,
   AgentStorageError,
-  type AppendAgentMessageInput,
   type ConfirmAgentRunExecutionOwnershipInput,
   type ConversationAgentRunRecord,
   type CreateAgentRunInput,
@@ -433,24 +433,24 @@ export class SqliteAgentRunStore implements AgentRunStore {
           )
         }
 
-        this.db
-          .query(
-            `INSERT INTO agent_run_work (project_id, run_id, messages) VALUES (?, ?, ?)
-             ON CONFLICT (project_id, run_id) DO UPDATE SET messages = excluded.messages`
-          )
-          .run(input.projectId, input.id, serializeAgentRunWork(input.messages))
+        const save = this.db.query(
+          `INSERT INTO agent_run_work (project_id, run_id, step, messages) VALUES (?, ?, ?, ?)
+           ON CONFLICT (project_id, run_id, step) DO UPDATE SET messages = excluded.messages`
+        )
+        for (const { step, messages } of input.steps) {
+          save.run(input.projectId, input.id, step, serializeAgentRunWork(messages))
+        }
       })
       .immediate()
   }
 
-  async getWork(params: {
-    projectId: string
-    id: string
-  }): Promise<readonly AppendAgentMessageInput[]> {
-    const row = this.db
-      .query("SELECT messages FROM agent_run_work WHERE project_id = ? AND run_id = ?")
-      .get(params.projectId, params.id) as { messages: string } | null
-    return row ? parseAgentRunWork(row.messages) : []
+  async getWork(params: { projectId: string; id: string }): Promise<readonly AgentRunStepWork[]> {
+    const rows = this.db
+      .query(
+        "SELECT step, messages FROM agent_run_work WHERE project_id = ? AND run_id = ? ORDER BY step"
+      )
+      .all(params.projectId, params.id) as { step: number; messages: string }[]
+    return rows.map(({ step, messages }) => ({ step, messages: parseAgentRunWork(messages) }))
   }
 
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {

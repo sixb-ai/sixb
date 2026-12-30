@@ -93,6 +93,7 @@ import type {
   AgentMessageStore,
   AgentRunFailureCode,
   AgentRunRecord,
+  AgentRunStepWork,
   AgentRunStore,
   AgentStorage,
   AgentThreadIndexProgress,
@@ -243,7 +244,8 @@ interface AgentStoreState {
   readonly reads: Map<string, AgentThreadReadRecord>
   readonly runs: Map<string, AgentRunRecord>
   /** By run key: what a running run did so far. */
-  readonly work: Map<string, readonly AppendAgentMessageInput[]>
+  /** By run, then by step. */
+  readonly work: Map<string, Map<number, AgentRunStepWork>>
   readonly messages: Map<string, AgentMessageRecord>
   readonly checkpoints: Map<string, AgentContextCheckpointRecord>
   readonly memory: Map<string, StoredAgentMemoryRepo>
@@ -296,7 +298,8 @@ export interface InMemoryAgentStorageSnapshot {
   readonly participants: Map<string, AgentThreadParticipantRecord[]>
   readonly reads: Map<string, AgentThreadReadRecord>
   readonly runs: Map<string, AgentRunRecord>
-  readonly work: Map<string, readonly AppendAgentMessageInput[]>
+  /** By run, then by step. */
+  readonly work: Map<string, Map<number, AgentRunStepWork>>
   readonly messages: Map<string, AgentMessageRecord>
   readonly checkpoints: Map<string, AgentContextCheckpointRecord>
   readonly memory: Map<string, StoredAgentMemoryRepo>
@@ -1002,14 +1005,15 @@ class InMemoryAgentRunStore implements AgentRunStore {
         `[Sixb] Execution token is no longer current on agent run '${input.id}'.`
       )
     }
-    this.state.work.set(key(input.projectId, input.id), clone(input.messages))
+    const runKey = key(input.projectId, input.id)
+    const kept = new Map(this.state.work.get(runKey))
+    for (const step of input.steps) kept.set(step.step, clone(step))
+    this.state.work.set(runKey, kept)
   }
 
-  async getWork(params: {
-    projectId: string
-    id: string
-  }): Promise<readonly AppendAgentMessageInput[]> {
-    return clone(this.state.work.get(key(params.projectId, params.id)) ?? [])
+  async getWork(params: { projectId: string; id: string }): Promise<readonly AgentRunStepWork[]> {
+    const kept = this.state.work.get(key(params.projectId, params.id))
+    return clone([...(kept?.values() ?? [])].sort((a, b) => a.step - b.step))
   }
 
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {
