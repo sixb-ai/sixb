@@ -118,6 +118,7 @@ import {
   getProjectInfo,
   getProjection,
   getProjectionRun,
+  getRunDay,
   getSharedAccessSession,
   getStatus,
   getSync,
@@ -134,6 +135,7 @@ import {
   keepBranchCopyOpen,
   listActionRuns,
   listActions,
+  listActiveRuns,
   listActivityConnections,
   listActivityUsers,
   listActivityVisits,
@@ -578,6 +580,8 @@ import type {
   GetProjectionRunData,
   GetProjectionRunError,
   GetProjectionRunResponse,
+  GetRunDayData,
+  GetRunDayResponse,
   GetSharedAccessSessionData,
   GetSharedAccessSessionError,
   GetSharedAccessSessionResponse,
@@ -624,6 +628,8 @@ import type {
   ListActionRunsResponse,
   ListActionsData,
   ListActionsResponse,
+  ListActiveRunsData,
+  ListActiveRunsResponse,
   ListActivityConnectionsData,
   ListActivityConnectionsError,
   ListActivityConnectionsResponse,
@@ -8596,3 +8602,57 @@ export const listWebhookRunsInfiniteOptions = (options?: Options<ListWebhookRuns
       queryKey: listWebhookRunsInfiniteQueryKey(options),
     }
   )
+
+export const listActiveRunsQueryKey = (options?: Options<ListActiveRunsData>) =>
+  createQueryKey("listActiveRuns", options)
+
+/**
+ * List the runs that have not ended, whatever runs
+ *
+ * Syncs, pipelines, projections, workflows and webhooks. An Action's run is recorded once it ends, and the Agent's runs are in its threads.
+ */
+export const listActiveRunsOptions = (options?: Options<ListActiveRunsData>) =>
+  queryOptions<
+    ListActiveRunsResponse,
+    DefaultError,
+    ListActiveRunsResponse,
+    ReturnType<typeof listActiveRunsQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await listActiveRuns({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: listActiveRunsQueryKey(options),
+  })
+
+export const getRunDayQueryKey = (options: Options<GetRunDayData>) =>
+  createQueryKey("getRunDay", options)
+
+/**
+ * How the last 24 hours went for each definition of a kind
+ *
+ * The runs that started in them, and those still going. A definition that did not run is left out.
+ */
+export const getRunDayOptions = (options: Options<GetRunDayData>) =>
+  queryOptions<
+    GetRunDayResponse,
+    DefaultError,
+    GetRunDayResponse,
+    ReturnType<typeof getRunDayQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await getRunDay({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: getRunDayQueryKey(options),
+  })

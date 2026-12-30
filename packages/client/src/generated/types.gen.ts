@@ -34198,3 +34198,111 @@ export type ListWebhookRunsResponses = {
 }
 
 export type ListWebhookRunsResponse = ListWebhookRunsResponses[keyof ListWebhookRunsResponses]
+
+export type ListActiveRunsData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/api/runs/active"
+}
+
+export type ListActiveRunsResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    /**
+     * Running first, then queued, then waiting, each the newest first.
+     */
+    runs: Array<{
+      kind: "sync" | "pipeline" | "projection" | "workflow" | "action" | "webhook"
+      id: string
+      /**
+       * What runs. A webhook is named with its connector: `github/push`.
+       */
+      definitionId: string
+      /**
+       * The account it reads, on a sync of an OAuth connector.
+       */
+      connectionId?: string
+      status: "queued" | "running" | "waiting"
+      /**
+       * When it was queued, until it starts.
+       */
+      startedAt: string
+      /**
+       * How many rows a projection has read.
+       */
+      rowsRead?: number
+      /**
+       * The step a pipeline or a workflow is at, from 1.
+       */
+      step?: {
+        number: number
+        total?: number
+      }
+    }>
+    /**
+     * How many there are, those past the first hundred of a kind included.
+     */
+    total: number
+  }
+}
+
+export type ListActiveRunsResponse = ListActiveRunsResponses[keyof ListActiveRunsResponses]
+
+export type GetRunDayData = {
+  body?: never
+  path?: never
+  query: {
+    kind: "sync" | "pipeline" | "projection" | "workflow" | "action" | "webhook"
+  }
+  url: "/api/runs/day"
+}
+
+export type GetRunDayResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    from: string
+    to: string
+    /**
+     * The definitions that ran, by id.
+     */
+    definitions: Array<{
+      definitionId: string
+      total: number
+      failed: number
+      /**
+       * The middle duration of the runs that succeeded. Absent under three of them.
+       */
+      usualMs?: number
+      /**
+       * Absent when the latest run to end did not fail.
+       */
+      failing?: {
+        since: string
+        inARow: number
+      }
+      /**
+       * In the order they started.
+       */
+      marks: Array<{
+        from: string
+        /**
+         * Absent while the run has not ended.
+         */
+        to?: string
+        status:
+          "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "superseded"
+        /**
+         * Runs with one status and less than ten minutes between them share a mark.
+         */
+        runs: number
+      }>
+    }>
+  }
+}
+
+export type GetRunDayResponse = GetRunDayResponses[keyof GetRunDayResponses]

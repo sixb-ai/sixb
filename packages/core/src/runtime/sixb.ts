@@ -37,6 +37,7 @@ import type { ModelsRuntime } from "../models/generation-types"
 import { createObjectsRuntime, type ObjectsRuntime } from "../objects/execution"
 import { createPipelinesRuntime, type PipelinesRuntime } from "../pipelines/execution"
 import { createProjectionsRuntime, type ProjectionsRuntime } from "../projections/execution"
+import { createRunsRuntime, type RunsRuntime } from "../runs/execution"
 import type { SandboxDefinition } from "../sandboxes/configuration"
 import { createSchedulesRuntime, type SchedulesRuntime } from "../schedules/execution"
 import type { DatasetVersionMarkings } from "../security/dataset-version-markings"
@@ -64,6 +65,8 @@ export interface Sixb<TParams extends Record<string, unknown> = Record<string, u
   readonly syncs: SyncsRuntime
   readonly pipelines: PipelinesRuntime
   readonly projections: ProjectionsRuntime
+  /** What runs now, and how the last day went, whatever the kind of definition. */
+  readonly runs: RunsRuntime
   readonly agent: AgentRuntime<TParams>
   readonly artifacts: ArtifactsRuntime
   readonly models: ModelsRuntime
@@ -181,6 +184,14 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     dependencies.definitions.security,
     dependencies.blobStorage
   )
+  const syncs = createSyncsRuntime(
+    runtime,
+    execution,
+    dependencies.definitions.syncs,
+    syncConnections
+  )
+  const pipelines = createPipelinesRuntime(runtime, execution, dependencies.definitions.pipelines)
+  const projections = createProjectionsRuntime(runtime, dependencies.definitions.projections)
   return {
     objects: createObjectsRuntime(runtime, execution, dependencies.blobStorage, {
       projections: dependencies.definitions.projections,
@@ -197,9 +208,23 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
       dependencies.datasetIngest
     ),
     workflows,
-    syncs: createSyncsRuntime(runtime, execution, dependencies.definitions.syncs, syncConnections),
-    pipelines: createPipelinesRuntime(runtime, execution, dependencies.definitions.pipelines),
-    projections: createProjectionsRuntime(runtime, dependencies.definitions.projections),
+    syncs,
+    pipelines,
+    projections,
+    runs: createRunsRuntime(runtime, {
+      actions,
+      pipelines,
+      projections,
+      syncs,
+      workflows,
+      webhooks: () =>
+        dependencies.definitions.connectors.list().flatMap((connector) =>
+          (connector.adapter.webhooks ?? []).map((webhook) => ({
+            connectorId: connector.id,
+            webhookId: webhook.id,
+          }))
+        ),
+    }),
     agent,
     artifacts,
     models: createModelsRuntime(
