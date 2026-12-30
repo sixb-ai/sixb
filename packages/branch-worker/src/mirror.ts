@@ -94,7 +94,7 @@ export class BranchMirror {
 
   /** The remote's heads: each branch's commit, by name. */
   private async remoteHeads(signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
-    const env = gitCredentialEnv((await this.authorize(signal))?.requests ?? [])
+    const env = gitCredentialEnv(this.url, (await this.authorize(signal))?.requests ?? [])
     const result = await git(["ls-remote", "--", this.url, "refs/heads/*"], {
       env,
       signal,
@@ -126,19 +126,24 @@ export class BranchMirror {
 }
 
 /**
- * Each credential as git's `http.<origin>/.extraHeader`, through its environment: never in its
- * arguments, which other users of the host can read.
+ * The credential for the repository at `url`, as git's `http.<origin>/.extraHeader`. It goes through
+ * git's environment, never its arguments, which other users of the host can read.
+ *
+ * One alone: git adds the header to every request it makes, and a source's `auth` lists the
+ * requests of one repository apart. GitHub refuses a request with two `Authorization` headers.
  */
 export function gitCredentialEnv(
+  url: string,
   credentials: readonly SandboxRequestCredential[]
 ): Record<string, string> {
-  const env: Record<string, string> = {}
-  credentials.forEach((credential, index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = `http.${credential.origin}/.extraHeader`
-    env[`GIT_CONFIG_VALUE_${index}`] = `Authorization: ${credential.headers.Authorization}`
-  })
-  if (credentials.length > 0) env.GIT_CONFIG_COUNT = String(credentials.length)
-  return env
+  const credential = credentials.find(({ origin }) => url.startsWith(`${origin}/`))
+  if (!credential) return {}
+
+  return {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `http.${credential.origin}/.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: ${credential.headers.Authorization}`,
+  }
 }
 
 /** One git command, with a bound, its output. */

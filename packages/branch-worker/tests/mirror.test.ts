@@ -234,15 +234,25 @@ describe("the read of the remote", () => {
   })
 })
 
-test("hands each source credential to git for its origin, through its environment", () => {
+// `githubApp()` names a read's two requests apart, and an auth may carry other services' credentials.
+// Guard check: hand git every credential in `gitCredentialEnv`: GitHub answers 400, "Duplicate
+// header".
+test("hands git the repository's credential once, and no other, through its environment", () => {
+  const github = {
+    origin: "https://github.com",
+    headers: { Authorization: "Basic dG9rZW4=" },
+  }
+
   expect(
-    gitCredentialEnv([
+    gitCredentialEnv("https://github.com/acme/shop.git", [
       {
-        origin: "https://github.com",
-        path: { prefix: "/acme/shop" },
-        method: ["GET", "POST"],
-        headers: { Authorization: "Basic dG9rZW4=" },
+        origin: "https://api.vault.example",
+        path: { prefix: "/" },
+        method: "GET",
+        headers: { Authorization: "Bearer other" },
       },
+      { ...github, path: "/acme/shop.git/info/refs", method: "GET" },
+      { ...github, path: "/acme/shop.git/git-upload-pack", method: "POST" },
     ])
   ).toEqual({
     GIT_CONFIG_COUNT: "1",

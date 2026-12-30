@@ -13,8 +13,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   source: { repository: "acme/shop", auth: githubApp({ appId, privateKey }) }
   ```
 
-  It works in a project without a sandbox, and no longer reads the repository with the GitHub
-  account of someone who created a branch.
+  It works in a project without a sandbox, and never uses the GitHub account of someone who created a
+  branch.
+- Deleting a git branch deletes its copies when `source` is a private GitHub repository. GitHub
+  refused every read of one ("Duplicate header"), so they stayed until they went unused for 7 days.
 - `githubApp()` sets a GitHub App up once: pass it to a connector's `auth.app`, to `source.auth` and
   to a sandbox. Import it, and `githubOAuth()`, from `@sixb/connector-github`. The
   `@sixb/connector-github/sandbox` import keeps working.
