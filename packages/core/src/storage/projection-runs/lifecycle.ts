@@ -10,7 +10,7 @@ import type {
   ProjectionTarget,
 } from "../../projections/types"
 import { PROJECTION_RUN_FAILURE_CODES } from "../../projections/types"
-import type { ClaimableRun, RunExecution } from "../run-claim"
+import type { CancelRunInput, ClaimableRun, RunExecution } from "../run-claim"
 import { ProjectionRunError } from "./errors"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
@@ -407,6 +407,25 @@ export function finishProjectionRunRecord(
     }
   }
   return { ...record, ...terminal }
+}
+
+/** How long an interrupted run waits for the cancel that follows, before a claim may take it. */
+export const INTERRUPTED_RUN_WAIT_MS = 60_000
+
+/** What a cancel writes. A run that never started counts as started and over at once. */
+export function planProjectionRunCancel(
+  record: Pick<ProjectionRunRecord, "startedAt">,
+  input: Pick<CancelRunInput, "cancelledAt" | "error">
+): {
+  readonly startedAt: Date
+  readonly finishedAt: Date
+  readonly error: SixbFailure<ProjectionRunFailureCode>
+} {
+  return {
+    startedAt: record.startedAt ?? input.cancelledAt,
+    finishedAt: input.cancelledAt,
+    error: parseSixbFailure(input.error, PROJECTION_RUN_FAILURE_CODES),
+  }
 }
 
 /** Validates the failure of an attempt that leaves its run running, before it is stored. */

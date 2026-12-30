@@ -1,9 +1,12 @@
 import type { ExecutionStorage } from "../executions"
 import {
+  type CancelRunInput,
+  type CancelRunResult,
   type ClaimableRun,
   type ClaimNextRunInput,
   type HandBackRunInput,
   newRunExecution,
+  planRunCancel,
   planRunClaim,
   type RenewRunInput,
   RUN_LEASE_MS,
@@ -34,8 +37,10 @@ import {
   createProjectionRunRecord,
   finishProjectionRunRecord,
   immutableDatasetVersionConflict,
+  INTERRUPTED_RUN_WAIT_MS,
   mergeProjectionRunProgress,
   parseProjectionAttemptFailure,
+  planProjectionRunCancel,
   projectionRunNotFound,
   projectionRunProgressed,
   projectionRunSupersedes,
@@ -43,6 +48,7 @@ import {
   replacementProjectionOf,
   requireTelemetryProjectionRun,
   selectTelemetryWriters,
+  staleProjectionRunExecution,
   type StoredProjectionRunRecord,
 } from "./provider"
 import {
@@ -57,6 +63,7 @@ import {
   type ListProjectionRunsResult,
   type ListTelemetryWritersInput,
   type LockProjectionRunForMaterializationInput,
+  type LockProjectionRunForMaterializationOptions,
   projectionRunObjectTypesVisible,
   type ProjectionRunRecord,
   type ProjectionRunStorage,
@@ -209,6 +216,40 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
     })
   }
 
+  async interrupt(params: { projectId: string; id: string }): Promise<boolean> {
+    return this.runRootOperation(() => {
+      const existing = this.requireRow(params.projectId, params.id)
+      if (existing.status !== "running") return false
+
+      const now = Date.now()
+      const record: StoredProjectionRunRecord = {
+        ...existing,
+        leaseExpiresAt: new Date(now),
+        availableAt: new Date(now + INTERRUPTED_RUN_WAIT_MS),
+      }
+      this.rows.set(projectionRunKey(params.projectId, params.id), structuredClone(record))
+      return true
+    })
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<ProjectionRunRecord>> {
+    return this.runRootOperation(() => {
+      const existing = this.requireRow(input.projectId, input.id)
+      const outcome = planRunCancel(existing)
+      if (outcome !== "cancelled") return { outcome, run: publicProjectionRunRecord(existing) }
+
+      const next: StoredProjectionRunRecord = {
+        ...existing,
+        ...planProjectionRunCancel(existing, input),
+        status: "cancelled",
+        executionToken: undefined,
+        leaseExpiresAt: undefined,
+      }
+      this.rows.set(projectionRunKey(input.projectId, input.id), structuredClone(next))
+      return { outcome, run: publicProjectionRunRecord(next) }
+    })
+  }
+
   /** The running run that `run` must not overlap: one of its projection, if it replaces one. */
   private runningSibling(run: StoredProjectionRunRecord): ClaimableRun | undefined {
     const projectionId = replacementProjectionOf(run)
@@ -243,9 +284,15 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
   }
 
   async lockForMaterialization(
-    input: LockProjectionRunForMaterializationInput
+    input: LockProjectionRunForMaterializationInput,
+    options: LockProjectionRunForMaterializationOptions = {}
   ): Promise<ProjectionRunRecord> {
-    return this.runRootOperation(() => publicProjectionRunRecord(this.requireExecution(input)))
+    return this.runRootOperation(() => {
+      const run = this.requireExecution(input)
+      const leaseOver = run.leaseExpiresAt && run.leaseExpiresAt.getTime() <= Date.now()
+      if (leaseOver && !options.updatesRun) throw staleProjectionRunExecution(input.id)
+      return publicProjectionRunRecord(run)
+    })
   }
 
   async update(input: UpdateProjectionRunInput): Promise<ProjectionRunRecord> {

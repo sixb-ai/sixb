@@ -12,9 +12,11 @@ import {
   assertProjectionRunRunning,
   createProjectionRunRecord,
   immutableDatasetVersionConflict,
+  INTERRUPTED_RUN_WAIT_MS,
   mergeProjectionRunProgress,
   parseProjectionAttemptFailure,
   type PersistedProjectionRunRecord,
+  planProjectionRunCancel,
   planProjectionRunFinish,
   projectionRunExecution,
   projectionRunNotFound,
@@ -27,8 +29,11 @@ import {
   type StoredProjectionRunRecord,
   SUPERSEDING_PROJECTION_RUN_STATUSES,
 } from "@sixb/core/internal/projection-run-storage-provider"
+import { planRunCancel } from "@sixb/core/internal/storage"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimedProjectionRun,
   ClaimNextRunInput,
   ExecutionStorage,
@@ -155,6 +160,43 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     return handBackPgRun(this.sql, PROJECTION_RUNS, input)
   }
 
+  /** Changes no key, so it passes the run's open commits, which a cancel waits for (README.md). */
+  async interrupt(params: { projectId: string; id: string }): Promise<boolean> {
+    const rows = await this.sql<{ readonly id: string }[]>`
+      UPDATE projection_runs
+      SET execution_lease_expires_at = now(),
+        available_at = now() + ${INTERRUPTED_RUN_WAIT_MS} * interval '1 millisecond'
+      WHERE project_id = ${params.projectId} AND id = ${params.id} AND status = 'running'
+      RETURNING id
+    `
+    return rows.length > 0
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<ProjectionRunRecord>> {
+    return runPgTransaction(this.sql, async (tx) => {
+      const [row] = await tx<DatabaseRow[]>`
+        SELECT * FROM projection_runs
+        WHERE project_id = ${input.projectId} AND id = ${input.id}
+        FOR UPDATE
+      `
+      if (!row) throw projectionRunNotFound(input.projectId, input.id)
+      const run = rowToProjectionRunRecord(row)
+      const outcome = planRunCancel(run)
+      if (outcome !== "cancelled") return { outcome, run }
+
+      const plan = planProjectionRunCancel(run, input)
+      const [updated] = await tx<DatabaseRow[]>`
+        UPDATE projection_runs
+        SET status = 'cancelled', started_at = ${plan.startedAt}, finished_at = ${plan.finishedAt},
+          execution_token = ${null}, execution_lease_expires_at = ${null},
+          error = ${serializeSixbFailure(plan.error, PROJECTION_RUN_FAILURE_CODES)}::text::jsonb
+        WHERE project_id = ${input.projectId} AND id = ${input.id}
+        RETURNING *
+      `
+      return { outcome, run: rowToProjectionRunRecord(updated) }
+    })
+  }
+
   /**
    * `FOR KEY SHARE` unless the transaction updates the run: a claim, a finish or a delete, which all
    * change the run's `execution_token` key, waits for the fenced commit, and the lease renewal
@@ -170,6 +212,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
         input,
         options.updatesRun ? "update" : "fence"
       )
+      if (row.lease_over && !options.updatesRun) throw staleProjectionRunExecution(input.id)
       return rowToProjectionRunRecord(row)
     })
   }
@@ -521,12 +564,15 @@ const RUN_ROW_LOCKS = {
 
 type RunRowLock = keyof typeof RUN_ROW_LOCKS
 
+/** `lease_over` is told on the database's clock, the one the lease ends on. */
+type HeldDatabaseRow = DatabaseRow & { readonly lease_over: boolean | null }
+
 /** Locks a running run held by the input's token. */
 async function requireMaterializationExecution(
   sql: SQLClient,
   input: LockProjectionRunForMaterializationInput,
   lock: RunRowLock = "update"
-): Promise<DatabaseRow> {
+): Promise<HeldDatabaseRow> {
   const row = await requireRunning(sql, input.projectId, input.id, lock)
   assertProjectionRunAttempt(restoreProjectionRunRow(row), input)
   return row
@@ -537,12 +583,12 @@ async function requireRunning(
   projectId: string,
   id: string,
   lock: RunRowLock
-): Promise<DatabaseRow> {
+): Promise<HeldDatabaseRow> {
   assertProjectionRunNonEmpty(projectId, "projectId")
   assertProjectionRunNonEmpty(id, "id")
 
-  const [row] = await sql<DatabaseRow[]>`
-    SELECT * FROM projection_runs
+  const [row] = await sql<HeldDatabaseRow[]>`
+    SELECT *, execution_lease_expires_at <= clock_timestamp() AS lease_over FROM projection_runs
     WHERE project_id = ${projectId} AND id = ${id}
     FOR ${sql.unsafe(RUN_ROW_LOCKS[lock])}
   `

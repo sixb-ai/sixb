@@ -3,6 +3,8 @@ import type { JsonValue } from "../../json"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   HandBackRunInput,
   ListLostRunsInput,
@@ -189,6 +191,9 @@ export interface SyncRunStorage {
   listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]>
   /** Null when a claim took the run since `listLost` returned it. */
   cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null>
+  /** A run that prepared its commit is `saving`: a cancel ends it before that, or not at all. */
+  cancel(input: CancelRunInput): Promise<CancelRunResult<SyncRunRecord>>
+  /** Refused once the run was cancelled, so what a cancelled run read never reaches the lake. */
   prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord>
   finish(input: FinishSyncRunInput): Promise<SyncRunRecord>
   getById(params: { projectId: string; id: string }): Promise<SyncRunRecord | null>

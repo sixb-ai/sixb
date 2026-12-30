@@ -1,10 +1,12 @@
 import type { Database } from "bun:sqlite"
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import { canFinishSyncRun, mayFinishRun } from "@sixb/core/internal/storage"
+import { canFinishSyncRun, mayFinishRun, planRunCancel } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   ExecutionStorage,
   FinishSyncRunInput,
@@ -206,6 +208,20 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
     return cancelLostSqliteRun(this.db, SYNC_RUNS, input, () =>
       this.finishNow({ projectId, id, status: "cancelled", error })
     )
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<SyncRunRecord>> {
+    const { projectId, id, error, cancelledAt } = input
+    return this.db
+      .transaction((): CancelRunResult<SyncRunRecord> => {
+        const run = requireSqliteRun(this.db, SYNC_RUNS, projectId, id)
+        const outcome = planRunCancel(run)
+        if (outcome !== "cancelled") return { outcome, run }
+
+        const end = { projectId, id, status: "cancelled", error, finishedAt: cancelledAt } as const
+        return { outcome, run: this.finishNow(end) }
+      })
+      .immediate()
   }
 
   /** `finish`, inside the caller's transaction when there is one. */

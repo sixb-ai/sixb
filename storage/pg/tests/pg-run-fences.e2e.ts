@@ -185,6 +185,37 @@ test("a renewal that waits on its run's row gives up, and the renewals after it 
   expect(renewed).toBe(true)
 })
 
+// A run has several chunks in flight, so one of them always holds its fence. Removal proof: drop the
+// `lease_over` check of `PgProjectionRunStorage.lockForMaterialization`; the next chunk then takes
+// the fence beside the one before it, and the cancel is still waiting once that one is done.
+test("a cancel waits for the commits a run has open, and for none after them", async () => {
+  const claim = await startRun()
+  const { id } = claim.run
+  const open = await holdFence(claim)
+
+  expect(await storage.projectionRuns.interrupt({ projectId: PROJECT, id })).toBe(true)
+  const cancel = storage.projectionRuns.cancel({
+    projectId: PROJECT,
+    id,
+    cancelledAt: new Date(),
+    error: {
+      code: "runtime.cancelled",
+      message: "Cancelled.",
+      retryable: false,
+      at: new Date().toISOString(),
+    },
+  })
+  await waitForLockWait(connectionString, cancel)
+  const next = await holdFence(claim).catch((error: unknown) => error)
+  open.release()
+  await open.committed
+  const outcome = await within(3_000, cancel)
+  if (!(next instanceof Error)) (next as { release(): void }).release()
+
+  expect(next).toBeInstanceOf(Error)
+  expect(outcome).toMatchObject({ outcome: "cancelled", run: { status: "cancelled" } })
+})
+
 async function startRun(id = "fenced-run"): Promise<ProjectionRunClaim> {
   return startTestProjectionRun(storage, {
     projectId: PROJECT,

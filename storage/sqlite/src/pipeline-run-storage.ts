@@ -1,10 +1,17 @@
 import type { Database } from "bun:sqlite"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
 import { assertPipelineRunExecution } from "@sixb/core/internal/pipeline-run-storage-provider"
-import { canFinishPipelineRun, holdsRun, mayFinishRun } from "@sixb/core/internal/storage"
+import {
+  canFinishPipelineRun,
+  holdsRun,
+  mayFinishRun,
+  planRunCancel,
+} from "@sixb/core/internal/storage"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   ExecutionStorage,
   FinishPipelineRunInput,
@@ -22,6 +29,7 @@ import type {
   PipelineRunRecord,
   PipelineRunStorage,
   PipelineStepRunRecord,
+  PreparePipelineStepCommitInput,
   QueuePipelineRunInput,
   RenewRunInput,
   RequestedRun,
@@ -37,6 +45,7 @@ import {
   handBackSqliteRun,
   listLostSqliteRuns,
   renewSqliteRun,
+  requireHeldSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
   sqliteRunExecutionFields,
@@ -171,24 +180,55 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
 
   async cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null> {
     const { projectId, id, error } = input
-    const finishedAt = new Date()
-    return cancelLostSqliteRun(this.db, PIPELINE_RUNS, input, () => {
-      // Its running steps end in the run's transaction: a sweep that fails ends neither, so the
-      // next pass still finds the run lost.
-      this.db
-        .query(
-          `UPDATE pipeline_step_runs
-           SET status = 'cancelled', finished_at = ?, output_version_id = NULL, error = ?
-           WHERE project_id = ? AND pipeline_run_id = ? AND status = 'running'`
-        )
-        .run(
-          finishedAt.toISOString(),
-          serializeSixbFailure(error, PIPELINE_RUN_FAILURE_CODES),
-          projectId,
-          id
-        )
-      return this.finishNow({ projectId, id, status: "cancelled", error, finishedAt })
-    })
+    return cancelLostSqliteRun(this.db, PIPELINE_RUNS, input, () =>
+      this.cancelWithSteps({ projectId, id, error, cancelledAt: new Date() })
+    )
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<PipelineRunRecord>> {
+    const { projectId, id } = input
+    return this.db
+      .transaction((): CancelRunResult<PipelineRunRecord> => {
+        const run = requireSqliteRun(this.db, PIPELINE_RUNS, projectId, id)
+        const saving = this.db
+          .query(
+            `SELECT commit_prepared_at FROM pipeline_step_runs
+             WHERE project_id = ? AND pipeline_run_id = ? AND status = 'running'
+               AND commit_prepared_at IS NOT NULL
+             LIMIT 1`
+          )
+          .get(projectId, id) as { readonly commit_prepared_at: string } | null
+        const outcome = planRunCancel({
+          status: run.status,
+          ...(saving ? { commitPreparedAt: new Date(saving.commit_prepared_at) } : {}),
+        })
+        if (outcome !== "cancelled") return { outcome, run }
+
+        return { outcome, run: this.cancelWithSteps(input) }
+      })
+      .immediate()
+  }
+
+  /** Ends the run's running steps in its transaction: when that fails, neither has ended. */
+  private cancelWithSteps({
+    projectId,
+    id,
+    error,
+    cancelledAt,
+  }: CancelRunInput): PipelineRunRecord {
+    this.db
+      .query(
+        `UPDATE pipeline_step_runs
+         SET status = 'cancelled', finished_at = ?, output_version_id = NULL, error = ?
+         WHERE project_id = ? AND pipeline_run_id = ? AND status = 'running'`
+      )
+      .run(
+        cancelledAt.toISOString(),
+        serializeSixbFailure(error, PIPELINE_RUN_FAILURE_CODES),
+        projectId,
+        id
+      )
+    return this.finishNow({ projectId, id, status: "cancelled", error, finishedAt: cancelledAt })
   }
 
   /** `finish`, inside the caller's transaction when there is one. */
@@ -329,6 +369,35 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
         startedAt.toISOString(),
         serializeDatasetVersionRefs(input.inputs)
       )
+  }
+
+  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord> {
+    const { projectId, id, executionToken } = input
+    return this.db
+      .transaction(() => {
+        const read = () =>
+          this.db
+            .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
+            .get(projectId, id) as PipelineStepRunDatabaseRow | null
+        const step = read()
+        if (!step) {
+          throw new PipelineRunError(
+            `[SixbSqlite] Pipeline step run '${id}' not found for project '${projectId}'.`
+          )
+        }
+
+        const run = { projectId, id: step.pipeline_run_id, executionToken }
+        requireHeldSqliteRun(this.db, PIPELINE_RUNS, run)
+        if (step.status !== "running") throw staleExecution(step.pipeline_run_id)
+
+        this.db
+          .query(
+            "UPDATE pipeline_step_runs SET commit_prepared_at = ? WHERE project_id = ? AND id = ?"
+          )
+          .run(new Date().toISOString(), projectId, id)
+        return rowToPipelineStepRunRecord(read() as PipelineStepRunDatabaseRow)
+      })
+      .immediate()
   }
 
   async finishStep(input: FinishPipelineStepRunInput): Promise<PipelineStepRunRecord> {
@@ -625,6 +694,7 @@ function rowToPipelineStepRunRecord(row: PipelineStepRunDatabaseRow): PipelineSt
     mode: row.mode,
     status: row.status,
     startedAt: new Date(row.started_at),
+    commitPreparedAt: row.commit_prepared_at ? new Date(row.commit_prepared_at) : undefined,
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     inputs: parseDatasetVersionRefs(row.inputs),
     output: row.output_version_id
@@ -671,6 +741,7 @@ interface PipelineStepRunDatabaseRow {
   mode: PipelineStepRunRecord["mode"]
   status: PipelineStepRunRecord["status"]
   started_at: string
+  commit_prepared_at: string | null
   finished_at: string | null
   inputs: string
   output_version_id: string | null

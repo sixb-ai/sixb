@@ -49,6 +49,13 @@ const attemptFailure = {
   at: "2026-06-01T11:00:00.000Z",
 } as const satisfies SixbFailure<ProjectionRunFailureCode>
 
+const cancelled = {
+  code: "runtime.cancelled",
+  message: "Cancelled.",
+  retryable: false,
+  at: "2026-06-01T12:00:00.000Z",
+} as const satisfies SixbFailure<"runtime.cancelled">
+
 const replacementIdentity = {
   projectionId: "contract.devices",
   projectionKind: "object",
@@ -569,6 +576,67 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         await expect(storage.getById({ projectId, id: input.id })).resolves.toMatchObject({
           attempt: 1,
         })
+      })
+    })
+
+    test("a cancel ends a queued run, and one of telemetry, whoever holds them", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const cancelledAt = new Date("2100-06-01T12:00:00.000Z")
+        await admitProjectionRun(context, replacementInput("queued-run"))
+        await expect(
+          storage.cancel({ projectId, id: "queued-run", cancelledAt, error: cancelled })
+        ).resolves.toMatchObject({
+          outcome: "cancelled",
+          run: { status: "cancelled", finishedAt: cancelledAt, error: cancelled },
+        })
+        expect(await storage.claimNext({ projectId })).toBeNull()
+
+        await admitProjectionRun(context, replacementInput("held-run"))
+        const taken = await storage.claimNext({ projectId })
+        const executionToken = taken?.run.execution.token as string
+        const held = { projectId, id: "held-run", executionToken }
+        await expect(
+          storage.cancel({ projectId, id: "held-run", cancelledAt, error: cancelled })
+        ).resolves.toMatchObject({ outcome: "cancelled" })
+        await expect(storage.renew(held)).resolves.toBe(false)
+        const run = await storage.getById({ projectId, id: "held-run" })
+        expect(run).toMatchObject({ status: "cancelled", startedAt: taken?.run.startedAt })
+        expect(run?.leaseExpiresAt).toBeUndefined()
+
+        await expect(
+          storage.cancel({ projectId, id: "held-run", cancelledAt, error: cancelled })
+        ).resolves.toEqual({ outcome: "ended", run: run as NonNullable<typeof run> })
+      })
+    })
+
+    // Reproduce: let `lockForMaterialization` pass a run whose lease is over. A cancel then waits
+    // for as long as the run has a commit open (README.md of `@sixb/pg`, "Run fences").
+    test("an interrupted run starts no other commit, but its execution can still end it", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const input = replacementInput("interrupted-run")
+        await admitProjectionRun(context, input)
+        await expect(storage.interrupt({ projectId, id: input.id })).resolves.toBe(false)
+        const taken = await storage.claimNext({ projectId })
+        const held = {
+          projectId,
+          id: input.id,
+          identity: replacementIdentity,
+          executionToken: taken?.run.execution.token as string,
+        }
+        await expect(storage.lockForMaterialization(held)).resolves.toMatchObject({ id: input.id })
+
+        await expect(storage.interrupt({ projectId, id: input.id })).resolves.toBe(true)
+
+        const refused = await storage.lockForMaterialization(held).catch((error: unknown) => error)
+        expect(refused).toBeInstanceOf(Error)
+        await expect(storage.renew(held)).resolves.toBe(false)
+        // Left for the cancel that follows, not for the next claim.
+        expect(await storage.claimNext({ projectId })).toBeNull()
+        await expect(
+          storage.lockForMaterialization(held, { updatesRun: true })
+        ).resolves.toMatchObject({ id: input.id, status: "running" })
       })
     })
 

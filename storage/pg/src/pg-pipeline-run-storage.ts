@@ -1,10 +1,12 @@
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
 import { assertPipelineRunExecution } from "@sixb/core/internal/pipeline-run-storage-provider"
-import { canFinishPipelineRun } from "@sixb/core/internal/storage"
+import { canFinishPipelineRun, planRunCancel } from "@sixb/core/internal/storage"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   ExecutionStorage,
   FinishPipelineRunInput,
@@ -22,6 +24,7 @@ import type {
   PipelineRunRecord,
   PipelineRunStorage,
   PipelineStepRunRecord,
+  PreparePipelineStepCommitInput,
   QueuePipelineRunInput,
   RenewRunInput,
   RequestedRun,
@@ -38,6 +41,7 @@ import {
   handBackPgRun,
   holdsPgRun,
   listLostPgRuns,
+  lockHeldPgRun,
   lockPgRun,
   mayFinishPgRun,
   type PgRunExecutionColumns,
@@ -152,17 +156,50 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
 
   async cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null> {
     const { projectId, id, error } = input
-    const finishedAt = new Date()
-    return cancelLostPgRun(this.sql, PIPELINE_RUNS, input, async (tx) => {
-      // Its running steps end in the run's transaction: a sweep that fails ends neither, so the
-      // next pass still finds the run lost.
-      await tx`
-        UPDATE pipeline_step_runs
-        SET status = 'cancelled', finished_at = ${finishedAt}, output_version_id = ${null},
-          error = ${serializeSixbFailure(error, PIPELINE_RUN_FAILURE_CODES)}::text::jsonb
+    return cancelLostPgRun(this.sql, PIPELINE_RUNS, input, (tx) =>
+      this.cancelWithSteps(tx, { projectId, id, error, cancelledAt: new Date() })
+    )
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<PipelineRunRecord>> {
+    const { projectId, id } = input
+    return runPgTransaction(this.sql, async (tx) => {
+      const run = await lockPgRun(tx, PIPELINE_RUNS, projectId, id)
+      const [saving] = await tx<Pick<PipelineStepRunDatabaseRow, "commit_prepared_at">[]>`
+        SELECT commit_prepared_at FROM pipeline_step_runs
         WHERE project_id = ${projectId} AND pipeline_run_id = ${id} AND status = 'running'
+          AND commit_prepared_at IS NOT NULL
+        LIMIT 1
       `
-      return this.finishOn(tx, { projectId, id, status: "cancelled", error, finishedAt })
+      const outcome = planRunCancel({
+        status: run.status,
+        ...(saving?.commit_prepared_at
+          ? { commitPreparedAt: new Date(saving.commit_prepared_at) }
+          : {}),
+      })
+      if (outcome !== "cancelled") return { outcome, run }
+
+      return { outcome, run: await this.cancelWithSteps(tx, input) }
+    })
+  }
+
+  /** Ends the run's running steps in its transaction: when that fails, neither has ended. */
+  private async cancelWithSteps(
+    tx: PgStoreClient,
+    { projectId, id, error, cancelledAt }: CancelRunInput
+  ): Promise<PipelineRunRecord> {
+    await tx`
+      UPDATE pipeline_step_runs
+      SET status = 'cancelled', finished_at = ${cancelledAt}, output_version_id = ${null},
+        error = ${serializeSixbFailure(error, PIPELINE_RUN_FAILURE_CODES)}::text::jsonb
+      WHERE project_id = ${projectId} AND pipeline_run_id = ${id} AND status = 'running'
+    `
+    return this.finishOn(tx, {
+      projectId,
+      id,
+      status: "cancelled",
+      error,
+      finishedAt: cancelledAt,
     })
   }
 
@@ -281,6 +318,32 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
 
         throw error
       }
+    })
+  }
+
+  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord> {
+    const { projectId, id, executionToken } = input
+    return runPgTransaction(this.sql, async (tx) => {
+      const [step] = await tx<PipelineStepRunDatabaseRow[]>`
+        SELECT * FROM pipeline_step_runs WHERE project_id = ${projectId} AND id = ${id}
+      `
+      if (!step) {
+        throw new PipelineRunError(
+          `[SixbPg] Pipeline step run '${id}' not found for project '${projectId}'.`
+        )
+      }
+
+      // The run's row is what a cancel holds: whichever has it first decides for both.
+      const run = { projectId, id: step.pipeline_run_id, executionToken }
+      await lockHeldPgRun(tx, PIPELINE_RUNS, run)
+
+      const [prepared] = await tx<PipelineStepRunDatabaseRow[]>`
+        UPDATE pipeline_step_runs SET commit_prepared_at = ${new Date()}
+        WHERE project_id = ${projectId} AND id = ${id} AND status = 'running'
+        RETURNING *
+      `
+      if (!prepared) throw staleExecution(step.pipeline_run_id)
+      return rowToPipelineStepRunRecord(prepared)
     })
   }
 
@@ -566,6 +629,7 @@ function rowToPipelineStepRunRecord(row: PipelineStepRunDatabaseRow): PipelineSt
     mode: row.mode,
     status: row.status,
     startedAt: new Date(row.started_at),
+    commitPreparedAt: row.commit_prepared_at ? new Date(row.commit_prepared_at) : undefined,
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     inputs: parseDatasetVersionRefs(row.inputs),
     output: row.output_version_id
@@ -616,6 +680,7 @@ interface PipelineStepRunDatabaseRow {
   mode: PipelineStepRunRecord["mode"]
   status: PipelineStepRunRecord["status"]
   started_at: Date | string
+  commit_prepared_at: Date | string | null
   finished_at: Date | string | null
   inputs: readonly DatasetVersionRef[] | string
   output_version_id: string | null

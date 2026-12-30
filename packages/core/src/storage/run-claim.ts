@@ -87,6 +87,26 @@ export interface CancelLostRunInput {
   readonly error: SixbFailure<"runtime.cancelled">
 }
 
+/** Ends a run for whichever execution holds it, or before one does: someone asked for it. */
+export interface CancelRunInput {
+  readonly projectId: string
+  readonly id: string
+  readonly cancelledAt: Date
+  readonly error: SixbFailure<"runtime.cancelled">
+}
+
+/**
+ * What a cancel found: the run `cancelled` by it; `ended` already, however it did; or `saving`,
+ * past the point where its rows may be in the lake. Such a run is left alone: only its execution
+ * can tell whether they landed, and it records them.
+ */
+export type CancelRunOutcome = "cancelled" | "ended" | "saving"
+
+export interface CancelRunResult<TRun> {
+  readonly outcome: CancelRunOutcome
+  readonly run: TRun
+}
+
 export interface ClaimableRun {
   readonly id: string
   readonly status: string
@@ -298,6 +318,18 @@ function lostSince(run: Omit<LostRunCandidate, "projectId">): number {
   return (run.execution?.leaseExpiresAt ?? run.startedAt ?? run.queuedAt ?? 0).valueOf()
 }
 
+/**
+ * The one decision every cancel makes, in the transaction that holds the run. `commitPreparedAt` is
+ * when an execution last got as far as a commit nothing has recorded yet.
+ */
+export function planRunCancel(run: {
+  readonly status: string
+  readonly commitPreparedAt?: Date
+}): CancelRunOutcome {
+  if (run.status !== "queued" && run.status !== "running") return "ended"
+  return run.commitPreparedAt ? "saving" : "cancelled"
+}
+
 /** What the in-memory stores keep of a claim on a run. */
 interface LeasedRun {
   readonly attempt: number
@@ -361,4 +393,12 @@ export function mayFinishRun(
 ): boolean {
   if (input.status === "cancelled" && input.executionToken === undefined) return true
   return holdsRun(run, input.executionToken)
+}
+
+/** Whether a step or a node ended with its cancelled run: a cancel ends them all at one time. */
+export function endedWith(
+  run: { readonly finishedAt?: Date },
+  part: { readonly status: string; readonly finishedAt?: Date }
+): boolean {
+  return part.status === "cancelled" && part.finishedAt?.getTime() === run.finishedAt?.getTime()
 }
