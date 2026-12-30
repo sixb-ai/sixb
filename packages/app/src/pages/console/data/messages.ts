@@ -89,8 +89,6 @@ export const en = {
   },
   syncs: {
     title: "Syncs",
-    description:
-      "Each sync copies one connector's data into a dataset, on demand or on a schedule.",
     emptyTitle: "No syncs",
     emptyDescription: "Define one in syncs/ to copy a connector's data into a dataset.",
     rowsRead: "Rows read",
@@ -237,7 +235,6 @@ export const en = {
   },
   pipelines: {
     title: "Pipelines",
-    description: "Pipelines turn datasets into new ones, one step after another.",
     emptyTitle: "No pipelines",
     emptyDescription: "Define one in pipelines/ to transform datasets.",
     stepCount: (count: number) => plural("en", count, { one: "1 step", other: `${count} steps` }),
@@ -263,10 +260,8 @@ export const en = {
   },
   projections: {
     title: "Projections",
-    description: "Projections keep object types in step with the datasets they come from.",
     emptyTitle: "No projections",
     emptyDescription: "Define one in projections/ to turn a dataset's rows into objects.",
-    tabs: { all: "All", object: "Objects", link: "Links", telemetry: "Telemetry" },
     kinds: { object: "Objects", link: "Links", telemetry: "Telemetry" },
     mappingTitle: "Field mapping",
     mappingDescription: "Which dataset column fills each field.",
@@ -384,8 +379,6 @@ export const fr: Translation<DataMessages> = {
   },
   syncs: {
     title: "Synchronisations",
-    description:
-      "Chaque synchronisation copie les données d’un connecteur dans un jeu de données, à la demande ou selon une planification.",
     emptyTitle: "Aucune synchronisation",
     emptyDescription:
       "Définissez-en une dans syncs/ pour copier les données d’un connecteur dans un jeu de données.",
@@ -537,8 +530,6 @@ export const fr: Translation<DataMessages> = {
   },
   pipelines: {
     title: "Pipelines",
-    description:
-      "Les pipelines transforment des jeux de données en de nouveaux, étape après étape.",
     emptyTitle: "Aucun pipeline",
     emptyDescription: "Définissez-en un dans pipelines/ pour transformer des jeux de données.",
     stepCount: (count: number) => plural("fr", count, { one: "1 étape", other: `${count} étapes` }),
@@ -568,12 +559,9 @@ export const fr: Translation<DataMessages> = {
   },
   projections: {
     title: "Projections",
-    description:
-      "Les projections maintiennent les types d’objets à jour avec les jeux de données dont ils proviennent.",
     emptyTitle: "Aucune projection",
     emptyDescription:
       "Définissez-en une dans projections/ pour transformer les lignes d’un jeu de données en objets.",
-    tabs: { all: "Toutes", object: "Objets", link: "Liens", telemetry: "Télémétrie" },
     kinds: { object: "Objets", link: "Liens", telemetry: "Télémétrie" },
     mappingTitle: "Correspondance des champs",
     mappingDescription: "La colonne du jeu de données qui remplit chaque champ.",

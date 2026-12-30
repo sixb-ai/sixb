@@ -29,15 +29,8 @@ export const en = {
   },
   list: {
     title: "Workflows",
-    description: "What runs on its own, step by step: each workflow, its flow and its runs.",
-    count: (count: number) =>
-      plural("en", count, { one: "1 workflow", other: `${count} workflows` }),
-    search: "Search workflows, folders, steps or inputs…",
-    matches: (shown: number, total: number) => `${shown} of ${total} workflows`,
     noneTitle: "No workflows yet",
     noneDescription: "Export a workflow from a file in workflows/ to see it here.",
-    noMatchTitle: "No matching workflows",
-    noMatchDescription: "Try another name, folder, step or input.",
     removedTitle: "Runs of removed workflows",
     removedDescription:
       "A deploy removed these workflows while runs were in progress. Open a run to cancel it.",
@@ -47,7 +40,6 @@ export const en = {
     triggers: (count: number) =>
       plural("en", count, { one: "1 trigger", other: `${count} triggers` }),
     latestRun: (when: string) => `Latest run ${when}`,
-    noRuns: "No runs yet",
   },
   when: {
     queued: (ago: string) => `queued ${ago}`,
@@ -375,16 +367,8 @@ export const fr: Translation<WorkflowMessages> = {
   },
   list: {
     title: "Workflows",
-    description:
-      "Ce qui s’exécute tout seul, étape par étape : chaque workflow, son déroulé et ses exécutions.",
-    count: (count: number) =>
-      plural("fr", count, { one: `${count} workflow`, other: `${count} workflows` }),
-    search: "Rechercher des workflows, dossiers, étapes ou entrées…",
-    matches: (shown: number, total: number) => `${shown} workflows sur ${total}`,
     noneTitle: "Aucun workflow pour l’instant",
     noneDescription: "Exportez un workflow depuis un fichier de workflows/ pour le voir ici.",
-    noMatchTitle: "Aucun workflow ne correspond",
-    noMatchDescription: "Essayez un autre nom, dossier, étape ou entrée.",
     removedTitle: "Exécutions de workflows retirés",
     removedDescription:
       "Un déploiement a retiré ces workflows pendant des exécutions. Ouvrez une exécution pour l’annuler.",
@@ -395,7 +379,6 @@ export const fr: Translation<WorkflowMessages> = {
     triggers: (count: number) =>
       plural("fr", count, { one: `${count} déclencheur`, other: `${count} déclencheurs` }),
     latestRun: (when: string) => `Dernière exécution ${when}`,
-    noRuns: "Aucune exécution pour l’instant",
   },
   when: {
     queued: (ago: string) => `mise en file ${ago}`,

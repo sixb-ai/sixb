@@ -57,7 +57,7 @@ const item = (id: string, folder: string, more: Partial<DefinitionItem> = {}): D
 })
 
 const items = [
-  item("sync-github-labels", "github"),
+  item("sync-github-labels", "github", { keywords: ["Issue label"] }),
   item("sync-github-commits", "github", { failing: true }),
   item("sync-google-calendars", "google"),
   item("sync-google-messages", "google", { lastRanAt: undefined }),
@@ -104,7 +104,7 @@ function renderList(page: string, path = "/console/syncs") {
             items={items}
             error={null}
             day={day}
-            empty={{ icon: RefreshCw, title: "No syncs", description: "", loadFailed: "" }}
+            empty={{ icon: RefreshCw, title: "No syncs", description: "" }}
           />
         </MemoryRouter>
       </SectionsProvider>
@@ -158,6 +158,9 @@ test("a search and a filter look inside closed folders", () => {
   fireEvent.click(view.getByRole("button", { name: /^google/ }))
   type("GOOGLE")
   expect(rows(view)).toEqual(["sync-google-calendars", "sync-google-messages"])
+
+  type("issue")
+  expect(rows(view)).toEqual(["sync-github-labels"])
 
   type("invoices")
   expect(view.getByText("Nothing matches")).toBeDefined()

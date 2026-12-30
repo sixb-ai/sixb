@@ -14,10 +14,12 @@ import {
   getConnectorQueryKey,
   getDatasetQueryKey,
   getLakeHealthQueryKey,
+  getRunDayQueryKey,
   getSyncQueryKey,
   listConnectorAccountsQueryKey,
   listDatasetRowsQueryKey,
   listDatasetVersionsQueryKey,
+  listProjectionsQueryKey,
   listSyncRunsQueryKey,
   listSyncsQueryKey,
   listWebhookRunsQueryKey,
@@ -33,6 +35,7 @@ import {
   ConsoleDatasetPage,
   ConsoleDatasetsPage,
   ConsoleLakeHealthRedirect,
+  ConsoleProjectionsPage,
   ConsoleSyncPage,
   ConsoleSyncsPage,
   SectionsProvider,
@@ -638,6 +641,62 @@ describe("a sync of an OAuth connector", () => {
     })
     const busy = view.getByRole("button", { name: "Syncing…" })
     expect(busy.hasAttribute("disabled")).toBe(true)
+  })
+})
+
+describe("Projections", () => {
+  // Removal proof: drop the row's `keywords`, and nothing matches "Invoice".
+  test("say how many times each ran and how long it took, and are found by what they fill", () => {
+    const ranAt = new Date(Date.now() - 3_600_000)
+    const latestRun = {
+      id: "prj_1",
+      projectId: "p",
+      status: "succeeded",
+      queuedAt: ranAt.toISOString(),
+      startedAt: ranAt.toISOString(),
+      finishedAt: new Date(ranAt.getTime() + 12_000).toISOString(),
+    }
+    const projection = (id: string, objectTypeId: string, run: typeof latestRun | null) => ({
+      _tag: "ObjectProjectionDefinition",
+      id,
+      objectTypeId,
+      datasetId: `erp.${id}`,
+      latestRun: run,
+    })
+    const { view } = renderPage(<ConsoleProjectionsPage />, {
+      path: "/console/projections",
+      data: [
+        [
+          listProjectionsQueryKey(),
+          {
+            objectProjections: [
+              projection("bills", "Invoice", latestRun),
+              projection("people", "Customer", null),
+            ],
+            linkProjections: [],
+            telemetryProjections: [],
+          },
+        ],
+        [
+          getRunDayQueryKey({ query: { kind: "projection" } }),
+          {
+            from: new Date(Date.now() - 86_400_000).toISOString(),
+            to: new Date().toISOString(),
+            definitions: [{ definitionId: "bills", total: 48, failed: 0, marks: [] }],
+          },
+        ],
+      ],
+    })
+
+    expect(view.getByTitle("bills").textContent).toBe("bills4812s")
+    expect(view.getByTitle("people").textContent).toBe("peopleNever run")
+
+    const search = view.getByLabelText("Find in Projections")
+    fireEvent.focusIn(search)
+    fireEvent.input(search, { target: { value: "invoice" } })
+    fireEvent.keyUp(search, { key: "e" })
+    expect(view.getByTitle("bills")).toBeDefined()
+    expect(view.queryByTitle("people")).toBeNull()
   })
 })
 

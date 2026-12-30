@@ -94,6 +94,10 @@ describe("Console › Workflows", () => {
           total: 1,
         })
       }
+      if (url.pathname === "/api/runs/day") {
+        const to = new Date().toISOString()
+        return Response.json({ from: to, to, definitions: [] })
+      }
       return Response.json([])
     }
     client.setConfig({ fetch: Object.assign(api, { preconnect: fetch.preconnect }) })

@@ -108,8 +108,12 @@ export function shortName({ id, folder }: Definition, kind: string): string {
   )
 }
 
-/** `name` without the first of these it starts with, unless that is all it says. */
+/**
+ * `name` without the first of these it starts with, unless that is all it says: `dunning-notice` in
+ * a folder `dunning-notice` keeps both words.
+ */
 function withoutPrefix(name: string, prefixes: readonly string[]): string {
+  if (prefixes.includes(name)) return name
   const said = prefixes.find(
     (prefix) => prefix && name.startsWith(prefix) && /^[-._]./.test(name.slice(prefix.length))
   )

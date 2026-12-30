@@ -8,7 +8,8 @@ export type DefinitionDay = GetRunDayResponse["definitions"][number]
 export type RunMark = DefinitionDay["marks"][number]
 
 export const DAY_MS = 24 * 60 * 60_000
-const REFRESH_MS = 60_000
+/** Events refresh it sooner, on the kinds that have them. */
+export const DAY_REFRESH_MS = 60_000
 
 /** How the last 24 hours went for each definition of a kind. */
 export interface RunDay {
@@ -22,8 +23,7 @@ export function useRunDay(kind: RunKind): RunDay {
   const { data, dataUpdatedAt, isError } = useQuery({
     ...getRunDayOptions({ query: { kind } }),
     retry: false,
-    // Events refresh it sooner, on the kinds that have them.
-    refetchInterval: REFRESH_MS,
+    refetchInterval: DAY_REFRESH_MS,
   })
   return useMemo(
     () => ({

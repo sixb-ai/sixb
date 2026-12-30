@@ -16,7 +16,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUpRight,
   ChevronLeft,
-  ChevronRight,
   Database,
   History,
   Loader2,
@@ -26,14 +25,9 @@ import {
 } from "lucide-react"
 import { lazy, type ReactNode, Suspense, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
-import {
-  DetailFallback,
-  notify,
-  SectionPage,
-  SectionWorkspace,
-  WorkspaceHeader,
-} from "../../section-page"
+import { folderBack } from "../../folders"
+import { pipelineHref } from "../../routes"
+import { DetailFallback, notify, SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import {
   apiErrorMessage,
   FailureSummary,
@@ -42,10 +36,7 @@ import {
   IconTile,
   isUnrecorded,
   MetaDot,
-  Panel,
   PanelEmpty,
-  PanelRow,
-  PanelSkeleton,
   Pill,
   RunStatusPill,
   SkeletonText,
@@ -55,102 +46,45 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
-import { LateEvents } from "../late-events"
-import { MetaSkeleton, PillSkeleton, SkeletonBlock, TrailingSkeleton } from "../skeletons"
+import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { useRunDay } from "../definitions/run-day"
+import { useRunFigures } from "../definitions/run-figures"
+import { MetaSkeleton, PillSkeleton, SkeletonBlock } from "../skeletons"
 import { datasetGridColumns } from "./datasets"
 import { useDatasetLiveUpdates, usePipelineLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
 import { ScheduleMeta } from "./shared"
 
-/** Console › Pipelines: what turns datasets into new ones, and how each last ran. */
+/** Console › Pipelines: what turns datasets into new ones, and how its day went. */
 export function ConsolePipelinesPage() {
   const messages = useDataMessages()
-  const format = useFormat()
   usePipelineLiveUpdates()
-  const pipelinesQuery = useQuery({ ...listPipelinesOptions(), retry: false })
-  const browser = useFolderBrowser({
-    items: pipelinesQuery.data ?? noItems,
-    title: messages.pipelines.title,
-    description: messages.pipelines.description,
-  })
+  const day = useRunDay("pipeline")
+  const figures = useRunFigures(day)
+  const { data, error } = useQuery({ ...listPipelinesOptions(), retry: false })
+  const items = data?.map(({ id, folder, graph, latestRun }): DefinitionItem => ({
+    id,
+    folder,
+    keywords: graph.nodes.flatMap(({ step }) => [step.id, step.output.id]),
+    href: pipelineHref(id),
+    ...figures.of(id, latestRun),
+  }))
 
   return (
-    <SectionPage section="console" page="pipelines" {...browser.frame}>
-      <LateEvents />
-      {pipelinesQuery.isSuccess && pipelinesQuery.data.length > 0 ? (
-        <FolderContents browser={browser} rootLabel={messages.pipelines.title}>
-          {(pipelines) => (
-            <Panel>
-              {pipelines.map((pipeline) => {
-                const steps = pipeline.graph.nodes
-                const output = steps.at(-1)?.step.output.id
-                return (
-                  <PanelRow
-                    key={pipeline.id}
-                    href={`/console/pipelines/${encodeURIComponent(pipeline.id)}`}
-                    leading={<IconTile icon={Workflow} />}
-                    title={<span className="truncate">{humanize(pipeline.id)}</span>}
-                    meta={
-                      <>
-                        <span>{messages.pipelines.stepCount(steps.length)}</span>
-                        {output ? (
-                          <>
-                            <MetaDot />
-                            <span className="truncate">{messages.common.writes(output)}</span>
-                          </>
-                        ) : null}
-                        {pipeline.triggers.map((trigger) => (
-                          <ScheduleMeta key={trigger.scheduleId} id={trigger.scheduleId} />
-                        ))}
-                        {pipeline.latestRun ? (
-                          <>
-                            <MetaDot />
-                            <span>
-                              {format.relative(
-                                pipeline.latestRun.startedAt ?? pipeline.latestRun.queuedAt
-                              )}
-                            </span>
-                          </>
-                        ) : null}
-                      </>
-                    }
-                    trailing={
-                      <>
-                        {pipeline.latestRun ? (
-                          <RunStatusPill status={pipeline.latestRun.status} />
-                        ) : (
-                          <Pill tone="muted">{messages.common.neverRun}</Pill>
-                        )}
-                        <ChevronRight className="size-4 text-muted-foreground/60" />
-                      </>
-                    }
-                  />
-                )
-              })}
-            </Panel>
-          )}
-        </FolderContents>
-      ) : (
-        <Panel>
-          {pipelinesQuery.isPending ? (
-            <PanelSkeleton rows={3} interactive trailing={<TrailingSkeleton chevron />} />
-          ) : pipelinesQuery.isError ? (
-            <PanelEmpty
-              tone="error"
-              icon={Workflow}
-              title={messages.pipelines.title}
-              description={apiErrorMessage(pipelinesQuery.error, messages.common.loadFailed)}
-            />
-          ) : (
-            <PanelEmpty
-              icon={Workflow}
-              title={messages.pipelines.emptyTitle}
-              description={messages.pipelines.emptyDescription}
-            />
-          )}
-        </Panel>
-      )}
-    </SectionPage>
+    <DefinitionList
+      page="pipelines"
+      kind="pipeline"
+      title={messages.pipelines.title}
+      columns={figures.columns}
+      items={items}
+      error={error}
+      day={day}
+      empty={{
+        icon: Workflow,
+        title: messages.pipelines.emptyTitle,
+        description: messages.pipelines.emptyDescription,
+      }}
+    />
   )
 }
 
