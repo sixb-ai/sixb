@@ -16,8 +16,8 @@ export { ConsolePipelinePage, ConsolePipelinesPage } from "./pages/console/data/
 export { ConsoleProjectionPage, ConsoleProjectionsPage } from "./pages/console/data/projections"
 export { ConsoleSyncPage, ConsoleSyncsPage } from "./pages/console/data/syncs"
 export { ConsoleLogsPage } from "./pages/console/logs"
+export { ConsoleGraphRedirect } from "./pages/console/moved"
 export { ConsoleActionsPage } from "./pages/console/ontology/actions"
-export { ConsoleGraphPage } from "./pages/console/ontology/graph"
 export { ObjectPage } from "./pages/console/ontology/object-page"
 export {
   ConsoleObjectTypePage,

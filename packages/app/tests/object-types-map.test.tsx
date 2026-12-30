@@ -8,7 +8,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
-import { ConsoleObjectTypesPage, SectionsProvider } from "../src/pages"
+import { ConsoleGraphRedirect, ConsoleObjectTypesPage, SectionsProvider } from "../src/pages"
 import { installDom } from "./helpers/dom"
 
 installDom([
@@ -60,6 +60,10 @@ const types = [
 ]
 
 function openMap(query = "") {
+  return open(`/console/object-types?view=map${query}`)
+}
+
+function open(address: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
   })
@@ -71,10 +75,11 @@ function openMap(query = "") {
   }
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[`/console/object-types?view=map${query}`]}>
+      <MemoryRouter initialEntries={[address]}>
         <SectionsProvider>
           <Routes>
             <Route path="/console/object-types" element={<ConsoleObjectTypesPage />} />
+            <Route path="/console/graph" element={<ConsoleGraphRedirect />} />
           </Routes>
           <Address />
         </SectionsProvider>
@@ -135,6 +140,12 @@ describe("the object types map", () => {
     // A note may be about any type, so it links here too.
     expect(sideOf("Links here")).toBe("Links hereContractsContract VersionNoteAbout")
     expect(sideOf("Links to")).toBe("Links toOrganizationClient")
+  })
+
+  test("opens from an address of the graph it replaces, on the same type", () => {
+    expect(open("/console/graph?type=Contract").getByTestId("address").textContent).toBe(
+      "/console/object-types?view=map&type=Contract"
+    )
   })
 
   test("says when no type has the address's id", () => {

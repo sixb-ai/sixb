@@ -297,7 +297,7 @@ function normalize(value: string): string {
   return value.toLowerCase().replace(/[\s_.-]+/g, "")
 }
 
-export function matchesType(type: ObjectTypeSummary, query: string): boolean {
+function matchesType(type: ObjectTypeSummary, query: string): boolean {
   if (
     type.id.toLowerCase().includes(query) ||
     type.name.toLowerCase().includes(query) ||
