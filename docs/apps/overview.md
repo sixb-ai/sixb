@@ -98,9 +98,9 @@ module scope. Set the page title and app icons through [Customization](customiza
 
 `AppShell` frames every page with a sidebar: the app's name, **Search**, your navigation, and a
 menu for the signed-in user with the [Console](#console), [Settings](#settings), theme switching,
-and sign-out. Opening a section swaps
-the sidebar for its pages, with a link back. When the project has an agent, it waits docked beside
-every page but Home and its own pages. Sixb includes its styles, so it needs no stylesheet of yours.
+and sign-out. Opening Settings swaps the sidebar for its pages, with a link back; the Console has a
+page of its own. When the project has an agent, it waits docked beside every page but Home and its
+own pages. Sixb includes its styles, so it needs no stylesheet of yours.
 
 File: `app/layout.tsx`
 
@@ -149,12 +149,12 @@ To build your own sidebar, use the same parts with the `@sixb/ui` sidebar compon
 | Part | Shows |
 | --- | --- |
 | `SearchCommand` | A **Search** button, and ⌘K anywhere: your `pages`, Artifacts, every section page the person may open, and objects as they type |
-| `SectionNav` | The open section's pages with a link back, and its `fallback` everywhere else |
+| `SectionNav` | The pages of Settings with a link back while it is open, and its `fallback` everywhere else |
 | `UserMenu` | The person, Artifacts, the sections they may open, theme switching, and sign-out |
 | `AgentDock` | The project's agent, collapsed beside the page until opened; nothing without an agent |
 
-Wrap your own navigation in `SectionNav` so that opening the Console or Settings swaps it for the
-section's pages, and keep your header and footer around it:
+Wrap your own navigation in `SectionNav` so that opening Settings swaps it for its pages, and keep
+your header and footer around it:
 
 ```tsx
 import { SectionNav, UserMenu } from "@sixb/app"
@@ -170,14 +170,13 @@ import { Sidebar, SidebarContent, SidebarFooter } from "@sixb/ui/components"
 </Sidebar>
 ```
 
-Without a `SectionNav`, a section shows its pages as tabs above the page, so a sidebar with only
+Without a `SectionNav`, Settings shows its pages as tabs above the page, so a sidebar with only
 `UserMenu` still reaches every page. With authentication off nobody signs in, and the menu's button
 reads **Sign-in off**. `useSections()` returns the same sections for drawing your own.
 
-Section pages bring their own margins, and a dataset's rows and a pipeline's canvas fill the
-height they are given. If your layout wraps pages in padding or a maximum width, leave it off while
-`useCurrentSection()` returns a section. A page of yours that replaces a section page counts as one
-too, so give it margins of its own:
+The pages of Settings bring their own margins. If your layout wraps pages in padding or a maximum
+width, leave it off while `useCurrentSection()` returns a section. A page of yours that replaces one
+of them counts too, so give it margins of its own:
 
 ```tsx
 const inSection = useCurrentSection() !== null
@@ -254,8 +253,13 @@ Settings needs a signed-in person, so it is absent when authentication is off.
 ## Console
 
 Every app includes the Console, in the user menu for [those granted it](#choose-who-sees-the-console):
-how data reaches the project, what the project models, and the logs its runs write. The sidebar lists Data and Ontology under their own headings,
-counting what each holds, then Logs and Branches.
+how data reaches the project, what the project models, and the logs its runs write.
+
+It takes the whole window, in place of your layout, so it is the same in every project and needs
+nothing from yours. Its sidebar lists every page with how many things it holds, and leads back to
+the page the person came from. In a smaller window the sidebar shows icons, and on a phone it opens
+from the top bar. Search and the project's agent stay at hand. Colors and fonts your `globals.css`
+sets on `:root` and `.dark` apply to it too.
 
 | Group | Page | Path | Shows |
 | --- | --- | --- | --- |
@@ -273,7 +277,8 @@ counting what each holds, then Logs and Branches.
 | | Branches | `/console/branches` | The [branches next to production](../deployment/branches.md) and their copies of its data: **Open** a preview signed in, delete a copy or a branch |
 
 Each item opens a page under its list, such as `/console/syncs/crm-accounts`. As with Settings, a
-page of your own at the same path replaces the built-in one.
+page of your own at the same path replaces the built-in one. It opens inside the Console, so wrap it
+in any provider of your layout that it needs.
 
 Each run sits with what ran: a sync's on its sync, a pipeline's on its pipeline, a projection's on
 its projection and a webhook delivery on its connector. A workflow or action run opens its own page,
@@ -317,9 +322,8 @@ import { SyncButton } from "@sixb/app"
 Every object has a page at `/objects/:objectTypeId/:primaryId`, such as `/objects/Deal/D-48231`,
 whatever section a person can see: its properties, its telemetry live with a trend over time, the
 objects it links to and those that link to it, and its type's actions. References to an object
-anywhere in the app open its page. For those who can open the [Console](#console), the sidebar
-stays on it, with Objects current. As with any built-in page, a page of your own at the same path
-replaces it.
+anywhere in the app open its page, inside your layout. As with any built-in page, a page of your own
+at the same path replaces it.
 
 Each property's name is marked with where its value comes from: imported by a projection, edited,
 or set by telemetry. Selecting it shows the trail behind the value: the edit, who asked for it and

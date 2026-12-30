@@ -31,6 +31,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `sixb dev` reads `app/layout.tsx` again once you fix an error it threw, without a restart.
 - `RedisBroker` sends commands as they come instead of one after another, so many callers publish
   several times faster, most of all when Redis is on another machine.
+- The Console takes the whole window, with a sidebar of its own that is always there: icons in a
+  smaller window, a menu on a phone. It looks the same in every project, and leads back to the page
+  you came from. Settings stays inside your app. See [Console](docs/apps/overview.md#console).
 
 ### Upgrade notes
 
@@ -60,6 +63,13 @@ Sixb packages are versioned independently. Each release entry names the packages
   runs first; another attempt takes them up. See [Services](docs/deployment/servers.md#services).
 - If your project sets `SIXB_HOST_PROCESSES` and uses `sixb deploy`, remove it from the workers'
   environment. A worker would divide its own limit by it, and plan for less memory than it has.
+- Pages under `/console` no longer render inside your `app/layout.tsx`. Three things to check:
+  - A page of yours that replaces a Console page loses the providers of your layout. Wrap the page in
+    the ones it needs.
+  - Colors and fonts set on an element of your layout no longer reach the Console. Set them on
+    `:root` and `.dark` in `app/globals.css`.
+  - Code in your layout that handled the Console, such as its margins, can go. Settings still uses
+    `SectionNav` and `useCurrentSection()`.
 
 ### Fixes
 
