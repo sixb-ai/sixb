@@ -97,7 +97,8 @@ function ConsoleSidebar() {
       </SidebarHeader>
       <SidebarContent
         className={cn(
-          "[&_[data-slot=sidebar-menu-badge]]:font-normal [&_[data-slot=sidebar-menu-badge]]:opacity-60",
+          // Among icons, a badge is only its mark, on the icon's corner.
+          "group-data-[collapsible=icon]:[&_[data-slot=sidebar-menu-badge]]:top-1.5 group-data-[collapsible=icon]:[&_[data-slot=sidebar-menu-badge]]:flex group-data-[collapsible=icon]:[&_[data-slot=sidebar-menu-badge]]:h-auto group-data-[collapsible=icon]:[&_[data-slot=sidebar-menu-badge]]:min-w-0 group-data-[collapsible=icon]:[&_[data-slot=sidebar-menu-badge]]:px-0.5",
           // Rows a thumb can hit.
           isMobile &&
             "[&_[data-slot=sidebar-menu-badge]]:top-2.5 [&_[data-slot=sidebar-menu-button]]:h-10"
