@@ -1275,6 +1275,27 @@ describe("a board opened over its canvas", () => {
     sectionFull.view.unmount()
   })
 
+  test("opens on a tall board with its name clear of the zoom menu", async () => {
+    // The menu ends 48 pixels down, and the name takes 30 above its board. Reproduce by framing
+    // the board with CANVAS_FIT_PADDING: its top is then higher, and on a phone the menu covers
+    // the buttons by its name.
+    const { default: CanvasBoard } = await import("../src/artifacts/renderers/canvas/canvas")
+    const tall = canvasOf({ items: [{ ...board("home"), h: 2000 }, board("pay", 520)] })
+    const view = render(
+      <QueryClientProvider client={client()}>
+        <CanvasBoard canvas={tall} version={version} title="Checkout" mode="light" focus="home" />
+      </QueryClientProvider>
+    )
+    await act(async () => {})
+
+    // The board lies at 0, so its top on screen is how far the view is moved down.
+    const moved =
+      view.container.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform
+    const top = Number(/translate\([^,]+,\s*([\d.-]+)px\)/.exec(moved ?? "")?.[1])
+    expect(top).toBeGreaterThanOrEqual(84)
+    view.unmount()
+  })
+
   /** The opened board's box on screen, and the size its page is laid out at. */
   const shown = (view: ReturnType<typeof render>) => {
     const page = view.container.querySelector<HTMLElement>('[style*="scale("]')
