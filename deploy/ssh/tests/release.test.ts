@@ -818,6 +818,41 @@ describe("a release with storage migrations", () => {
     )
   })
 
+  // The app is down until both have stopped. Reproduce: stop the services one after the other; the
+  // workers are then asked only once the agents have stopped, and this waits for them forever.
+  test("stops blue's agents and workers together", async () => {
+    const server = new FakeServer()
+    const web = release.services.find(({ name }) => name === "web")!
+    await liveInBlue(server, {
+      ...release,
+      services: [
+        ...release.services,
+        { ...web, name: "agents", kind: "agents" },
+        { ...web, name: "workers", kind: "workers" },
+      ],
+    })
+    server.pendingMigrations = true
+
+    const bothAsked = Promise.withResolvers<void>()
+    const supervise = server.supervise.bind(server)
+    server.supervise = async (runDir, command, service, options) => {
+      await supervise(runDir, command, service, options)
+      if (service === "workers") bothAsked.resolve()
+      if (service === "agents") await bothAsked.promise
+    }
+
+    await runRelease(plan(), server, { home, user: "deploy" })
+
+    const migrate = server.calls.indexOf("bun sixb check --migrate --lake")
+    expect(server.calls.slice(0, migrate).filter((call) => call.startsWith("blue stop"))).toEqual([
+      "blue stop web",
+      "blue stop agents",
+      "blue stop workers",
+      "blue stop watcher",
+      "blue stop orchestrator",
+    ])
+  })
+
   // Reproduce: drop the undo that starts blue again; a release that fails after migrating then
   // leaves nothing serving. Or have `startLive` return "whole" without asking `/ready`: blue's
   // orchestrator then runs on a database newer than it.
