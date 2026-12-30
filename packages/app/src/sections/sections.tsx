@@ -6,6 +6,7 @@ import {
   Braces,
   Brain,
   Cable,
+  CalendarClock,
   ChartNoAxesCombined,
   Database,
   Gauge,
@@ -148,6 +149,7 @@ const pageIcons: Record<string, ComponentType<{ readonly className?: string }>> 
   objects: Box,
   actions: Bolt,
   workflows: GitBranch,
+  schedules: CalendarClock,
   rules: ListChecks,
   branches: GitFork,
 }

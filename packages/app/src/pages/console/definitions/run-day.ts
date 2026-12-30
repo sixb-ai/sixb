@@ -35,17 +35,17 @@ export function useRunDay(kind: RunKind): RunDay {
   )
 }
 
-/** The days of everything that writes one dataset, as the dataset's. */
-export function writersDay(
-  datasetId: string,
-  writers: readonly (DefinitionDay | undefined)[]
+/** Several definitions' days as one, such as a dataset's from everything that writes it. */
+export function mergeDays(
+  id: string,
+  each: readonly (DefinitionDay | undefined)[]
 ): DefinitionDay | undefined {
-  const [first, ...others] = writers.filter((day) => day !== undefined)
-  if (!first || others.length === 0) return first && { ...first, definitionId: datasetId }
+  const [first, ...others] = each.filter((day) => day !== undefined)
+  if (!first || others.length === 0) return first && { ...first, definitionId: id }
 
   const days = [first, ...others]
   return {
-    definitionId: datasetId,
+    definitionId: id,
     total: days.reduce((sum, day) => sum + day.total, 0),
     failed: days.reduce((sum, day) => sum + day.failed, 0),
     failing: days.find((day) => day.failing)?.failing,

@@ -6,6 +6,7 @@ import {
   listObjectTypesOptions,
   listPipelinesOptions,
   listProjectionsOptions,
+  listSchedulesOptions,
   listSyncsOptions,
   listWorkflowsOptions,
   objectCountOptions,
@@ -99,6 +100,7 @@ function usePageCounts(section: AppSectionId | undefined): Readonly<Record<strin
   const objects = useQuery({ ...objectCountOptions(), ...open }).data
   const actions = useQuery({ ...listActionsOptions(), ...open }).data
   const workflows = useQuery({ ...listWorkflowsOptions(), ...watched }).data
+  const schedules = useQuery({ ...listSchedulesOptions(), ...open }).data
   const connectors = useQuery({ ...listConnectorsOptions(), ...open }).data
   const syncs = useQuery({ ...listSyncsOptions(), ...watched }).data
   const datasets = useQuery({ ...listDatasetsOptions(), ...open }).data
@@ -131,5 +133,6 @@ function usePageCounts(section: AppSectionId | undefined): Readonly<Record<strin
     "/console/objects": { holds: objects },
     "/console/actions": { holds: actions?.length },
     "/console/workflows": { holds: workflows?.length, failing: workflowsFailing },
+    "/console/schedules": { holds: schedules?.length },
   }
 }

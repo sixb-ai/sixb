@@ -98,8 +98,9 @@ const allConsolePages = [
   ...dataPages,
   "object-types",
   "objects",
-  "actions",
   "workflows",
+  "actions",
+  "schedules",
   "logs",
   "branches",
 ]

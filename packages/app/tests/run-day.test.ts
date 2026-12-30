@@ -5,9 +5,9 @@ import {
   dayTicks,
   type DefinitionDay,
   definitionState,
+  mergeDays,
   mergeMarks,
   type RunMark,
-  writersDay,
 } from "../src/pages/console/definitions/run-day"
 
 const at = (time: string) => `2026-10-07T${time}:00.000Z`
@@ -105,10 +105,10 @@ test("a dataset's day is that of all that writes it", () => {
     latest: { status: "failed", startedAt: at("10:00") },
   })
 
-  expect(writersDay("orders", [undefined, nightly])).toEqual({ ...nightly, definitionId: "orders" })
-  expect(writersDay("orders", [undefined])).toBeUndefined()
+  expect(mergeDays("orders", [undefined, nightly])).toEqual({ ...nightly, definitionId: "orders" })
+  expect(mergeDays("orders", [undefined])).toBeUndefined()
 
-  const both = writersDay("orders", [nightly, hourly])
+  const both = mergeDays("orders", [nightly, hourly])
   expect(both).toMatchObject({
     total: 3,
     failed: 1,
