@@ -1391,6 +1391,7 @@ describe("bound Sixb surface", () => {
         "objects",
         "pipelines",
         "projections",
+        "runs",
         "schedules",
         "shares",
         "syncs",
