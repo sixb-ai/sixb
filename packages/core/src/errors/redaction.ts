@@ -4,13 +4,13 @@ const REDACTED = "[REDACTED]"
 const MAX_CONTEXT_DEPTH = 12
 const MAX_CONTEXT_ENTRIES = 1024
 const SENSITIVE_KEY =
-  /password|passwd|passphrase|secret|token|credential|authorization|cookie|privatekey|apikey|accesskey|accountkey|connectionstring|databaseurl|clientassertion|signature/i
+  /password|passwd|passphrase|secret|token|credential|authorization|cookie|(?:private|api|access|account|signing|encryption)key|connectionstring|databaseurl|clientassertion|signature/i
 const PRIVATE_CONTAINER =
   /^(?:request|response)(?:body|headers)?$|^(?:headers|body|payload|env|environment)$/i
 
 /** What a secret in a text is called, after any prefix: `MY_API_KEY`, `awsSecretAccessKey`. */
 const SECRET_NAMES =
-  "password|passwd|passphrase|secret|token|(?:api|access|account|private)[-_ ]?key|credential|signature"
+  "password|passwd|pwd|passphrase|secret|token|(?:api|access|account|private|secret|signing|encryption)[-_ ]?key|credential|signature"
 const QUOTED = `"[^"\\r\\n]*"|'[^'\\r\\n]*'`
 
 /** Matches a name up to its value, as in `name=`, `name: ` and `"name":`, escaped or not. */
