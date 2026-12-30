@@ -114,6 +114,10 @@ function renderActions(options: { readonly branch?: string; readonly simulates?:
     }
     if (url.pathname === "/api/action-runs")
       return Response.json({ runs: [], hasMore: false, total: 0 })
+    if (url.pathname === "/api/runs/day") {
+      const to = new Date().toISOString()
+      return Response.json({ from: to, to, definitions: [] })
+    }
     return Response.json([])
   }
   client.setConfig({ fetch: Object.assign(api, { preconnect: fetch.preconnect }) })
@@ -145,7 +149,7 @@ function renderActions(options: { readonly branch?: string; readonly simulates?:
 }
 
 async function openForm(view: ReturnType<typeof render>) {
-  fireEvent.click(await view.findByRole("button", { name: /send invoice/i }))
+  fireEvent.click(await view.findByTitle("sendInvoice"))
   return within(await view.findByRole("dialog"))
 }
 

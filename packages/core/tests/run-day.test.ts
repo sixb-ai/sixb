@@ -51,7 +51,12 @@ describe("a definition's day", () => {
       span("orders", "succeeded", "09:26", "09:27"),
     ])
 
-    expect(day).toMatchObject({ definitionId: "orders", total: 5, failed: 1 })
+    expect(day).toMatchObject({
+      definitionId: "orders",
+      total: 5,
+      failed: 1,
+      latest: { status: "succeeded", startedAt: at("09:26"), finishedAt: at("09:27") },
+    })
     expect(day?.marks).toEqual([
       { from: at("09:00"), to: at("09:16"), status: "succeeded", runs: 3 },
       { from: at("09:10"), to: at("09:11"), status: "failed", runs: 1 },
@@ -216,6 +221,7 @@ describe("sixb.runs", () => {
           total: 1,
           failed: 0,
           usualMs: 3 * 60_000,
+          latest: { status: "running", startedAt: day(14) },
           marks: [{ from: day(14), status: "running", runs: 1 }],
         },
       ],

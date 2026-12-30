@@ -67,6 +67,7 @@ const definitionDay = (definitionId: string, more: Partial<DefinitionDay>): Defi
   definitionId,
   total: 1,
   failed: 0,
+  latest: { status: "succeeded", startedAt: ago(30), finishedAt: ago(30) },
   marks: [],
   ...more,
 })

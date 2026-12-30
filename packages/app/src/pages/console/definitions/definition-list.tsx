@@ -5,7 +5,7 @@
  * On a narrow page a name sits over its day, and a folder shows what is failing or running, then how
  * many more it holds.
  */
-import { Input } from "@sixb/ui/components"
+import { Button, Input } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { ChevronDown, Folder, type LucideIcon } from "lucide-react"
@@ -80,6 +80,8 @@ export interface DefinitionListProps {
     readonly title: string
     readonly description: string
   }
+  /** Where every run of this kind is listed. */
+  readonly runsHref?: string
   /** What the page shows under the list, whether or not the list has anything. */
   readonly children?: ReactNode
 }
@@ -102,6 +104,7 @@ export function DefinitionList({
   error,
   day,
   empty,
+  runsHref,
   children,
 }: DefinitionListProps) {
   const messages = useDefinitionMessages()
@@ -145,11 +148,11 @@ export function DefinitionList({
             placeholder={messages.find}
             aria-label={messages.findIn(title)}
             autoComplete="off"
-            className="h-[34px] w-full bg-card shadow-none max-sm:h-10 sm:w-44"
+            className="h-[34px] bg-card shadow-none max-sm:h-10 max-sm:min-w-32 max-sm:flex-1 sm:w-44"
           />
           <PageTabs
             variant="segmented"
-            className="mt-0 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center"
+            className="mt-0 self-center max-sm:order-last max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center"
             label={messages.show}
             tabs={[
               { id: "all", label: messages.all, count: entries.length },
@@ -169,6 +172,11 @@ export function DefinitionList({
               )
             }
           />
+          {runsHref ? (
+            <Button asChild variant="outline" className="h-[34px] shadow-none max-sm:h-10">
+              <Link to={runsHref}>{messages.allRuns}</Link>
+            </Button>
+          ) : null}
         </>
       }
     >

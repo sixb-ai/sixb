@@ -34286,6 +34286,18 @@ export type GetRunDayResponses = {
         inARow: number
       }
       /**
+       * The run that started last.
+       */
+      latest: {
+        status:
+          "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "superseded"
+        startedAt: string
+        /**
+         * Absent while it has not ended.
+         */
+        finishedAt?: string
+      }
+      /**
        * In the order they started.
        */
       marks: Array<{

@@ -6,10 +6,15 @@ import { OPENAPI_TAGS } from "../openapi/tags"
 import { ActiveRunsResponseSchema, RunDayQuerySchema, RunDayResponseSchema } from "../schemas/runs"
 import { toIsoString } from "../utils/http"
 
-function serializeDefinitionDay({ failing, marks, ...day }: DefinitionRunDay) {
+function serializeDefinitionDay({ failing, latest, marks, ...day }: DefinitionRunDay) {
   return {
     ...day,
     failing: failing && { ...failing, since: toIsoString(failing.since) },
+    latest: {
+      status: latest.status,
+      startedAt: toIsoString(latest.startedAt),
+      finishedAt: latest.finishedAt && toIsoString(latest.finishedAt),
+    },
     marks: marks.map((mark) => ({
       ...mark,
       from: toIsoString(mark.from),

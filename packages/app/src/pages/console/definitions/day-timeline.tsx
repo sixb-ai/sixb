@@ -101,7 +101,11 @@ export function DayAxis({
     [locale]
   )
   return (
-    <span ref={dayRef} aria-hidden className="relative block h-full min-w-0 tabular-nums">
+    <span
+      ref={dayRef}
+      aria-hidden
+      className="@container relative block h-full min-w-0 tabular-nums"
+    >
       {dayTicks(now)
         // The first and the last hours would run into the names and into "Now".
         .filter((tick) => tick.left > 0.05 && tick.left < 0.88)
@@ -111,7 +115,10 @@ export function DayAxis({
           <span
             key={tick.at.getTime()}
             style={{ left: percent(tick.left) }}
-            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap"
+            className={cn(
+              "absolute top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap",
+              tick.left > 0.75 && "@max-[320px]:hidden"
+            )}
           >
             {hour.format(tick.at)}
           </span>

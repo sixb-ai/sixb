@@ -72,6 +72,13 @@ export const DefinitionRunDaySchema = z.object({
     .object({ since: z.string(), inARow: z.number() })
     .optional()
     .describe("Absent when the latest run to end did not fail."),
+  latest: z
+    .object({
+      status: RunMarkStatusSchema,
+      startedAt: z.string(),
+      finishedAt: z.string().optional().describe("Absent while it has not ended."),
+    })
+    .describe("The run that started last."),
   marks: z.array(RunMarkSchema).describe("In the order they started."),
 })
 
