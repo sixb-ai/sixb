@@ -1,4 +1,5 @@
 import type { SixbBranch } from "../branch-mode"
+import type { LoggingService } from "../logging/service"
 import { SixbErrorReporter } from "./reporter"
 import {
   reportActionPhaseFailure as reportActionPhaseFailureWith,
@@ -48,12 +49,14 @@ function resolveSixbErrorReporter(host: unknown): SixbErrorReporter {
   return asHost(host)?.[ERROR_REPORTER] ?? FALLBACK_REPORTER
 }
 
+/** With `logs`, a run's failure is also the last line of what it logged. */
 export function attachSixbErrorReporter(
   host: object,
   handler: SixbErrorHandler | undefined,
-  branch: SixbBranch | null
+  branch: SixbBranch | null,
+  logs?: LoggingService
 ): SixbErrorReporter {
-  const reporter = new SixbErrorReporter(handler, branch)
+  const reporter = new SixbErrorReporter(handler, branch, logs)
   ;(host as ErrorReporterHost)[ERROR_REPORTER] = reporter
   return reporter
 }

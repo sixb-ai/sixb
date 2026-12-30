@@ -18,6 +18,7 @@ import {
   SixbHost,
   type SixbHostOptions,
 } from "@sixb/core"
+import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import {
   ProjectionRunDispatcher,
   type ProjectionRunDispatcherDependencies,
@@ -245,6 +246,16 @@ describe("ProjectionWorker", () => {
           projectionKind: "object",
         },
         failure: run!.error!,
+      })
+
+      // A projection runs no code of the project's: its failure is all it logs.
+      await flushSixbErrors(sixb)
+      const { lines } = await sixb.storage.logs.read({ projectId: sixb.id, limit: 10 })
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toMatchObject({
+        level: "error",
+        message: reports[0]?.error.message,
+        context: { run: { kind: "projection", id: runId, definitionId: roomProjection.id } },
       })
     } finally {
       logged.mockRestore()

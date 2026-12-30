@@ -1,5 +1,7 @@
 import type { SixbBranch } from "../branch-mode"
+import type { LoggingService } from "../logging/service"
 import { PendingTasks } from "../pending-tasks"
+import { logRunFailure } from "./failure-line"
 import { normalizeReportedError } from "./normalize"
 import type { SixbErrorContext, SixbErrorHandler } from "./types"
 
@@ -15,13 +17,17 @@ export class SixbErrorReporter implements ErrorReporter {
 
   constructor(
     private readonly handler?: SixbErrorHandler,
-    private readonly branch: SixbBranch | null = null
+    private readonly branch: SixbBranch | null = null,
+    private readonly logs?: LoggingService
   ) {}
 
   report(error: unknown, reported: SixbErrorContext): void {
     const normalizedError = normalizeReportedError(error)
     // A branch's failures say so: its `onError` may be the same as another branch's, or plain dev's.
     const context = this.branch ? { ...reported, branch: this.branch.name } : reported
+
+    // First, while the run's worker still has its logs open.
+    if (this.logs) this.pending.track(logRunFailure(this.logs, error, context))
 
     if (!this.handler) {
       reportToConsole(normalizedError, context)
