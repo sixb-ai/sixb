@@ -62,7 +62,8 @@ export function ConsoleSchedulesPage() {
   const day = useMemo<RunDay>(
     () => ({
       behindMs: sync.behindMs,
-      failed: sync.failed && pipeline.failed && workflow.failed,
+      pending: sync.pending || pipeline.pending || workflow.pending,
+      failed: sync.failed || pipeline.failed || workflow.failed,
       byId: new Map(
         data?.flatMap(({ id, starts }) => {
           const itsDay = mergeDays(
@@ -85,7 +86,7 @@ export function ConsoleSchedulesPage() {
         ...starts.map((start) => start.id),
         ...(trigger.type === "event" ? [subjectOf(trigger)?.id ?? ""] : []),
       ],
-      failing: false,
+      failing: day.byId.get(id)?.failing !== undefined,
       figures: [
         numbers.count(starts.length),
         trigger.type === "event" ? messages.onEvent : (next ?? "—"),
@@ -186,7 +187,8 @@ function StartRow({
 }) {
   const { kinds } = useScheduleMessages()
   const messages = useDefinitionMessages()
-  const { failing, active } = definitionState(day.byId.get(id), { failing: false }, now)
+  const itsDay = day.byId.get(id)
+  const { failing, active } = definitionState(itsDay, itsDay?.failing !== undefined, now)
   const [dot, word] = failing
     ? ["bg-red-600 dark:bg-red-400", messages.failing]
     : active?.status === "running"

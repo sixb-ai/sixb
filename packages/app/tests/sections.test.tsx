@@ -6,6 +6,7 @@ import {
   getAuthMembershipOptionsQueryKey,
   getAuthSessionQueryKey,
   getProjectInfoQueryKey,
+  getRunDayQueryKey,
   listActiveRunsQueryKey,
   listAuthInvitationsQueryKey,
   listAuthMembersQueryKey,
@@ -467,6 +468,14 @@ describe("the Console's own page", () => {
         ? { accounts: { total: 2, running: 0, failing: 0, synced: 1, ...accounts } }
         : {}),
     })
+    const failingDay = (definitionId: string) => ({
+      definitionId,
+      total: 2,
+      failed: 1,
+      failing: { since: "2026-12-30T11:00:00.000Z", inARow: 1 },
+      latest: { status: "failed", startedAt: "2026-12-30T11:00:00.000Z" },
+      marks: [],
+    })
     const run = (id: string, status: string) => ({ kind: "sync", id, definitionId: id, status })
     const view = renderApp(<App />, {
       path: "/console/unknown",
@@ -476,11 +485,21 @@ describe("the Console's own page", () => {
           [
             sync("orders", "failed"),
             sync("quotes", "succeeded"),
+            // It failed, and runs again.
+            sync("refunds", "running"),
             sync("mail", "failed", { needsReconnecting: 1 }),
             sync("calendar", "failed", { needsReconnecting: 1 }),
           ],
         ],
         [listPipelinesQueryKey(), []],
+        [
+          getRunDayQueryKey({ query: { kind: "sync" } }),
+          {
+            from: "2026-12-29T12:00:00.000Z",
+            to: "2026-12-30T12:00:00.000Z",
+            definitions: [failingDay("sync-refunds"), failingDay("sync-calendar")],
+          },
+        ],
         [
           listActiveRunsQueryKey(),
           { runs: [run("a", "running"), run("b", "running"), run("c", "queued")], total: 3 },
@@ -492,9 +511,9 @@ describe("the Console's own page", () => {
         .querySelector(`a[href="/console/${page}"]`)
         ?.parentElement?.querySelector('[data-slot="sidebar-menu-badge"]')?.textContent
 
-    // The two syncs that wait on one connector are one thing to mend.
-    expect(badge("overview")).toBe("2 running22 failing2")
-    expect(badge("syncs")).toBe("3 failing4")
+    // The two syncs that wait on one connector are one thing to mend, though their runs failed.
+    expect(badge("overview")).toBe("2 running23 failing3")
+    expect(badge("syncs")).toBe("4 failing5")
     expect(badge("pipelines")).toBe("0")
     // Neither loaded nor failing, so nothing is said.
     expect(badge("workflows")).toBeUndefined()

@@ -135,12 +135,14 @@ function Address() {
   return <output>{pathname + search}</output>
 }
 
-/** The page on what the API answers. What a test leaves out answers 503. */
+/** The page on what the API answers. What a test leaves out answers 503, as does the
+ * day of the kind it names as `noDay`. */
 function renderOverview(answers: Readonly<Record<string, unknown>>) {
   const api = async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(new Request(input, init).url)
-    if (pathname === "/api/runs/day" && answers[pathname] !== null) {
-      const definitions = days[searchParams.get("kind") ?? ""] ?? []
+    const kind = searchParams.get("kind") ?? ""
+    if (pathname === "/api/runs/day" && answers[pathname] !== null && answers.noDay !== kind) {
+      const definitions = days[kind] ?? []
       return Response.json({ from: ago(24 * 60), to: ago(0), definitions })
     }
     const answer = answers[pathname]
@@ -247,6 +249,24 @@ test("a list that did not load is not a project where nothing fails", async () =
   await waitFor(() => view.getByText("What is running could not be loaded."))
   await waitFor(() => view.getByText("The last 24 hours could not be loaded."))
   expect(view.queryByText("Nothing is failing") === null).toBe(true)
+})
+
+test("a day that did not load for one kind leaves the others, and says so", async () => {
+  const view = renderOverview({ ...project, noDay: "pipeline" })
+  await waitFor(() => view.getByText(/3 in a row since/))
+  await waitFor(() => view.getByText("The last 24 hours could not be loaded."))
+  expect(rows(view, /^Needs attention/)).toHaveLength(4)
+})
+
+test("what failed and runs again still needs attention", async () => {
+  const again = { id: "run-again", status: "running", startedAt: ago(1) }
+  const view = renderOverview({
+    ...project,
+    "/api/syncs": [sync("sync-mercury-customers", { latestRun: again })],
+    "/api/pipelines": [],
+  })
+  await waitFor(() => view.getByText(/3 in a row since/))
+  expect(rows(view, /^Needs attention/)).toHaveLength(1)
 })
 
 test("a day's bars count each run in the quarter of an hour it started", () => {

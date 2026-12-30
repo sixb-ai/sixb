@@ -1,32 +1,42 @@
 import type { ListSyncsResponse } from "@sixb/client"
+import type { DefinitionDay } from "./run-day"
 
 type Sync = ListSyncsResponse[number]
 
-/** Whether a definition's latest run failed, however long ago. */
-export function isFailing({
-  latestRun,
-}: {
-  readonly latestRun: { readonly status: string } | null
-}): boolean {
-  return latestRun?.status === "failed"
+/**
+ * Whether the last run of a definition to end failed, however long ago. Its day says so while it
+ * runs again, when its latest run is that one.
+ */
+export function isFailing(
+  { latestRun }: { readonly latestRun: { readonly status: string } | null },
+  day: DefinitionDay | undefined
+): boolean {
+  return day?.failing !== undefined || latestRun?.status === "failed"
 }
 
 /**
  * The same for a sync. On an OAuth connector the latest run is only the account that ran last, so
  * its accounts say.
  */
-export function isSyncFailing(sync: Pick<Sync, "accounts" | "latestRun">): boolean {
-  return sync.accounts
-    ? sync.accounts.failing + sync.accounts.needsReconnecting > 0
-    : isFailing(sync)
+export function isSyncFailing(
+  { accounts, latestRun }: Pick<Sync, "accounts" | "latestRun">,
+  day: DefinitionDay | undefined
+): boolean {
+  return accounts
+    ? day?.failing !== undefined || accounts.failing + accounts.needsReconnecting > 0
+    : isFailing({ latestRun }, day)
 }
 
 /**
  * Whether the sync itself fails. An account that signed out is its connector's to mend, not each
- * of its syncs'.
+ * of its syncs', though the sync's day counts its runs among the failures.
  */
-export function isSyncAtFault(sync: Pick<Sync, "accounts" | "latestRun">): boolean {
-  return sync.accounts ? sync.accounts.failing > 0 : isFailing(sync)
+export function isSyncAtFault(
+  sync: Pick<Sync, "accounts" | "latestRun">,
+  day: DefinitionDay | undefined
+): boolean {
+  const signedOut = (sync.accounts?.needsReconnecting ?? 0) > 0
+  return signedOut ? (sync.accounts?.failing ?? 0) > 0 : isSyncFailing(sync, day)
 }
 
 /** The connectors with accounts that signed out, and how many each has. */

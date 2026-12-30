@@ -144,11 +144,11 @@ export function ConsoleOverviewPage() {
           )}
         </Section>
 
-        {Object.values(days).every((day) => day.failed) ? (
+        {/* The kinds that loaded are listed under it. */}
+        {Object.values(days).some((day) => day.failed) ? (
           <Warning>{definitionMessages.dayUnavailable}</Warning>
-        ) : (
-          <LastDay days={days} now={now} />
-        )}
+        ) : null}
+        {Object.values(days).every((day) => day.failed) ? null : <LastDay days={days} now={now} />}
       </div>
       {opened ? (
         <OpenDefinitionContext.Provider value={{ ...opened, now, behindMs, close }}>
@@ -189,7 +189,7 @@ function useWatched(days: Record<RunKind, RunDay>, now: number) {
   const watch = (
     kind: WatchedKind,
     definition: { id: string; folder?: string; latestRun: Watched["latestRun"] },
-    failing: boolean,
+    fails: (day: DefinitionDay | undefined) => boolean,
     more: Pick<Watched, "panel" | "action" | "problem">
   ): Watched => {
     const { id, latestRun } = definition
@@ -203,25 +203,21 @@ function useWatched(days: Record<RunKind, RunDay>, now: number) {
       within,
       day,
       latestRun,
-      state: definitionState(day, { failing }, now),
+      state: definitionState(day, fails(day), now),
       ...more,
     }
   }
 
   const watched = [
-    ...(syncs.data ?? []).map((sync) => {
-      const { accounts } = sync
-      const watched = watch("sync", sync, isSyncAtFault(sync), {
-        problem: accountsProblem(accounts, messages),
+    ...(syncs.data ?? []).map((sync) =>
+      watch("sync", sync, (day) => isSyncAtFault(sync, day), {
+        problem: accountsProblem(sync.accounts, messages),
         action: <SyncButton sync={sync.id} className="flex-wrap justify-end gap-y-1" />,
         panel: <SyncPanel sync={sync} />,
       })
-      // Its day counts the runs of accounts that signed out among its failures.
-      const signedOutOnly = accounts?.failing === 0
-      return signedOutOnly ? { ...watched, state: { active: watched.state.active } } : watched
-    }),
+    ),
     ...(pipelines.data ?? []).map((pipeline) =>
-      watch("pipeline", pipeline, isFailing(pipeline), {
+      watch("pipeline", pipeline, (day) => isFailing(pipeline, day), {
         action: <RunPipelineButton pipeline={pipeline} variant="outline" />,
         panel: <PipelinePanel pipeline={pipeline} />,
       })
@@ -229,12 +225,12 @@ function useWatched(days: Record<RunKind, RunDay>, now: number) {
     ...Object.values(projections.data ?? {})
       .flat()
       .map((projection) =>
-        watch("projection", projection, isFailing(projection), {
+        watch("projection", projection, (day) => isFailing(projection, day), {
           panel: <ProjectionPanel projection={projection} />,
         })
       ),
     ...(workflows.data ?? []).map((workflow) =>
-      watch("workflow", workflow, isFailing(workflow), {
+      watch("workflow", workflow, (day) => isFailing(workflow, day), {
         panel: <WorkflowPanel workflow={workflow} />,
       })
     ),
@@ -633,6 +629,7 @@ function LastDay({ days, now }: { readonly days: Record<RunKind, RunDay>; readon
     return [
       {
         kind,
+        pending: days[kind].pending,
         marks: definitions.flatMap((definition) => definition.marks),
         total: sum(definitions.map((definition) => definition.total)),
         failed: sum(definitions.map((definition) => definition.failed)),
@@ -680,7 +677,7 @@ function LastDay({ days, now }: { readonly days: Record<RunKind, RunDay>; readon
           </span>
         </div>
         <ul className="relative py-1.5">
-          {kinds.map(({ kind, marks, total, failed }) => (
+          {kinds.map(({ kind, pending, marks, total, failed }) => (
             <li key={kind}>
               <Link
                 to={listHrefs[kind]}
@@ -698,7 +695,7 @@ function LastDay({ days, now }: { readonly days: Record<RunKind, RunDay>; readon
                 />
                 <span className={figureClass}>
                   <span className="sr-only">{runs} </span>
-                  {numbers.count(total)}
+                  {pending ? "–" : numbers.count(total)}
                 </span>
                 <span
                   className={cn(
