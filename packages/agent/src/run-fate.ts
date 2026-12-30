@@ -49,6 +49,37 @@ export async function recordFate(
   }
 }
 
+/**
+ * Keeps a run's work with its session as it goes, for whoever ends the run should this runner
+ * disappear. Never waited for: one save at a time, the latest work next, and a failed one is made
+ * up for by the next.
+ */
+export function workKeeper(
+  session: AgentRunSession
+): (work: readonly AppendAgentMessageInput[]) => void {
+  let next: readonly AppendAgentMessageInput[] | undefined
+  let saving = false
+  const save = async () => {
+    saving = true
+    while (next) {
+      const work = next
+      next = undefined
+      try {
+        await session.saveWork(work)
+      } catch (error) {
+        // It ended, stopped or went to another runner: its work is no longer this one's to keep.
+        if (error instanceof AgentExecutionLostError || session.cancelled.aborted) continue
+        console.warn(`[SixbAgent] Agent run '${session.run.id}' could not save its work.`, error)
+      }
+    }
+    saving = false
+  }
+  return (work) => {
+    next = work
+    if (!saving) void save()
+  }
+}
+
 /** What a run's failure names: its run, and its thread or its parent. */
 export function agentRunFailureDetails(run: AgentRunRecord): Readonly<Record<string, string>> {
   return run.kind === "conversation"

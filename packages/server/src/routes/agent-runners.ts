@@ -71,7 +71,10 @@ export function registerAgentRunnerRoutes(app: Elysia, host: SixbHostView) {
         const sixb = requireRequestSixb(context)
         const runId = (context.params as { readonly runId: string }).runId
         // Elysia parsed it already: a lease is a plain string, nothing the wire tags.
-        const { leaseExpiresAt } = (context.body ?? {}) as { readonly leaseExpiresAt?: string }
+        const { leaseExpiresAt, claimId } = (context.body ?? {}) as {
+          readonly leaseExpiresAt?: string
+          readonly claimId?: unknown
+        }
         if (typeof leaseExpiresAt !== "string") {
           return answer(
             { error: { kind: "Error", message: "[SixbServer] A claim names its lease." } },
@@ -122,6 +125,7 @@ export function registerAgentRunnerRoutes(app: Elysia, host: SixbHostView) {
           result: await claimAgentRunForRunner(sessions, {
             run,
             leaseExpiresAt,
+            ...(typeof claimId === "string" ? { claimId } : {}),
             onComputer: claimed.computer,
           }),
         })

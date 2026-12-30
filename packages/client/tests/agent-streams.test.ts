@@ -357,4 +357,47 @@ describe("createAgentRunSocket", () => {
       jest.useRealTimers()
     }
   })
+
+  // Guard proof: drop expectHeartbeat from onMessage in either socket; after its computer slept or
+  // changed networks, it listens for minutes to a connection nothing arrives on.
+  test.each([
+    ["a run's", () => createAgentRunSocket({ runId: "run-1", onEvent: () => {} })],
+    ["the activity", () => createAgentActivitySocket({ onActivity: () => {} })],
+  ])("replaces %s connection once it goes silent", (_which, open) => {
+    jest.useFakeTimers()
+    const socket = open()
+    const ws1 = FakeWebSocket.instances[0]!
+    ws1.onopen?.()
+    ws1.onmessage?.({ data: JSON.stringify({ type: "connected", heartbeatMs: 10_000 }) })
+
+    // Alive for as long as anything arrives.
+    for (let beat = 0; beat < 10; beat += 1) {
+      jest.advanceTimersByTime(10_000)
+      ws1.onmessage?.({ data: JSON.stringify({ type: "heartbeat" }) })
+    }
+    expect(FakeWebSocket.instances).toHaveLength(1)
+
+    jest.advanceTimersByTime(24_000)
+    expect(ws1.closed).toBe(false)
+    jest.advanceTimersByTime(2_000)
+    expect(ws1.closed).toBe(true)
+    jest.advanceTimersByTime(1_000)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+
+    // Closed by its owner, it is not opened again.
+    socket.close()
+    jest.advanceTimersByTime(60_000)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+  })
+
+  test("keeps a silent connection whose server says nothing of heartbeats", () => {
+    jest.useFakeTimers()
+    const socket = createAgentActivitySocket({ onActivity: () => {} })
+    const ws = FakeWebSocket.instances[0]!
+    ws.onopen?.()
+    ws.onmessage?.({ data: JSON.stringify({ type: "connected", channel: "agents" }) })
+    jest.advanceTimersByTime(60 * 60_000)
+    expect(ws.closed).toBe(false)
+    socket.close()
+  })
 })

@@ -71,6 +71,37 @@ test("a stream its broker forgot is made again for the next chunk", async () => 
   ])
 })
 
+// Guard proof: drop `receivedChunkIndex` or `inboxRead` from the sink; a runner whose request got
+// through but whose answer did not sends its records again, and the watcher reads them twice.
+test("records a runner sends again are published once, live and in the finished step", async () => {
+  const broker = new InMemoryBroker()
+  const sink = sinkWith(broker, 60_000)
+  const run = runRecord()
+  const text = { type: "text-delta", id: "t", delta: "x" } as const
+  const sent = async () => {
+    await sink.publishUiChunk({ run, chunkIndex: 0, chunk: { type: "start-step" } })
+    await sink.publishUiChunk({ run, chunkIndex: 1, chunk: text })
+  }
+  await sent()
+  await sent()
+  await sink.publishInboxRead({ run, messages: [steer] })
+  await sink.publishInboxRead({ run, messages: [steer] })
+  // The next step logs the one before, for whoever opens the turn later.
+  await sink.publishUiChunk({ run, chunkIndex: 2, chunk: { type: "start-step" } })
+
+  const events = await liveEvents(broker)
+  expect(events.map((event) => event.type)).toEqual([
+    "agent.ui.chunk",
+    "agent.ui.chunk",
+    "agent.inbox.read",
+    "agent.ui.chunk",
+  ])
+  expect(liveChunks(events)).toEqual([{ type: "start-step" }, text, { type: "start-step" }])
+  const steps = await readAgentRunSteps(broker, { projectId, runId: run.id, attempt: 1 })
+  expect(steps?.chunks).toEqual([{ type: "start-step" }, text])
+  expect(steps?.reads).toHaveLength(1)
+})
+
 describe("agent run stream deltas", () => {
   test("go out as one record per span within the window, in order with what follows", async () => {
     const broker = new InMemoryBroker()

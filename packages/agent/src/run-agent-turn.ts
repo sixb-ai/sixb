@@ -334,14 +334,13 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<AgentRunRe
     // A call held after the last step that ran tools, by a command left running in the sandbox or
     // by a child, pauses the turn too. Its end cancels the children still at work, so it first
     // waits for them: one that holds a call pauses by itself instead of being stopped.
-    if (result.status === "paused" || (await input.session.heldCalls.holdsRun())) {
-      await input.children?.settle(abortSignal)
-    }
+    const pausing = result.status === "paused" || (await input.session.heldCalls.holdsRun())
+    if (pausing) await input.children?.settle(abortSignal)
     const interruptedWhileWaiting = await finalizeIfInterrupted()
     if (interruptedWhileWaiting) return interruptedWhileWaiting
 
     // A turn that stopped on its question alone simply ends: nothing waits for a decision.
-    const held = await input.session.heldCalls.holdsRun()
+    const held = pausing && (await input.session.heldCalls.holdsRun())
     const finishReason =
       held || (result.status === "paused" && !askedUser)
         ? "awaiting_approval"

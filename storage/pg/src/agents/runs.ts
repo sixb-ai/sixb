@@ -11,6 +11,8 @@ import {
   assertSubagentThreadTakesRun,
   assertTurnInThreadPlace,
   newSubagentThreadRecord,
+  parseAgentRunWork,
+  serializeAgentRunWork,
   subagentRunMatchesCreateInput,
 } from "@sixb/core/internal/agent-run-storage-provider"
 import { AGENT_MESSAGE_CONTENT_VERSION } from "@sixb/core/internal/agents"
@@ -20,6 +22,7 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   AgentStorageError,
+  type AppendAgentMessageInput,
   type ConfirmAgentRunExecutionOwnershipInput,
   type ConversationAgentRunRecord,
   type CreateAgentRunInput,
@@ -33,6 +36,7 @@ import {
   type ListThreadSubagentsInput,
   type ReclaimAgentRunInput,
   type RequestAgentRunCancelInput,
+  type SaveAgentRunWorkInput,
   type StartAgentRunInput,
   type SubagentRunRecord,
 } from "@sixb/core/storage"
@@ -359,6 +363,36 @@ export class PgAgentRunStore implements AgentRunStore {
     })
   }
 
+  async saveWork(input: SaveAgentRunWorkInput): Promise<void> {
+    // The run's row is locked, so work saved late never lands after the run's end dropped it.
+    await runConversationTransaction(this.sql, async (tx) => {
+      const run = await this.lockRunning(tx, input.projectId, input.id)
+      if (run.execution_token !== input.executionToken) {
+        throw new AgentStorageError(
+          "execution_lost",
+          `[SixbPg] Execution token is no longer current on agent run '${input.id}'.`
+        )
+      }
+
+      await tx`
+        INSERT INTO agent_run_work (project_id, run_id, messages)
+        VALUES (${input.projectId}, ${input.id}, ${serializeAgentRunWork(input.messages)})
+        ON CONFLICT (project_id, run_id) DO UPDATE SET messages = EXCLUDED.messages
+      `
+    })
+  }
+
+  async getWork(params: {
+    projectId: string
+    id: string
+  }): Promise<readonly AppendAgentMessageInput[]> {
+    const [row] = await this.sql<{ messages: string }[]>`
+      SELECT messages FROM agent_run_work
+      WHERE project_id = ${params.projectId} AND run_id = ${params.id}
+    `
+    return row ? parseAgentRunWork(row.messages) : []
+  }
+
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {
     const [updated] = await this.sql<AgentRunRow[]>`
       UPDATE agent_runs
@@ -419,6 +453,10 @@ export class PgAgentRunStore implements AgentRunStore {
           completed_at = ${completedAt}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
+      `
+      await tx`
+        DELETE FROM agent_run_work
+        WHERE project_id = ${input.projectId} AND run_id = ${input.id}
       `
 
       await this.releaseThread(tx, run, completedAt)

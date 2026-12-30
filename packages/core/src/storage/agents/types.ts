@@ -677,6 +677,14 @@ export interface ConfirmAgentRunExecutionOwnershipInput {
   readonly leaseExpiresAt: Date
 }
 
+export interface SaveAgentRunWorkInput {
+  readonly id: string
+  readonly projectId: string
+  readonly executionToken: string
+  /** Everything the run did so far, as the messages it would finish with. */
+  readonly messages: readonly AppendAgentMessageInput[]
+}
+
 export interface RequestAgentRunCancelInput {
   readonly id: string
   readonly projectId: string
@@ -951,6 +959,13 @@ export interface AgentRunStore {
    * Implementations must fence by token and must never move the expiration backwards.
    */
   confirmExecutionOwnership(input: ConfirmAgentRunExecutionOwnershipInput): Promise<AgentRunRecord>
+  /**
+   * Keep what a running run did so far, replacing what it kept before, for whoever ends it when its
+   * runner no longer can. Fenced by token. No thread reads it, and `finish` drops it.
+   */
+  saveWork(input: SaveAgentRunWorkInput): Promise<void>
+  /** What a running run last kept, whichever execution saved it; empty when none was. */
+  getWork(params: { projectId: string; id: string }): Promise<readonly AppendAgentMessageInput[]>
   /**
    * Record that a running run was asked to stop, keeping the first time it was. A run in any other
    * state is returned as it is: a queued one is cancelled with `finishQueued`.
@@ -1699,10 +1714,14 @@ export interface AgentInboxStore {
   /**
    * Fenced by `(runId, executionToken)`: claim the non-immediate steers `authorPrincipal` sent, in
    * FIFO order. The thread's running turn holds it, so a claim any other execution left behind (one
-   * this run replaced, or a turn whose release failed) was never written, and is taken over.
+   * this run replaced, or a turn whose release failed) was never written, and is taken over. A read
+   * asked again, with the same step and `afterAnswer`, answers what it claimed the first time.
    */
   takeSteers(input: TakeAgentInboxSteersInput): Promise<readonly AgentInboxItemRecord[]>
-  /** Consume persisted claims of `(runId, executionToken)` and release any unwritten ones. */
+  /**
+   * Fenced by `(runId, executionToken)`: consume the run's persisted claims, those of an execution
+   * it replaced included, and release any unwritten ones.
+   */
   consumeClaimed(input: ConsumeClaimedAgentInboxInput): Promise<readonly AgentInboxItemRecord[]>
   /** Release remaining claims held by `runId` after an interrupted, failed, or cancelled turn. */
   releaseClaimed(input: { projectId: string; runId: string }): Promise<number>

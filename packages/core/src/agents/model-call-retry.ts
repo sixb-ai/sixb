@@ -14,18 +14,22 @@ export const MODEL_CALL_RETRY: BackoffPolicy & { readonly retries: number } = {
 // What Bun's fetch (on the error) and Node's (on its `cause`) say when a connection fails: refused,
 // reset or closed before its response ended, timed out, or its host briefly unreachable.
 const CONNECTION_LOST_CODES = new Set([
-  "ECONNREFUSED",
   "ECONNRESET",
   "ECONNABORTED",
   "EPIPE",
   "ETIMEDOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+])
+
+// Those that say it never opened, so nothing of the request arrived.
+const CONNECTION_NEVER_OPENED_CODES = new Set([
+  "ECONNREFUSED",
   "EAI_AGAIN",
   "EHOSTUNREACH",
   "ENETUNREACH",
-  "UND_ERR_SOCKET",
   "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT",
-  "UND_ERR_BODY_TIMEOUT",
 ])
 
 /**
@@ -34,8 +38,14 @@ const CONNECTION_LOST_CODES = new Set([
  * unknown, and the same request may well succeed a moment later.
  */
 export function lostConnectionCode(error: unknown): string | undefined {
-  const code = errorCode(error) ?? (error instanceof TypeError ? errorCode(error.cause) : undefined)
-  return code !== undefined && CONNECTION_LOST_CODES.has(code) ? code : undefined
+  const code = connectionErrorCode(error)
+  if (code === undefined) return undefined
+  return CONNECTION_LOST_CODES.has(code) || connectionNeverOpened(code) ? code : undefined
+}
+
+/** Whether a lost connection's code says it never opened: its request ran nothing, anywhere. */
+export function connectionNeverOpened(code: string): boolean {
+  return CONNECTION_NEVER_OPENED_CODES.has(code)
 }
 
 /**
@@ -57,6 +67,11 @@ export function modelCallInterrupted(error: unknown): boolean {
 export function modelCallRetryDelay(retry: number): number {
   const ceiling = backoffDelay(retry, MODEL_CALL_RETRY)
   return Math.round(ceiling / 2 + (Math.random() * ceiling) / 2)
+}
+
+/** The code fetch failed with: Bun sets it on the error, Node on its `cause`. */
+export function connectionErrorCode(error: unknown): string | undefined {
+  return errorCode(error) ?? (error instanceof TypeError ? errorCode(error.cause) : undefined)
 }
 
 function errorCode(error: unknown): string | undefined {

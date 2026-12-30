@@ -12,6 +12,8 @@ import {
   assertSubagentThreadTakesRun,
   assertTurnInThreadPlace,
   newSubagentThreadRecord,
+  parseAgentRunWork,
+  serializeAgentRunWork,
   subagentRunMatchesCreateInput,
 } from "@sixb/core/internal/agent-run-storage-provider"
 import { AGENT_MESSAGE_CONTENT_VERSION } from "@sixb/core/internal/agents"
@@ -21,6 +23,7 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   AgentStorageError,
+  type AppendAgentMessageInput,
   type ConfirmAgentRunExecutionOwnershipInput,
   type ConversationAgentRunRecord,
   type CreateAgentRunInput,
@@ -34,6 +37,7 @@ import {
   type ListThreadSubagentsInput,
   type ReclaimAgentRunInput,
   type RequestAgentRunCancelInput,
+  type SaveAgentRunWorkInput,
   type StartAgentRunInput,
   type SubagentRunRecord,
 } from "@sixb/core/storage"
@@ -418,6 +422,37 @@ export class SqliteAgentRunStore implements AgentRunStore {
       .immediate()
   }
 
+  async saveWork(input: SaveAgentRunWorkInput): Promise<void> {
+    this.db
+      .transaction(() => {
+        const run = this.requireRunning(input.projectId, input.id)
+        if (run.execution_token !== input.executionToken) {
+          throw new AgentStorageError(
+            "execution_lost",
+            `[SixbSqlite] Execution token is no longer current on agent run '${input.id}'.`
+          )
+        }
+
+        this.db
+          .query(
+            `INSERT INTO agent_run_work (project_id, run_id, messages) VALUES (?, ?, ?)
+             ON CONFLICT (project_id, run_id) DO UPDATE SET messages = excluded.messages`
+          )
+          .run(input.projectId, input.id, serializeAgentRunWork(input.messages))
+      })
+      .immediate()
+  }
+
+  async getWork(params: {
+    projectId: string
+    id: string
+  }): Promise<readonly AppendAgentMessageInput[]> {
+    const row = this.db
+      .query("SELECT messages FROM agent_run_work WHERE project_id = ? AND run_id = ?")
+      .get(params.projectId, params.id) as { messages: string } | null
+    return row ? parseAgentRunWork(row.messages) : []
+  }
+
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {
     return this.db
       .transaction(() => {
@@ -492,6 +527,10 @@ export class SqliteAgentRunStore implements AgentRunStore {
             input.projectId,
             input.id
           )
+
+        this.db
+          .query("DELETE FROM agent_run_work WHERE project_id = ? AND run_id = ?")
+          .run(input.projectId, input.id)
 
         this.releaseThread(run, completedAt)
         const record = rowToRunRecord(run)

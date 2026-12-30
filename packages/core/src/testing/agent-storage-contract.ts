@@ -14,6 +14,7 @@ import {
   AgentStorageError,
   type AgentStorageErrorCode,
   type AgentThreadParticipantRecord,
+  type AppendAgentMessageInput,
   type ConversationAgentRunSpec,
   type CreateAgentContextCheckpointInput,
   type CreateAgentRunInput,
@@ -2964,6 +2965,72 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
         expect(rejected).toHaveLength(1)
         expect(rejected[0].reason).toBeInstanceOf(AgentStorageError)
         expect(rejected[0].reason.code).toBe("active_run_exists")
+      })
+    })
+
+    // ── saved work ──────────────────────────────────────────────────────────────────────────────
+
+    test("keeps the latest work of a running run, for whoever takes it over", async () => {
+      await withStorage(async (storage, fixture) => {
+        await storage.threads.create(threadInput())
+        await createAndStartRun(
+          storage,
+          fixture,
+          runInput({
+            id: "run_1",
+            execution: execution("exec_1", at("2026-06-23T10:02:00.000Z")),
+          })
+        )
+        const run = { projectId, id: "run_1" }
+        expect(await storage.runs.getWork(run)).toEqual([])
+
+        // A tool's own data may look like a message's dates, and stays what it was.
+        const answer = (text: string): AppendAgentMessageInput => ({
+          id: "msg_work",
+          projectId,
+          threadId: "thr_1",
+          runId: "run_1",
+          role: "assistant",
+          parts: [
+            { type: "text", text },
+            {
+              type: "tool-call",
+              toolCallId: "call_1",
+              toolName: "lookup",
+              state: "output-available",
+              input: {},
+              output: { createdAt: "2026-06-23" },
+            },
+          ],
+          createdAt: at("2026-06-23T10:01:00.000Z"),
+          completedAt: at("2026-06-23T10:01:30.000Z"),
+        })
+        await storage.runs.saveWork({
+          ...run,
+          executionToken: "exec_1",
+          messages: [answer("One step")],
+        })
+        await storage.runs.saveWork({
+          ...run,
+          executionToken: "exec_1",
+          messages: [answer("Two steps")],
+        })
+        const { messages } = await storage.messages.list({ projectId, threadId: "thr_1" })
+        expect(messages).toEqual([])
+
+        await storage.runs.reclaim({
+          ...run,
+          execution: execution("exec_2", at("2026-06-23T10:04:00.000Z")),
+          ifLapsedBy: at("2026-06-23T10:03:00.000Z"),
+        })
+        await expectAgentError(
+          storage.runs.saveWork({ ...run, executionToken: "exec_1", messages: [answer("Late")] }),
+          "execution_lost"
+        )
+        expect(await storage.runs.getWork(run)).toEqual([answer("Two steps")])
+
+        await storage.runs.finish({ ...run, executionToken: "exec_2", status: "cancelled" })
+        expect(await storage.runs.getWork(run)).toEqual([])
       })
     })
 

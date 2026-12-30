@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import type { CommandResult } from "@sixb/core"
-import { type AgentSandboxHandle, contextPath } from "./sandbox-handle"
+import { agentPath, type AgentSandboxHandle, contextPath } from "./sandbox-handle"
 
 // Every read of sandbox files the worker makes goes through these scripts, never a provider's own
 // file read (`Sandbox.readFile`, where there is one), which follows links and checks nothing: a
@@ -79,7 +79,7 @@ export function resolveSandboxPath(handle: AgentSandboxHandle, requestedPath: st
   }
   // `resolve`, not `normalize`: it drops a trailing slash, which would break the prefix check.
   const roots = sandboxRoots(handle)
-  const absolutePath = posix.resolve(roots[0] ?? "/", requestedPath)
+  const absolutePath = posix.resolve(roots[0] ?? "/", agentPath(handle, requestedPath))
   if (!roots.some((root) => absolutePath.startsWith(`${root}/`))) {
     throw new SandboxFileError(
       "outside_root",

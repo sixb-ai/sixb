@@ -1,7 +1,7 @@
 import { posix } from "node:path"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
 import { agentToolErrorText } from "../model-adapters"
-import type { AgentSandboxHandle } from "../sandbox-handle"
+import { agentPath, type AgentSandboxHandle } from "../sandbox-handle"
 import { objectInput, pathInput } from "./edit"
 import {
   commitSandboxFile,
@@ -64,22 +64,23 @@ export function createWriteTool(
       // Written against what the model saw of the file, without loading it first. When the file
       // is something else, the commit says what, and where it really is: through a link it is
       // where the model may have read it.
-      const seen = seenFiles.get(posix.resolve(handle.sandbox.workingDirectory, input.path), callId)
+      const path = agentPath(handle, input.path)
+      const seen = seenFiles.get(posix.resolve(handle.sandbox.workingDirectory, path), callId)
       const attempt = await tryCommitSandboxFile(handle, {
-        path: input.path,
-        target: input.path,
+        path,
+        target: path,
         expected: seen?.whole ? `missing|${seen.fingerprint}` : "missing",
         bytes,
         tool: "write",
         signal,
       })
       if (!attempt.ok) {
-        assertSeenWhole(seenFiles.get(attempt.realPath, callId), attempt.current, input.path)
+        assertSeenWhole(seenFiles.get(attempt.realPath, callId), attempt.current, path)
       }
       const written = attempt.ok
         ? attempt
         : await commitSandboxFile(handle, {
-            path: input.path,
+            path,
             loaded: { kind: "file", realPath: attempt.realPath, fingerprint: attempt.current },
             bytes,
             tool: "write",
@@ -87,7 +88,7 @@ export function createWriteTool(
           })
       seenFiles.recordWrite(written.realPath, written.fingerprint, true)
       return {
-        path: input.path,
+        path,
         created: written.created,
         lines: lineCount(input.content),
         bytes: bytes.byteLength,

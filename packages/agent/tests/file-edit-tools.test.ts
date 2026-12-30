@@ -28,6 +28,20 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
+// Guard proof: give edit or write the path as it came; on a computer, work meant for the run's files
+// lands in the user's own folder.
+test("edit and write reach the run's files on a computer where a cloud sandbox has them", async () => {
+  const context = await tempRoot()
+  const { root, edit, write } = await harness(context)
+  const path = ".sixb/agent/out/notes.md"
+  const there = join(context, "out/notes.md")
+
+  expect(await write({ path, content: "One.\n" })).toMatchObject({ path: there, created: true })
+  expect(await edit({ path, old_string: "One", new_string: "Two" })).toMatchObject({ path: there })
+  expect(await readFile(there, "utf8")).toBe("Two.\n")
+  expect(await stat(join(root, ".sixb")).catch(() => null)).toBeNull()
+})
+
 describe("edit", () => {
   // Reproduce: put back the read check edit had ("read 'app.ts' with the read tool before changing
   // it"). Each run starts with nothing read, so a turn then cannot edit a file an earlier one read.
@@ -402,10 +416,10 @@ class TestSandbox implements Sandbox {
 }
 
 /** One run's tools, over a new folder. */
-async function harness() {
+async function harness(contextDirectory = SANDBOX_CONTEXT_DIRECTORY) {
   const root = await tempRoot()
   const sandbox = new TestSandbox(root)
-  const handle = async () => ({ sandbox, contextDirectory: SANDBOX_CONTEXT_DIRECTORY })
+  const handle = async () => ({ sandbox, contextDirectory })
   const seenFiles = new SeenFiles()
   return {
     root,
