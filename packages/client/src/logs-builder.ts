@@ -191,6 +191,7 @@ export interface SixbLogsApi {
   projections(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   workflows(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   actions(options?: SixbLogsClientOptions): RunScopedLogsBuilder
+  agents(options?: SixbLogsClientOptions): RunScopedLogsBuilder
   webhooks(options?: SixbLogsClientOptions): RunScopedLogsBuilder
 }
 
@@ -201,5 +202,6 @@ export const logs: SixbLogsApi = {
   projections: (options) => createBuilder({ kinds: ["projection"] }, options),
   workflows: (options) => createBuilder({ kinds: ["workflow"] }, options),
   actions: (options) => createBuilder({ kinds: ["action"] }, options),
+  agents: (options) => createBuilder({ kinds: ["agent"] }, options),
   webhooks: (options) => createBuilder({ kinds: ["webhook"] }, options),
 }

@@ -586,6 +586,7 @@ export function PageTabs<TTab extends string>({
   /** Places segmented tabs somewhere other than under the title, such as beside it. */
   readonly className?: string
 }) {
+  const numbers = useNumbers()
   if (variant === "segmented") {
     return (
       <div
@@ -617,7 +618,7 @@ export function PageTabs<TTab extends string>({
                   tab.bad && tab.count > 0 && "text-red-600 dark:text-red-400"
                 )}
               >
-                {tab.count}
+                {numbers.count(tab.count)}
               </span>
             )}
           </button>
@@ -644,7 +645,7 @@ export function PageTabs<TTab extends string>({
           {tab.label}
           {tab.count === undefined ? null : (
             <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              {tab.count}
+              {numbers.count(tab.count)}
             </span>
           )}
         </button>
@@ -721,10 +722,15 @@ export function Field({
 export function CopyButton({
   value,
   compact = false,
+  label,
+  variant = "ghost",
 }: {
   readonly value: string
   /** Only the icon, named by its tooltip, for a spot beside an id or a value. */
   readonly compact?: boolean
+  /** Says what it copies, in place of "Copy". */
+  readonly label?: string
+  readonly variant?: "ghost" | "outline"
 }) {
   const messages = useSectionUiMessages()
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle")
@@ -742,7 +748,7 @@ export function CopyButton({
   return (
     <Button
       type="button"
-      variant="ghost"
+      variant={variant}
       size={compact ? "icon-xs" : "sm"}
       onClick={copy}
       title={
@@ -753,10 +759,10 @@ export function CopyButton({
             : undefined
       }
       aria-label={compact ? messages.copy : undefined}
-      className="shrink-0 text-muted-foreground"
+      className={cn("shrink-0", variant === "ghost" && "text-muted-foreground")}
     >
       {state === "copied" ? <Check /> : <Copy />}
-      {compact ? null : state === "copied" ? messages.copied : messages.copy}
+      {compact ? null : state === "copied" ? messages.copied : (label ?? messages.copy)}
     </Button>
   )
 }

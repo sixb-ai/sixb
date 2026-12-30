@@ -24,9 +24,9 @@ import {
   ValuePanel,
   valueSchema,
 } from "../values"
-import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
 import { ACTION_RUNS_HREF } from "./ontology/action-runs"
+import { RunLogs } from "./run-logs/one-run"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
 
 type ActionRun = GetActionRunResponse

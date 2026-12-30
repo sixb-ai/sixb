@@ -91,6 +91,11 @@ export function actionRunHref(runId: string): string {
   return `/console/actions/runs/${encodeURIComponent(runId)}`
 }
 
+/** A line of Console › Logs, with its panel open. `lineId` names it. */
+export function logLineHref(lineId: string): string {
+  return `/console/logs?${new URLSearchParams({ open: lineId })}`
+}
+
 /** Someone else's Agent conversation, read-only, in Settings › Activity. */
 export function observedThreadHref(threadId: string): string {
   return `/settings/activity/threads/${encodeURIComponent(threadId)}`

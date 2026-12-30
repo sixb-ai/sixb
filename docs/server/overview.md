@@ -16,7 +16,7 @@ Open `/docs` on your API server for the generated OpenAPI reference. It includes
 | Workflows | `POST /api/workflows/:id/runs` |
 | Datasets | `GET /api/datasets` |
 | Events | `GET /api/events` |
-| Logs | `GET /api/logs` |
+| Logs | `GET /api/logs`, `GET /api/logs/day` |
 | Members | `GET /api/users` |
 | Project | `GET /api/project` |
 
