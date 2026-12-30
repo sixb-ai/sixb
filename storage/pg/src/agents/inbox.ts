@@ -25,6 +25,7 @@ import {
   type TakeNextQueuedAgentInboxInput,
   type UpdateAgentInboxItemInput,
 } from "@sixb/core/storage"
+import { jsonbText } from "../jsonb"
 import type { SQLClient } from "../pg-client"
 import { isUniqueViolation } from "../storage-errors"
 import type { PgStoreClient } from "../transactions"
@@ -129,7 +130,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
             ${record.authorPrincipal.type},
             ${record.authorPrincipal.id},
             ${record.mode},
-            ${JSON.stringify(record.parts)}::text::jsonb,
+            ${jsonbText(record.parts)}::text::jsonb,
             ${record.spec === undefined ? null : JSON.stringify(record.spec)}::text::jsonb,
             ${record.timeZone ?? null},
             ${record.locale ?? null},
@@ -211,7 +212,7 @@ export class PgAgentInboxStore implements AgentInboxStore {
         UPDATE agent_thread_inbox
         SET
           mode = ${next.mode},
-          parts = ${JSON.stringify(next.parts)}::text::jsonb,
+          parts = ${jsonbText(next.parts)}::text::jsonb,
           spec = ${next.spec === undefined ? null : JSON.stringify(next.spec)}::text::jsonb,
           immediate = ${Boolean(next.immediate)},
           updated_at = ${next.updatedAt}

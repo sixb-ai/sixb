@@ -3107,6 +3107,64 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
 
     // ── finalization ────────────────────────────────────────────────────────────────────────────
 
+    // Removal proof: write any of these with JSON.stringify in PostgreSQL, whose jsonb refuses a NUL
+    // and half of a surrogate pair; what a command printed then loses its whole turn.
+    test("keeps what holds a character its database cannot", async () => {
+      await withStorage(async (storage, fixture) => {
+        const printed = "a\u0000b \ud83d c 😀 \\u0000 end"
+        // A provider keeps the text whole, or puts one character in place of each it cannot hold.
+        const kept = (text: unknown) =>
+          expect([printed, "a\ufffdb \ufffd c 😀 \\u0000 end"]).toContain(text as string)
+
+        await storage.threads.create(threadInput())
+        await createAndStartRun(storage, fixture, runInput({ id: "run_1" }))
+        const { parts } = await storage.messages.append({
+          id: "msg_1",
+          projectId,
+          threadId: "thr_1",
+          runId: "run_1",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-call",
+              toolCallId: "call_1",
+              toolName: "bash",
+              state: "output-available",
+              input: { command: printed },
+              output: { stdout: printed },
+            },
+          ],
+        })
+        const [call] = parts
+        if (call?.type !== "tool-call" || call.state !== "output-available") {
+          throw new Error("Expected the call.")
+        }
+        kept((call.input as { command: string }).command)
+        kept((call.output as { stdout: string }).stdout)
+
+        const { item } = await storage.inbox.enqueue({
+          id: "inb_1",
+          projectId,
+          threadId: "thr_1",
+          messageId: "msg_2",
+          authorPrincipal: owner,
+          mode: "steer",
+          parts: [{ type: "text", text: printed }],
+        })
+        const [queued] = item.parts
+        kept(queued?.type === "text" ? queued.text : undefined)
+
+        const failed = await storage.runs.finish({
+          projectId,
+          id: "run_1",
+          executionToken: "exec_1",
+          status: "failed",
+          error: failure(printed, "2026-06-23T10:02:00.000Z"),
+        })
+        kept(failed.error?.message)
+      })
+    })
+
     test("releasing a run only clears its own thread's active pointer", async () => {
       await withStorage(async (storage, fixture) => {
         await storage.threads.create(threadInput({ id: "thr_1" }))

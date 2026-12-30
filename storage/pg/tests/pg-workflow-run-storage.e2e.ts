@@ -712,6 +712,51 @@ describe("PgWorkflowRunStorage", () => {
     })
     expect(cancelled.execution).toBeUndefined()
   })
+
+  // Removal proof: write the trace with JSON.stringify; jsonb refuses the NUL a command printed, and
+  // the step fails after its work was done.
+  test("keeps the trace of an agent step that read a NUL", async () => {
+    const node = { projectId: "my-app", nodeRunId: "wf-run-nul:node:0" }
+    const { executionId: sourceExecutionId } = await storage.workflowRuns.start({
+      id: "wf-run-nul",
+      projectId: node.projectId,
+      workflowId: "agent-workflow",
+      input: {},
+    })
+    await storage.workflowRuns.nodes.start({
+      id: node.nodeRunId,
+      projectId: node.projectId,
+      workflowRunId: "wf-run-nul",
+      workflowId: "agent-workflow",
+      nodeIndex: 0,
+      nodeType: "agent",
+      nodeId: "resolver",
+      nodeKey: "resolver",
+      input: {},
+    })
+    const executionId = await createTestAgentExecution(root, {
+      projectId: node.projectId,
+      actorId: "resolver-agent",
+      runId: node.nodeRunId,
+      sourceExecutionId,
+    })
+    await storage.workflowRuns.agentNodes.create({
+      ...node,
+      executionId,
+      actorId: "resolver-agent",
+      prompt: "Read it.",
+    })
+    const taken = await storage.workflowRuns.agentNodes.claimNext({ projectId: node.projectId })
+    if (!taken?.run.execution) throw new Error("Expected the agent node to be claimed.")
+
+    const finished = await storage.workflowRuns.agentNodes.finish({
+      ...node,
+      executionToken: taken.run.execution.token,
+      status: "succeeded",
+      trace: [{ type: "text", text: "a\u0000b" }],
+    })
+    expect(finished.trace).toEqual([{ type: "text", text: "a\ufffdb" }])
+  })
 })
 
 type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {

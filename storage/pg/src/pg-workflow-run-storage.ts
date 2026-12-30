@@ -99,6 +99,7 @@ import {
   WorkflowReplacedChildRetriedError,
   WorkflowRunError,
 } from "@sixb/core/storage"
+import { jsonbText, replaceUnstorable } from "./jsonb"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import { renewPgLease } from "./lease-renewal"
 import type { SQLClient, SqlParameter } from "./pg-client"
@@ -1601,9 +1602,9 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           status = ${input.status},
           model_id = COALESCE(${input.modelId ?? null}, model_id),
           finish_reason = ${input.finishReason ?? null},
-          trace = ${input.trace ? JSON.stringify(input.trace) : null}::text::jsonb,
+          trace = ${input.trace ? jsonbText(input.trace) : null}::text::jsonb,
           diagnostics = ${input.diagnostics ? JSON.stringify(input.diagnostics) : null}::text::jsonb,
-          error = ${input.status === "succeeded" || input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
+          error = ${input.status === "succeeded" || input.error === undefined ? null : replaceUnstorable(serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES))}::text::jsonb,
           execution_token = ${null},
           execution_lease_expires_at = ${null},
           available_at = NULL,
@@ -1634,7 +1635,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
       const [updated] = await tx<WorkflowAgentNodeRunDatabaseRow[]>`
         UPDATE workflow_agent_node_runs SET
           status = ${"cancelled"},
-          error = ${input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
+          error = ${input.error === undefined ? null : replaceUnstorable(serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES))}::text::jsonb,
           execution_token = ${null},
           execution_lease_expires_at = ${null},
           available_at = NULL,
