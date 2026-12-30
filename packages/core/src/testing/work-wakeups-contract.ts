@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import type { SixbFailure } from "../errors/types"
 import type { ConversationAgentRunSpec, Storage, WorkTopic, WorkWatch } from "../storage"
 import { createTestAgentExecution } from "./agent-execution"
 import { queueTestPipelineRun } from "./pipeline-execution"
@@ -35,6 +36,13 @@ export interface WorkWakeupsContractSuiteOptions<TStorage extends WorkWakeupsCon
 
 const projectId = "wakeups-contract"
 const definitionHashes: ReadonlyMap<string, string> = new Map([["classify", "classify-shape"]])
+
+const cancelled = {
+  code: "runtime.cancelled",
+  message: "Cancelled.",
+  retryable: false,
+  at: "2026-06-01T12:00:00.000Z",
+} as const satisfies SixbFailure<"runtime.cancelled">
 
 /** A job put last in every check: once it is heard, so is all that came before it. */
 const MARKER = "contract.marker"
@@ -323,6 +331,20 @@ export function runWorkWakeupsContractSuite<TStorage extends WorkWakeupsContract
       )
 
       expect(topics).toEqual(["pipeline"])
+    })
+
+    test("a cancelled run wakes the workers of the run it held back", async () => {
+      const cancel = { projectId, id: "run-1", cancelledAt: new Date(), error: cancelled }
+      await queueSync("run-1")
+      await queuePipeline("run-1")
+      await queueProjection("run-1")
+      await claimTestRun(stores.syncRuns, { projectId, id: "run-1" })
+      await claimTestRun(stores.pipelineRuns, { projectId, id: "run-1" })
+      await stores.projectionRuns.claimNext({ projectId })
+
+      expect(await topicsOf(() => stores.syncRuns.cancel(cancel))).toEqual(["sync"])
+      expect(await topicsOf(() => stores.pipelineRuns.cancel(cancel))).toEqual(["pipeline"])
+      expect(await topicsOf(() => stores.projectionRuns.cancel(cancel))).toEqual(["projection"])
     })
 
     // Runs of one sync, pipeline, projection or concurrency key go one at a time.

@@ -17,6 +17,7 @@ export type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   PipelineStepRunStatus,
+  PreparePipelineStepCommitInput,
   QueuePipelineRunInput,
   StartPipelineStepRunInput,
 } from "./types"

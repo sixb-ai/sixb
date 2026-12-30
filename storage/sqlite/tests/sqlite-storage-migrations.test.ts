@@ -262,6 +262,7 @@ const shippedMigrationIds = [
   "146-artifact-comment-edits",
   "147-agent-run-uploads",
   "148-artifact-history",
+  "149-pipeline-step-commits",
 ]
 
 afterEach(async () => {

@@ -1,6 +1,8 @@
 import { describe, expect, setSystemTime, test } from "bun:test"
 import type { SixbFailure } from "../errors/types"
 import type {
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   HandBackRunInput,
   ListLostRunsInput,
@@ -346,6 +348,11 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
       options.expireLease
     )
     describeLostRunChildren(withStorage)
+    describeCancel("Sync", withStorage, syncPrimitive, (storage) => requireRuns(storage.syncRuns))
+    describeCancel("Pipeline", withStorage, pipelinePrimitive, (storage) =>
+      requireRuns(storage.pipelineRuns)
+    )
+    describeCancelBesideACommit(withStorage)
     describeTableClaims("Sync", withStorage, syncPrimitive)
     describeTableClaims("Pipeline", withStorage, pipelinePrimitive)
     describeTableClaims("Workflow", withStorage, workflowPrimitive)
@@ -963,6 +970,195 @@ function describeLostRunChildren<TStorage extends RunClaimStorageContractStorage
         error: { code: "runtime.cancelled" },
         finishedAt: ended?.finishedAt,
       })
+    })
+  })
+}
+
+const stopped = {
+  code: "runtime.cancelled",
+  message: "Cancelled.",
+  retryable: false,
+  at: "2026-06-01T12:00:00.000Z",
+} as const satisfies SixbFailure<"runtime.cancelled">
+
+/** A person's cancel, which ends a run whoever holds it. */
+function describeCancel<
+  TRun extends ClaimableRecord,
+  TStorage extends RunClaimStorageContractStorage,
+>(
+  name: string,
+  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>,
+  primitiveOf: (
+    storage: RunClaimStorageContractStorage
+  ) => RunClaimContractPrimitive<TRun> & TableClaims<TRun>,
+  storeOf: (storage: RunClaimStorageContractStorage) => {
+    cancel(input: CancelRunInput): Promise<CancelRunResult<TRun>>
+  }
+): void {
+  const cancel = { projectId, id: "run", cancelledAt: claimedAt, error: stopped }
+
+  test(`${name}: a cancel ends a queued run, which no claim takes`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("run")
+
+      const cancelled = { status: "cancelled", finishedAt: claimedAt, error: stopped }
+      await expect(storeOf(storage).cancel(cancel)).resolves.toMatchObject({
+        outcome: "cancelled",
+        run: { id: "run", ...cancelled },
+      })
+      await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject(cancelled)
+      expect(await runs.claimNext({ projectId })).toBeNull()
+    })
+  })
+
+  // Reproduce: leave the token and the lease on a cancelled run; its worker renews it, or ends it.
+  test(`${name}: a cancel takes a running run from its worker, and lets the next one start`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("run")
+      const taken = await runs.claimNext({ projectId })
+      const executionToken = taken?.run.execution?.token as string
+      await runs.queue("next")
+      expect(await runs.claimNext({ projectId })).toBeNull()
+
+      const { outcome } = await storeOf(storage).cancel(cancel)
+
+      expect(outcome).toBe("cancelled")
+      const held = { projectId, id: "run", executionToken }
+      await expect(runs.renew(held)).resolves.toBe(false)
+      await expect(runs.handBack({ ...held, spentAttempt: true })).resolves.toBe(false)
+      const late = await runs.succeed("run", executionToken).catch((error: unknown) => error)
+      expect(late).toBeInstanceOf(Error)
+      await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({
+        status: "cancelled",
+      })
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({ run: { id: "next" } })
+    })
+  })
+
+  test(`${name}: a cancel leaves a run that ended as it is`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("run")
+      const taken = await runs.claimNext({ projectId })
+      const ended = await runs.succeed("run", taken?.run.execution?.token)
+
+      await expect(storeOf(storage).cancel(cancel)).resolves.toEqual({
+        outcome: "ended",
+        run: ended,
+      })
+      expect<ClaimableRecord | null>(await runs.getById({ projectId, id: "run" })).toEqual(ended)
+    })
+  })
+}
+
+/**
+ * A run ends cancelled with none of its rows in the lake, or not cancelled: once its commit is
+ * prepared a cancel leaves it, and once it is cancelled its commit is refused.
+ */
+function describeCancelBesideACommit<TStorage extends RunClaimStorageContractStorage>(
+  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>
+): void {
+  const cancel = { projectId, id: "run", cancelledAt: claimedAt, error: stopped }
+
+  const claimSync = async (storage: TStorage) => {
+    const runs = requireRuns(storage.syncRuns)
+    await syncPrimitive(storage).queue("run")
+    const { execution } = await claimTestRun(runs, { projectId, id: "run" })
+    const commit = { projectId, id: "run", executionToken: execution.token, rowsRead: 3 }
+    return { runs, commit }
+  }
+
+  const startPipelineStep = async (storage: TStorage) => {
+    const runs = requireRuns(storage.pipelineRuns)
+    await pipelinePrimitive(storage).queue("run")
+    const { execution } = await claimTestRun(runs, { projectId, id: "run" })
+    const step = {
+      id: "run:step:1:clean",
+      projectId,
+      pipelineRunId: "run",
+      pipelineId: "customers",
+      stepId: "clean",
+      datasetId: "customers",
+      mode: "append",
+      inputs: [],
+      executionToken: execution.token,
+    } as const
+    await runs.startStep(step)
+    return {
+      runs,
+      step,
+      commit: { projectId, id: step.id, executionToken: execution.token },
+    }
+  }
+
+  // Reproduce: leave `commitPreparedAt` out of what `planRunCancel` is asked with.
+  test("Sync: a run that prepared its commit is not cancelled", async () => {
+    await withStorage(async (storage) => {
+      const { runs, commit } = await claimSync(storage)
+      await runs.prepareCommit(commit)
+
+      await expect(runs.cancel(cancel)).resolves.toMatchObject({
+        outcome: "saving",
+        run: { id: "run", status: "running" },
+      })
+      await expect(
+        runs.renew({ projectId, id: "run", executionToken: commit.executionToken })
+      ).resolves.toBe(true)
+    })
+  })
+
+  test("Sync: a cancelled run cannot prepare its commit", async () => {
+    await withStorage(async (storage) => {
+      const { runs, commit } = await claimSync(storage)
+      await runs.cancel(cancel)
+
+      const refused = await runs.prepareCommit(commit).catch((error: unknown) => error)
+
+      expect(refused).toBeInstanceOf(Error)
+      const run = await runs.getById({ projectId, id: "run" })
+      expect(run?.commitPreparedAt).toBeUndefined()
+    })
+  })
+
+  test("Pipeline: a run whose step prepared its commit is not cancelled until the step ends", async () => {
+    await withStorage(async (storage) => {
+      const { runs, step, commit } = await startPipelineStep(storage)
+      const prepared = await runs.prepareStepCommit(commit)
+      expect(prepared.commitPreparedAt).toBeInstanceOf(Date)
+      await expect(runs.cancel(cancel)).resolves.toMatchObject({
+        outcome: "saving",
+        run: { id: "run", status: "running" },
+      })
+
+      // What the first execution prepared may have landed, so starting over does not forget it.
+      const restarted = await runs.startStep(step)
+      expect(restarted.commitPreparedAt).toEqual(prepared.commitPreparedAt)
+      await expect(runs.cancel(cancel)).resolves.toMatchObject({ outcome: "saving" })
+
+      await runs.finishStep({
+        ...commit,
+        status: "succeeded",
+        output: { datasetId: "customers", versionId: "v1" },
+      })
+      await expect(runs.cancel(cancel)).resolves.toMatchObject({ outcome: "cancelled" })
+      const { steps } = await runs.listSteps({ projectId, pipelineRunId: "run" })
+      expect(steps.map(({ status }) => status)).toEqual(["succeeded"])
+    })
+  })
+
+  test("Pipeline: a cancel ends the running step with its run, whose commit is then refused", async () => {
+    await withStorage(async (storage) => {
+      const { runs, commit } = await startPipelineStep(storage)
+      await runs.cancel(cancel)
+
+      const refused = await runs.prepareStepCommit(commit).catch((error: unknown) => error)
+
+      expect(refused).toBeInstanceOf(Error)
+      const { steps } = await runs.listSteps({ projectId, pipelineRunId: "run" })
+      expect(steps).toMatchObject([{ status: "cancelled", finishedAt: claimedAt, error: stopped }])
+      expect(steps[0]?.commitPreparedAt).toBeUndefined()
     })
   })
 }

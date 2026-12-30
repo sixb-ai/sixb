@@ -13,6 +13,8 @@ import type {
   ProjectionTarget,
 } from "../../projections/types"
 import type {
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   HandBackRunInput,
   RenewRunInput,
@@ -315,8 +317,21 @@ export interface ProjectionRunStorage {
    */
   handBack(input: HandBackRunInput): Promise<boolean>
   /**
+   * Ends the lease of a running run, whoever holds it: its execution starts no other commit, and a
+   * claim may take the run after a minute. A cancel does this first, on its own: it would otherwise
+   * wait for as long as the run's commits overlap. False when the run is not running.
+   */
+  interrupt(params: { readonly projectId: string; readonly id: string }): Promise<boolean>
+  /**
+   * Ends the run for whichever execution holds it, once the commits it has open are over. Never
+   * `saving`: what each commit wrote is recorded with it. One that never started counts as started
+   * and over at once.
+   */
+  cancel(input: CancelRunInput): Promise<CancelRunResult<ProjectionRunRecord>>
+  /**
    * Transactionally fences the current execution before ontology materialization writes: no other
-   * execution takes the run until the transaction ends.
+   * execution takes the run until the transaction ends. Unless the transaction updates the run, it
+   * is refused once the lease is over.
    */
   lockForMaterialization(
     input: LockProjectionRunForMaterializationInput,

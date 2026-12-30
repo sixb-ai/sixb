@@ -12,9 +12,11 @@ import {
   assertProjectionRunRunning,
   createProjectionRunRecord,
   immutableDatasetVersionConflict,
+  INTERRUPTED_RUN_WAIT_MS,
   mergeProjectionRunProgress,
   parseProjectionAttemptFailure,
   type PersistedProjectionRunRecord,
+  planProjectionRunCancel,
   planProjectionRunFinish,
   projectionRunExecution,
   projectionRunNotFound,
@@ -27,8 +29,11 @@ import {
   type StoredProjectionRunRecord,
   SUPERSEDING_PROJECTION_RUN_STATUSES,
 } from "@sixb/core/internal/projection-run-storage-provider"
+import { planRunCancel } from "@sixb/core/internal/storage"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimedProjectionRun,
   ClaimNextRunInput,
   ExecutionStorage,
@@ -42,6 +47,7 @@ import type {
   ListProjectionRunsResult,
   ListTelemetryWritersInput,
   LockProjectionRunForMaterializationInput,
+  LockProjectionRunForMaterializationOptions,
   ProjectionKind,
   ProjectionRunProgress,
   ProjectionRunRecord,
@@ -139,10 +145,56 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
     return handBackSqliteRun(this.db, PROJECTION_RUNS, input)
   }
 
+  async interrupt(params: { projectId: string; id: string }): Promise<boolean> {
+    const now = Date.now()
+    const { changes } = this.db
+      .query(
+        `UPDATE projection_runs SET execution_lease_expires_at = ?, available_at = ?
+         WHERE project_id = ? AND id = ? AND status = 'running'`
+      )
+      .run(
+        new Date(now).toISOString(),
+        new Date(now + INTERRUPTED_RUN_WAIT_MS).toISOString(),
+        params.projectId,
+        params.id
+      )
+    return changes > 0
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<ProjectionRunRecord>> {
+    return runImmediateTransaction(this.db, (): CancelRunResult<ProjectionRunRecord> => {
+      const run = rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
+      const outcome = planRunCancel(run)
+      if (outcome !== "cancelled") return { outcome, run }
+
+      const plan = planProjectionRunCancel(run, input)
+      this.db
+        .query(
+          `UPDATE projection_runs
+           SET status = 'cancelled', started_at = ?, finished_at = ?, error = ?,
+             execution_token = NULL, execution_lease_expires_at = NULL
+           WHERE project_id = ? AND id = ?`
+        )
+        .run(
+          plan.startedAt.toISOString(),
+          plan.finishedAt.toISOString(),
+          serializeSixbFailure(plan.error, PROJECTION_RUN_FAILURE_CODES),
+          input.projectId,
+          input.id
+        )
+      const cancelled = this.requireRow(input.projectId, input.id)
+      return { outcome, run: rowToProjectionRunRecord(cancelled) }
+    })
+  }
+
   async lockForMaterialization(
-    input: LockProjectionRunForMaterializationInput
+    input: LockProjectionRunForMaterializationInput,
+    options: LockProjectionRunForMaterializationOptions = {}
   ): Promise<ProjectionRunRecord> {
-    return rowToProjectionRunRecord(this.requireMaterializationExecution(input))
+    const run = rowToProjectionRunRecord(this.requireMaterializationExecution(input))
+    const leaseOver = run.leaseExpiresAt && run.leaseExpiresAt.getTime() <= Date.now()
+    if (leaseOver && !options.updatesRun) throw staleProjectionRunExecution(input.id)
+    return run
   }
 
   async update(input: UpdateProjectionRunInput): Promise<ProjectionRunRecord> {

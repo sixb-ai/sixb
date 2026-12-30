@@ -239,7 +239,7 @@ writes to a run's row:
 
 | Write | Row lock | While a commit holds the fence |
 |---|---|---|
-| Lease renewal, hand-back, progress (token unchanged) | `FOR NO KEY UPDATE` | goes on |
+| Lease renewal, hand-back, interrupt, progress (token unchanged) | `FOR NO KEY UPDATE` | goes on |
 | Claim, reclaim after the lease lapsed (new token) | `FOR UPDATE … SKIP LOCKED` | passes the run by |
 | Finish: succeeded, failed, cancelled, superseded (token cleared) | `FOR UPDATE` | waits |
 | Delete | `FOR UPDATE` | waits |
@@ -248,6 +248,11 @@ Every change of owner changes the token, and every status change that ends a run
 no other execution writes for the run until the fenced commit ends. A hand-back changes neither:
 the claim that follows does, and waits. The claim and finish paths lock `FOR UPDATE` themselves;
 the index makes any token update wait, whichever statement issues it.
+
+A person's cancel is such a finish. A run keeps several chunks in flight, so one of them always
+holds the row: a cancel that only waited would wait for the whole run. `interrupt` first ends the
+run's lease, which changes no key and so waits for none of them, and a chunk that finds the lease
+over is refused. The cancel then waits for the chunks already open, and no others.
 
 A transaction that also updates the run, as a telemetry batch advancing its checkpoint or a finish
 ending it, asks for `updatesRun` and locks `FOR UPDATE` from the start. `FOR KEY SHARE` would let it

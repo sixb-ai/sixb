@@ -110,14 +110,24 @@ export function announceReadyWork(stores: WorkStores, wakeups: InProcessWakeups)
 
   // Runs of one sync, of one pipeline, and of one object or link projection, go one at a time: an end
   // lets the next one start.
-  announceAfter(wakeups, syncRuns, ["queue", "handBack", "finish", "cancelLost"], () => "sync")
+  announceAfter(
+    wakeups,
+    syncRuns,
+    ["queue", "handBack", "finish", "cancel", "cancelLost"],
+    () => "sync"
+  )
   announceAfter(
     wakeups,
     pipelineRuns,
-    ["queue", "handBack", "finish", "cancelLost"],
+    ["queue", "handBack", "finish", "cancel", "cancelLost"],
     () => "pipeline"
   )
-  announceAfter(wakeups, projectionRuns, ["queue", "handBack", "finish"], () => "projection")
+  announceAfter(
+    wakeups,
+    projectionRuns,
+    ["queue", "handBack", "interrupt", "finish", "cancel"],
+    () => "projection"
+  )
 
   // An end frees room under the run's key and among its siblings, and a wake makes its parent due.
   // A run that falls asleep frees nothing, and the worker it leaves looks again on its own.

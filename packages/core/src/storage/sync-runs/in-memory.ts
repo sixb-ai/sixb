@@ -5,12 +5,15 @@ import type { ExecutionStorage } from "../executions"
 import {
   cancelLostRun,
   type CancelLostRunInput,
+  type CancelRunInput,
+  type CancelRunResult,
   type ClaimNextRunInput,
   type HandBackRunInput,
   handedBackRun,
   type ListLostRunsInput,
   mayFinishRun,
   newRunExecution,
+  planRunCancel,
   planRunClaim,
   renewedRun,
   type RenewRunInput,
@@ -173,6 +176,22 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     return cancelLostRun(this.rows.get(syncRunKey(projectId, id)), input.lost, () =>
       this.finish({ projectId, id, status: "cancelled", error })
     )
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<SyncRunRecord>> {
+    const { projectId, id, error, cancelledAt } = input
+    const run = this.requireRun(projectId, id)
+    const outcome = planRunCancel(run)
+    if (outcome !== "cancelled") return { outcome, run: cloneSyncRunRecord(run) }
+
+    const ended = await this.finish({
+      projectId,
+      id,
+      status: "cancelled",
+      error,
+      finishedAt: cancelledAt,
+    })
+    return { outcome, run: ended }
   }
 
   private heldRun(input: RenewRunInput): SyncRunRecord | undefined {

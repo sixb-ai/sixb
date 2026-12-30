@@ -2,6 +2,8 @@ import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   HandBackRunInput,
   ListLostRunsInput,
@@ -55,6 +57,8 @@ export interface PipelineStepRunRecord {
   readonly mode: DatasetWriteMode
   readonly status: PipelineStepRunStatus
   readonly startedAt: Date
+  /** When an execution last got as far as the step's commit. Before that, none can have landed. */
+  readonly commitPreparedAt?: Date
   readonly finishedAt?: Date
   readonly inputs: readonly DatasetVersionRef[]
   readonly output?: DatasetVersionRef
@@ -107,6 +111,13 @@ export interface StartPipelineStepRunInput {
   readonly mode: DatasetWriteMode
   readonly startedAt?: Date
   readonly inputs: readonly DatasetVersionRef[]
+}
+
+/** What a step writes just before its lake commit. */
+export interface PreparePipelineStepCommitInput {
+  readonly id: string
+  readonly projectId: string
+  readonly executionToken: string
 }
 
 export type FinishPipelineStepRunInput =
@@ -207,12 +218,19 @@ export interface PipelineRunStorage {
    * `listLost` returned it.
    */
   cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null>
+  /**
+   * Ends the run and its running steps, at one time. A run whose step prepared its commit is
+   * `saving`: a cancel ends the run before that, or once the step is recorded.
+   */
+  cancel(input: CancelRunInput): Promise<CancelRunResult<PipelineRunRecord>>
   finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord>
   /**
    * Starting a step an earlier execution left running starts it over on the inputs given. It keeps
    * the time it first started, the earliest its output can have landed.
    */
   startStep(input: StartPipelineStepRunInput): Promise<PipelineStepRunRecord>
+  /** Refused once the run was cancelled, so what a cancelled step wrote never reaches the lake. */
+  prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord>
   finishStep(input: FinishPipelineStepRunInput): Promise<PipelineStepRunRecord>
   getById(params: { projectId: string; id: string }): Promise<PipelineRunRecord | null>
   list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult>

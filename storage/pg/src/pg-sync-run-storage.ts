@@ -1,9 +1,11 @@
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import { canFinishSyncRun } from "@sixb/core/internal/storage"
+import { canFinishSyncRun, planRunCancel } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunResult,
   ClaimNextRunInput,
   ExecutionStorage,
   FinishSyncRunInput,
@@ -177,6 +179,18 @@ export class PgSyncRunStorage implements SyncRunStorage {
     return cancelLostPgRun(this.sql, SYNC_RUNS, input, (tx) =>
       this.finishOn(tx, { projectId, id, status: "cancelled", error })
     )
+  }
+
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<SyncRunRecord>> {
+    const { projectId, id, error, cancelledAt } = input
+    return runPgTransaction(this.sql, async (tx) => {
+      const run = await lockPgRun(tx, SYNC_RUNS, projectId, id)
+      const outcome = planRunCancel(run)
+      if (outcome !== "cancelled") return { outcome, run }
+
+      const end = { projectId, id, status: "cancelled", error, finishedAt: cancelledAt } as const
+      return { outcome, run: await this.finishOn(tx, end) }
+    })
   }
 
   /** `finish`, in the caller's transaction when `client` is one. */

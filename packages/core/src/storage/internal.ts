@@ -123,6 +123,7 @@ export {
   mayFinishRun,
   newRunExecution,
   ORPHANED_RUN_AFTER_MS,
+  planRunCancel,
   planRunClaim,
   RUN_LEASE_MS,
   STALE_RUN_AFTER_MS,

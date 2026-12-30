@@ -4,6 +4,8 @@ import type { ExecutionStorage } from "../executions"
 import {
   cancelLostRun,
   type CancelLostRunInput,
+  type CancelRunInput,
+  type CancelRunResult,
   type ClaimNextRunInput,
   type HandBackRunInput,
   handedBackRun,
@@ -11,6 +13,7 @@ import {
   type ListLostRunsInput,
   mayFinishRun,
   newRunExecution,
+  planRunCancel,
   planRunClaim,
   renewedRun,
   type RenewRunInput,
@@ -50,6 +53,7 @@ import type {
   PipelineRunRecord,
   PipelineRunStorage,
   PipelineStepRunRecord,
+  PreparePipelineStepCommitInput,
   QueuePipelineRunInput,
   StartPipelineStepRunInput,
 } from "./types"
@@ -173,25 +177,47 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
 
   async cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null> {
     const { projectId, id, error } = input
-    return cancelLostRun(this.runs.get(storageKey(projectId, id)), input.lost, () => {
-      // Its running steps end with it, as one write.
-      const finishedAt = new Date()
-      for (const step of this.steps.values()) {
-        if (step.projectId !== projectId || step.pipelineRunId !== id) continue
-        if (step.status !== "running") continue
+    return cancelLostRun(this.runs.get(storageKey(projectId, id)), input.lost, () =>
+      this.cancelWithSteps({ projectId, id, error, cancelledAt: new Date() })
+    )
+  }
 
-        const cancelled: PipelineStepRunRecord = {
-          ...step,
-          status: "cancelled",
-          finishedAt,
-          output: undefined,
-          error: normalizeError(error),
-        }
-        this.steps.set(storageKey(projectId, step.id), cloneRecord(cancelled))
-      }
-
-      return this.finish({ projectId, id, status: "cancelled", error, finishedAt })
+  async cancel(input: CancelRunInput): Promise<CancelRunResult<PipelineRunRecord>> {
+    const run = this.requireExistingPipelineRun(input.projectId, input.id)
+    const saving = this.runningSteps(input).find((step) => step.commitPreparedAt !== undefined)
+    const outcome = planRunCancel({
+      status: run.status,
+      commitPreparedAt: saving?.commitPreparedAt,
     })
+    if (outcome !== "cancelled") return { outcome, run: cloneRecord(run) }
+
+    return { outcome, run: await this.cancelWithSteps(input) }
+  }
+
+  /** Ends the run and its running steps, as one write. */
+  private cancelWithSteps(input: CancelRunInput): Promise<PipelineRunRecord> {
+    const { projectId, id, error, cancelledAt } = input
+    for (const step of this.runningSteps(input)) {
+      const cancelled: PipelineStepRunRecord = {
+        ...step,
+        status: "cancelled",
+        finishedAt: cancelledAt,
+        output: undefined,
+        error: normalizeError(error),
+      }
+      this.steps.set(storageKey(projectId, step.id), cloneRecord(cancelled))
+    }
+
+    return this.finish({ projectId, id, status: "cancelled", error, finishedAt: cancelledAt })
+  }
+
+  private runningSteps(run: { projectId: string; id: string }): readonly PipelineStepRunRecord[] {
+    return [...this.steps.values()].filter(
+      (step) =>
+        step.projectId === run.projectId &&
+        step.pipelineRunId === run.id &&
+        step.status === "running"
+    )
   }
 
   private heldRun(input: RenewRunInput): PipelineRunRecord | undefined {
@@ -261,11 +287,24 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
       mode: input.mode,
       status: "running",
       startedAt: earlier?.startedAt ?? new Date(input.startedAt ?? new Date()),
+      commitPreparedAt: earlier?.commitPreparedAt,
       inputs: cloneRecord(input.inputs),
     }
 
     this.steps.set(key, cloneRecord(record))
     return cloneRecord(record)
+  }
+
+  async prepareStepCommit(input: PreparePipelineStepCommitInput): Promise<PipelineStepRunRecord> {
+    const existing = this.requireRunningStepRun(input.projectId, input.id)
+    const run = this.requireExistingPipelineRun(input.projectId, existing.pipelineRunId)
+    if (run.status !== "running" || run.execution?.token !== input.executionToken) {
+      throw staleExecution(existing.pipelineRunId)
+    }
+
+    const next: PipelineStepRunRecord = { ...existing, commitPreparedAt: new Date() }
+    this.steps.set(storageKey(input.projectId, input.id), cloneRecord(next))
+    return cloneRecord(next)
   }
 
   async finishStep(input: FinishPipelineStepRunInput): Promise<PipelineStepRunRecord> {

@@ -515,6 +515,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("162-artifact-comment-edits", artifactCommentEditsSql),
     pgSql("163-agent-run-uploads", agentRunUploadsSql),
     pgSql("164-artifact-history", artifactHistorySql),
+    pgSql("165-pipeline-step-commits", pipelineStepCommitsSql),
   ],
 })
 
@@ -639,3 +640,4 @@ import linkOverrideIndexesSql from "./migrations/161-link-override-indexes.sql" 
 import artifactCommentEditsSql from "./migrations/162-artifact-comment-edits.sql" with { type: "text" }
 import agentRunUploadsSql from "./migrations/163-agent-run-uploads.sql" with { type: "text" }
 import artifactHistorySql from "./migrations/164-artifact-history.sql" with { type: "text" }
+import pipelineStepCommitsSql from "./migrations/165-pipeline-step-commits.sql" with { type: "text" }

@@ -946,6 +946,7 @@ export type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   PipelineStepRunStatus,
+  PreparePipelineStepCommitInput,
   QueuePipelineRunInput,
   StartPipelineStepRunInput,
 } from "./pipeline-runs"
@@ -995,6 +996,9 @@ export {
 } from "./projection-runs"
 export type {
   CancelLostRunInput,
+  CancelRunInput,
+  CancelRunOutcome,
+  CancelRunResult,
   ClaimNextRunInput,
   HandBackRunInput,
   ListLostRunsInput,
