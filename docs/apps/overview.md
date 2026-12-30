@@ -265,7 +265,7 @@ from the top bar. ⌘K searches there too. Colors and fonts your `globals.css` s
 | --- | --- | --- | --- |
 | Data | Connectors | `/console/connectors` | Each connector's syncs, and its webhooks and deliveries |
 | Data | Syncs | `/console/syncs` | Each sync's runs, with **Sync now** to start one |
-| Data | Datasets | `/console/datasets` | Each dataset's rows at any version across the whole page; **Details** shows what writes it, what reads it, its schema, and the run that wrote the version shown and the versions it was computed from |
+| Data | Datasets | `/console/datasets` | Each dataset's rows at any version across the whole page; **Details** shows what writes it, what reads it, its schema, how it is stored, and the run that wrote the version shown and the versions it was computed from. **Storage** lists what each one takes, and whether the lake [cleans up](../datasets/overview.md) |
 | Data | Pipelines | `/console/pipelines` | Each pipeline as a canvas of datasets and steps; select a dataset to see its rows, open **Runs** for each run's step results, and **Run now** to start one |
 | Data | Projections | `/console/projections` | Which dataset columns fill each object, link, or telemetry field, and its runs |
 | Ontology | Object types | `/console/object-types` | Each type with its properties, links and actions, searchable by any of them; **Map** shows them all at once, by folder |
