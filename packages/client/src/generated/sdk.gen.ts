@@ -2262,7 +2262,7 @@ export const cancelPipelineRun = <ThrowOnError extends boolean = false>(
 /**
  * List schedules, what they start and when they next run
  *
- * The schedules that start something you may run, or all of them for whoever manages the project's source.
+ * The schedules that start something you may run, or all of them for whoever manages the project's source. What an event is about, such as a dataset, is named only to whoever may view it.
  */
 export const listSchedules = <ThrowOnError extends boolean = false>(
   options?: Options<ListSchedulesData, ThrowOnError>

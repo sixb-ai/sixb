@@ -12,7 +12,11 @@ import {
 } from "../schemas/schedules"
 import { handleRouteError, toIsoString } from "../utils/http"
 
-function serializeTrigger(trigger: ScheduleTriggerDefinition, projectTimeZone: string) {
+function serializeTrigger(
+  trigger: ScheduleTriggerDefinition,
+  projectTimeZone: string,
+  canViewSource: boolean
+) {
   if (trigger.type === "cron") {
     const { type, expression, timezone } = trigger
     return { type, expression, timeZone: timezone ?? projectTimeZone }
@@ -23,14 +27,18 @@ function serializeTrigger(trigger: ScheduleTriggerDefinition, projectTimeZone: s
     type: trigger.type,
     topic: source.topic,
     eventTypes: [...(source.types ?? [])],
-    objectTypeId: source.objectTypeId,
-    primaryId: source.primaryId,
-    propertyId: source.propertyId,
-    linkId: source.linkId,
-    datasetId: source.datasetId,
-    syncId: source.syncId,
-    pipelineId: source.pipelineId,
-    connectorId: source.connectorId,
+    ...(canViewSource
+      ? {
+          objectTypeId: source.objectTypeId,
+          primaryId: source.primaryId,
+          propertyId: source.propertyId,
+          linkId: source.linkId,
+          datasetId: source.datasetId,
+          syncId: source.syncId,
+          pipelineId: source.pipelineId,
+          connectorId: source.connectorId,
+        }
+      : {}),
     runStatus: source.runStatus,
     conditional: condition !== undefined,
   }
@@ -63,10 +71,10 @@ export function registerScheduleRoutes(app: Elysia, host: SixbHostView) {
       (context) =>
         requireRequestSixb(context)
           .schedules.listStarts()
-          .map(({ schedule, starts, canRun }) => ({
+          .map(({ schedule, starts, canViewSource, canRun }) => ({
             id: schedule.id,
             folder: host.definitions.folders.schedules?.get(schedule.id),
-            trigger: serializeTrigger(schedule.trigger, host.timeZone),
+            trigger: serializeTrigger(schedule.trigger, host.timeZone, canViewSource),
             starts: [...starts],
             nextAt: host.branch ? undefined : nextOccurrence(schedule.trigger, host.timeZone),
             canRun,
@@ -76,7 +84,7 @@ export function registerScheduleRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "List schedules, what they start and when they next run",
           description:
-            "The schedules that start something you may run, or all of them for whoever manages the project's source.",
+            "The schedules that start something you may run, or all of them for whoever manages the project's source. What an event is about, such as a dataset, is named only to whoever may view it.",
           tags: [OPENAPI_TAGS.schedules.name],
           operationId: "listSchedules",
         },
