@@ -16,11 +16,8 @@ import {
 } from "@sixb/ui/components"
 import { ThemeProvider } from "@sixb/ui/hooks"
 import { cn } from "@sixb/ui/lib/utils"
-import { MessageSquareText } from "lucide-react"
 import { type CSSProperties, type ReactNode, useMemo } from "react"
-import { setAgentSurfaceMode } from "../agent/agent-surface-state"
-import { useAppMessages } from "../locale"
-import { AgentDock } from "./agent-dock"
+import { AgentDock, AgentDockButton } from "./agent-dock"
 import { Brand } from "./brand"
 import { isExternal, type NavEntry, type NavItem, NavItems } from "./nav-items"
 import { PhoneMoreSheet } from "./phone/more-sheet"
@@ -133,7 +130,6 @@ function AppShellFrame({
   children,
 }: Omit<AppShellProps, "defaultOpen">) {
   const { isMobile } = useSidebar()
-  const appMessages = useAppMessages()
   const places = useMemo(() => (isNavData(nav) ? withPhoneTabs(nav) : null), [nav])
   const phone = isMobile && places !== null
 
@@ -167,16 +163,7 @@ function AppShellFrame({
             trailing={
               <>
                 <SearchCommand pages={places.nav} placement="toolbar" />
-                {agent === undefined ? (
-                  <button
-                    type="button"
-                    onClick={() => setAgentSurfaceMode("dock")}
-                    aria-label={appMessages.agent.open}
-                    className="phone-bar-action"
-                  >
-                    <MessageSquareText className="size-5" strokeWidth={1.9} aria-hidden="true" />
-                  </button>
-                ) : null}
+                {agent === undefined ? <AgentDockButton placement="toolbar" /> : null}
               </>
             }
           />
