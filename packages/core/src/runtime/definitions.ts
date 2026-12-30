@@ -51,6 +51,7 @@ export type DefinitionFolderFamily =
   | "objectTypes"
   | "pipelines"
   | "projections"
+  | "schedules"
   | "syncs"
   | "workflows"
 

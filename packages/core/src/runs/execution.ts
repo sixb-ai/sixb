@@ -35,6 +35,8 @@ export interface ActiveRun {
   readonly rowsRead?: number
   /** The step a pipeline or a workflow is at, from 1. `total` is absent once a deploy removed it. */
   readonly step?: { readonly number: number; readonly total?: number }
+  /** Whether the caller may cancel it. A webhook's delivery runs to its end. */
+  readonly canCancel: boolean
 }
 
 export interface ActiveRuns {
@@ -168,6 +170,8 @@ export function createRunsRuntime(
     },
   }
 
+  // Syncs, pipelines and workflows list the runs of what the caller may run, and that is what
+  // cancelling one takes.
   const activeSyncs = async (): Promise<ActivePage> => {
     const page = await syncs.runs.list({ statuses: ["running", "queued"], limit: ACTIVE_PER_KIND })
     return {
@@ -178,6 +182,7 @@ export function createRunsRuntime(
         definitionId: run.syncId,
         ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
         ...activeTimes(run),
+        canCancel: true,
       })),
     }
   }
@@ -201,6 +206,7 @@ export function createRunsRuntime(
             definitionId: run.pipelineId,
             ...activeTimes(run),
             ...(reached === 0 ? {} : { step: stepOf(reached, all) }),
+            canCancel: true,
           }
         })
       ),
@@ -220,6 +226,7 @@ export function createRunsRuntime(
         definitionId: run.identity.projectionId,
         ...activeTimes(run),
         rowsRead: run.progress.sourceRowsRead,
+        canCancel: projections.runs.canCancel(),
       })),
     }
   }
@@ -241,6 +248,7 @@ export function createRunsRuntime(
                 workflows.getById(run.workflowId)?.nodes.length
               ),
             }),
+        canCancel: true,
       })),
     }
   }
@@ -265,6 +273,7 @@ export function createRunsRuntime(
           id: run.id,
           definitionId: webhookDefinitionId(run),
           ...activeTimes(run),
+          canCancel: false,
         }))
       ),
     }

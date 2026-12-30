@@ -1207,7 +1207,12 @@ export {
   SyncValidationError,
 } from "./runtime"
 export type { ScriptContext } from "./runtime/script"
-export type { ScheduleRunResult, SchedulesRuntime } from "./schedules/execution"
+export type {
+  ScheduleRunResult,
+  ScheduleStart,
+  ScheduleStarts,
+  SchedulesRuntime,
+} from "./schedules/execution"
 export type {
   ActionRunFailure,
   ActionRunFailureCode,

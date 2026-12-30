@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   col,
   defineConnector,
   defineDataset,
   defineSchedule,
   defineSync,
+  events,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -17,6 +18,8 @@ import { createTestBrowserPolicy } from "./helpers"
 const erp = defineConnector("erp", { type: "sql", connect: () => ({}) })
 const rawInvoices = defineDataset("raw.invoices", { schema: [col("id", "string")] })
 const nightly = defineSchedule("nightly").cron("0 2 * * *")
+const never = defineSchedule("never").cron("0 0 30 2 *", { timezone: "Europe/Paris" })
+const invoicesUpdated = defineSchedule("invoices-updated").on(events.dataset(rawInvoices).updated())
 const importInvoices = defineSync("import-invoices")
   .when(nightly)
   .from(erp)
@@ -34,7 +37,8 @@ async function createApp() {
     connectors: [erp],
     datasets: [rawInvoices],
     syncs: [importInvoices],
-    schedules: [nightly],
+    schedules: [nightly, never, invoicesUpdated],
+    timeZone: "America/New_York",
   }
   const host = new SixbHost(options)
   const app = createSixbApi(
@@ -50,6 +54,44 @@ function runSchedule(app: Awaited<ReturnType<typeof createApp>>["app"], schedule
 }
 
 describe("schedule routes", () => {
+  test("list each schedule with what sets it off, what it starts and when it next runs", async () => {
+    setSystemTime(new Date("2026-03-02T12:00:00.000Z"))
+    const { app } = await createApp()
+
+    const response = await app.fetch(new Request("http://localhost/api/schedules"))
+    setSystemTime()
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual([
+      {
+        id: "nightly",
+        // The schedule names no time zone, so it follows the project's.
+        trigger: { type: "cron", expression: "0 2 * * *", timeZone: "America/New_York" },
+        starts: [{ kind: "sync", id: "import-invoices" }],
+        nextAt: "2026-03-03T07:00:00.000Z",
+        canRun: true,
+      },
+      {
+        id: "never",
+        // February 30 never comes.
+        trigger: { type: "cron", expression: "0 0 30 2 *", timeZone: "Europe/Paris" },
+        starts: [],
+        canRun: false,
+      },
+      {
+        id: "invoices-updated",
+        trigger: {
+          type: "event",
+          eventTypes: ["dataset.version.committed"],
+          datasetId: "raw.invoices",
+          conditional: false,
+        },
+        starts: [],
+        canRun: false,
+      },
+    ])
+  })
+
   test("run a cron schedule now, as its next occurrence would", async () => {
     const { host, app } = await createApp()
 

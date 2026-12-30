@@ -14,6 +14,10 @@ export const SyncParamsSchema = z.object({
   syncId: z.string().min(1),
 })
 
+export const SyncRunParamsSchema = z.object({
+  runId: z.string().min(1),
+})
+
 export const SyncRunStatusSchema = z.enum(["queued", "running", "succeeded", "failed", "cancelled"])
 const SyncModeSchema = z.enum(["snapshot", "append", "merge"])
 

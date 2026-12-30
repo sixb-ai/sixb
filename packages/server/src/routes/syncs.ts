@@ -16,9 +16,12 @@ import {
   RequestSyncRunResponseSchema,
   SyncParamsSchema,
   SyncRunListResponseSchema,
+  SyncRunParamsSchema,
+  SyncRunSchema,
   SyncRunsQuerySchema,
   SyncSchema,
 } from "../schemas/syncs"
+import { cancelRunResponse } from "../utils/cancel-run"
 import {
   handleRouteError,
   parseDate,
@@ -346,6 +349,42 @@ export function registerSyncRoutes(app: Elysia, host: SixbHostView) {
           summary: "Request a sync run",
           tags: [OPENAPI_TAGS.syncRuns.name],
           operationId: "requestSyncRun",
+          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
+        },
+      }
+    )
+    .post(
+      "/api/sync-runs/:runId/cancel",
+      async (context) => {
+        const { params, set } = context
+        const sixb = requireRequestSixb(context)
+        try {
+          if (!host.storage.syncRuns) {
+            return unconfiguredStorageResponse(set, "Sync run storage")
+          }
+
+          const result = await sixb.syncs.runs.cancel(params.runId)
+          return cancelRunResponse(set, "Sync", result, serializeSyncRun)
+        } catch (error) {
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        params: SyncRunParamsSchema,
+        response: {
+          200: SyncRunSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          501: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Cancel a sync run",
+          description:
+            "The run writes nothing to its dataset. One that is already saving its rows answers 409.",
+          tags: [OPENAPI_TAGS.syncRuns.name],
+          operationId: "cancelSyncRun",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
       }

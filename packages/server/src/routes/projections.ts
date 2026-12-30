@@ -9,6 +9,7 @@ import type {
 import type { ProjectionRunRecord } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { requireRequestSixb } from "../auth/scope"
+import { SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT } from "../openapi/security"
 import { OPENAPI_TAGS } from "../openapi/tags"
 import { ErrorResponseSchema } from "../schemas/common"
 import {
@@ -20,6 +21,7 @@ import {
   ProjectionRunSchema,
   ProjectionRunsQuerySchema,
 } from "../schemas/projections"
+import { cancelRunResponse } from "../utils/cancel-run"
 import {
   handleRouteError,
   parseDate,
@@ -199,6 +201,7 @@ export function registerProjectionRoutes(app: Elysia, host: SixbHostView) {
             runs: result.runs.map(serializeProjectionRun),
             hasMore: result.hasMore,
             total: result.total,
+            canCancel: sixb.projections.runs.canCancel(),
           }
         } catch (error) {
           return handleRouteError(error, set)
@@ -252,6 +255,42 @@ export function registerProjectionRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get a projection run by id",
           tags: [OPENAPI_TAGS.projectionRuns.name],
           operationId: "getProjectionRun",
+        },
+      }
+    )
+    .post(
+      "/api/projection-runs/:runId/cancel",
+      async (context) => {
+        const { params, set } = context
+        const sixb = requireRequestSixb(context)
+        try {
+          if (!host.storage.projectionRuns) {
+            return unconfiguredStorageResponse(set, "Projection run storage")
+          }
+
+          const result = await sixb.projections.runs.cancel(params.runId)
+          return cancelRunResponse(set, "Projection", result, serializeProjectionRun)
+        } catch (error) {
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        params: ProjectionRunParamsSchema,
+        response: {
+          200: ProjectionRunSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          501: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Cancel a projection run",
+          description:
+            "Takes managing the project's source, since a projection runs by itself. What the run saved so far stays, and the projection's next run brings the rest. One that has saved it all answers 409.",
+          tags: [OPENAPI_TAGS.projectionRuns.name],
+          operationId: "cancelProjectionRun",
+          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
       }
     )

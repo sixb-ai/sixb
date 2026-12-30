@@ -1,4 +1,4 @@
-import { assertAuthorized, type AuthzRequest } from "../authorization"
+import { assertAuthorized, isRuntimeAllowed } from "../authorization"
 import { branchRefusals } from "../branch-mode/refusals"
 import { isOAuthConnectorDefinition } from "../connectors"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
@@ -16,8 +16,27 @@ export interface ScheduleRunResult {
   readonly triggeredAt: string
 }
 
+/** Something a schedule starts. */
+export interface ScheduleStart {
+  readonly kind: "sync" | "pipeline" | "workflow"
+  readonly id: string
+}
+
+/** A schedule, what it starts, and whether the caller may run it now. */
+export interface ScheduleStarts {
+  readonly schedule: ScheduleDefinition
+  /** Only what the caller may run. */
+  readonly starts: readonly ScheduleStart[]
+  readonly canRun: boolean
+}
+
 /** Schedule definitions visible to an execution; process lifecycle remains on the host. */
 export interface SchedulesRuntime extends DefinitionCatalog<ScheduleDefinition> {
+  /**
+   * Each schedule with what it starts, of which the caller sees what they may run. One that starts
+   * nothing they may run is left out, unless they hold `can.manage(project.source)`.
+   */
+  listStarts(): readonly ScheduleStarts[]
   /**
    * Run a cron schedule now, as its next occurrence would: what it starts runs as on any
    * occurrence, not as the caller. So it takes `can.manage(project.source)`, as changing the
@@ -56,6 +75,25 @@ export function createSchedulesRuntime(
           return schedules.getById(scheduleId)
       }
     },
+    listStarts: () => {
+      if (authority.type === "denied" || authority.type === "delegated") return []
+
+      const managesSource = isRuntimeAllowed(runtime, { kind: "source.manage" })
+      return schedules.list().flatMap((schedule): ScheduleStarts[] => {
+        const all = startedBy(definitions, schedule.id)
+        const starts = all.filter((start) => isRuntimeAllowed(runtime, runGrant(start)))
+        if (starts.length === 0 && !managesSource) return []
+
+        // As `run` decides it below.
+        const canRun =
+          isCronSchedule(schedule) &&
+          managesSource &&
+          all.length > 0 &&
+          starts.length === all.length &&
+          !(runtime.branch && accountSyncStartedBy(definitions, schedule.id))
+        return [{ schedule, starts, canRun }]
+      })
+    },
     run: async (scheduleId) => {
       const schedule = schedules.getById(scheduleId)
       if (!schedule) {
@@ -72,7 +110,7 @@ export function createSchedulesRuntime(
         )
       }
 
-      const starts = runsStartedBy(definitions, schedule.id)
+      const starts = startedBy(definitions, schedule.id)
       if (starts.length === 0) {
         throw new SchedulerValidationError(
           `[Sixb] Schedule '${schedule.id}' starts nothing: attach it to a sync, a pipeline or a ` +
@@ -83,7 +121,7 @@ export function createSchedulesRuntime(
       // What it starts runs as the schedule, not as the caller: only someone who could change the
       // schedule in code may fire it.
       assertAuthorized(runtime, { kind: "source.manage" })
-      for (const request of starts) assertAuthorized(runtime, request)
+      for (const start of starts) assertAuthorized(runtime, runGrant(start))
 
       // Refused here rather than by the sync's dispatch, which would answer after the run was
       // accepted, where the caller never sees it.
@@ -97,29 +135,31 @@ export function createSchedulesRuntime(
   }
 }
 
-type ScheduleStart = Extract<AuthzRequest, { kind: "sync.run" | "pipeline.run" | "workflow.run" }>
-
-/** The run grant of each sync, pipeline and workflow the schedule starts. */
-function runsStartedBy(
+function startedBy(
   definitions: Pick<SixbDefinitions, "syncs" | "pipelines" | "workflows">,
   scheduleId: string
 ): readonly ScheduleStart[] {
-  const startedBy = (triggers: readonly ScheduleTriggerRef[]) => isStartedBy(triggers, scheduleId)
+  const idsStarted = (
+    all: readonly { readonly id: string; readonly triggers: readonly ScheduleTriggerRef[] }[]
+  ) => all.filter(({ triggers }) => isStartedBy(triggers, scheduleId)).map(({ id }) => id)
 
   return [
-    ...definitions.syncs
-      .list()
-      .filter((sync) => startedBy(sync.triggers))
-      .map((sync) => ({ kind: "sync.run" as const, syncId: sync.id })),
-    ...definitions.pipelines
-      .list()
-      .filter((pipeline) => startedBy(pipeline.triggers))
-      .map((pipeline) => ({ kind: "pipeline.run" as const, pipelineId: pipeline.id })),
-    ...definitions.workflows
-      .list()
-      .filter((workflow) => startedBy(workflow.triggers))
-      .map((workflow) => ({ kind: "workflow.run" as const, workflowId: workflow.id })),
+    ...idsStarted(definitions.syncs.list()).map((id) => ({ kind: "sync" as const, id })),
+    ...idsStarted(definitions.pipelines.list()).map((id) => ({ kind: "pipeline" as const, id })),
+    ...idsStarted(definitions.workflows.list()).map((id) => ({ kind: "workflow" as const, id })),
   ]
+}
+
+/** The grant that starting it by hand takes. */
+function runGrant({ kind, id }: ScheduleStart) {
+  switch (kind) {
+    case "sync":
+      return { kind: "sync.run", syncId: id } as const
+    case "pipeline":
+      return { kind: "pipeline.run", pipelineId: id } as const
+    case "workflow":
+      return { kind: "workflow.run", workflowId: id } as const
+  }
 }
 
 /** A sync the schedule starts that reads connected accounts: what a branch has none of. */

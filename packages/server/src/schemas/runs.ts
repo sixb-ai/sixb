@@ -28,6 +28,7 @@ export const ActiveRunSchema = z.object({
     .object({ number: z.number(), total: z.number().optional() })
     .optional()
     .describe("The step a pipeline or a workflow is at, from 1."),
+  canCancel: z.boolean().describe("Whether you may cancel it."),
 })
 
 export const ActiveRunsResponseSchema = z.object({
