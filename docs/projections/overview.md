@@ -230,7 +230,7 @@ row, over an hour, ends `failed`.
 Cancel a queued or running run from the [Console](../apps/overview.md#console), with
 `POST /api/projection-runs/:runId/cancel`, or with `sixb.projections.runs.cancel(runId)`. It takes
 `can.manage(project.source)`. The objects it already updated keep their new values. The rest are updated
-by the run of the dataset's next version, or when the project next starts.
+by the run of the dataset's next version.
 
 A run usually applies only the rows that changed since the version the projection last applied.
 On DuckLake, an object projection whose primary property maps to the dataset's primary key reads
