@@ -227,6 +227,11 @@ retries, the run is `running` and its `error` says why the last attempt failed. 
 cleared if the run succeeds. An object or link run whose attempts read nothing new five times in a
 row, over an hour, ends `failed`.
 
+Cancel a queued or running run from the [Console](../apps/overview.md#console), with
+`POST /api/projection-runs/:runId/cancel`, or with `sixb.projections.runs.cancel(runId)`. It takes
+`can.manage(project.source)`. The objects it already updated keep their new values. The rest are updated
+by the run of the dataset's next version, or when the project next starts.
+
 A run usually applies only the rows that changed since the version the projection last applied.
 On DuckLake, an object projection whose primary property maps to the dataset's primary key reads
 just those changes, at a cost that follows their number; other projections compare both versions

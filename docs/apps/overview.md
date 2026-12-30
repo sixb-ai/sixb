@@ -271,8 +271,9 @@ shows icons, and on a phone it opens from the top bar. ⌘K searches there too. 
 | Data | Projections | `/console/projections` | Which dataset columns fill each object, link, or telemetry field, and its runs |
 | Ontology | Object types | `/console/object-types` | Each type with its properties, links and actions, searchable by any of them; **Map** shows them all at once, by folder |
 | Ontology | Objects | `/console/objects` | The objects updated last and a card per type; one type's objects, searchable, filtered and sorted, as cards or a table |
-| Ontology | Actions | `/console/actions` | Each action and how its last 24 hours went, with **Request** to apply one; **All runs** lists every action run, filtered by action and status |
-| Ontology | Workflows | `/console/workflows` | Each workflow as a canvas of its steps, its runs, and **Run workflow** to start one |
+| Automation | Workflows | `/console/workflows` | Each workflow as a canvas of its steps, its runs, and **Run workflow** to start one |
+| Automation | Actions | `/console/actions` | Each action and how its last 24 hours went, with **Request** to apply one; **All runs** lists every action run, filtered by action and status |
+| Automation | Schedules | `/console/schedules` | What starts work, on a timer or on an event: what each one starts, when it is next, and **Run now** |
 | | Logs | `/console/logs` | What runs write, as they write it, over bars of the last 24 hours |
 | | Branches | `/console/branches` | The [branches next to production](../deployment/branches.md) and their copies of its data: **Open** a preview signed in, delete a copy or a branch |
 
@@ -285,8 +286,13 @@ with its error and since when; runs that take much longer than they usually do; 
 an account to reconnect. **Running** lists every run under way or queued. An action's failures are
 only counted in the last 24 hours, as whoever applied it saw the error.
 
-Syncs, datasets, pipelines, projections, workflows and actions are listed by the folders their files
-are in, each beside its runs of the last 24 hours. A dataset shows the runs of what writes it. Filter
+**Cancel run** stops a sync, a pipeline, a projection or a workflow that is queued or under way, from
+the Overview, the list's panel or its own page. It says first what stays of the run's work. See
+[Cancel a run](../syncs/overview.md#cancel-a-run).
+
+Syncs, datasets, pipelines, projections, workflows, actions and schedules are listed by the folders
+their files are in, each beside its runs of the last 24 hours. A dataset shows the runs of what writes
+it, and a schedule the runs of what it starts, whatever started them. Filter
 a list to what is running or failing. Select a row to open a panel beside the list, with the error,
 the latest runs and their logs; the arrow keys go to the next row. The panel is in the address, so a
 link opens it.
@@ -324,7 +330,8 @@ someone's response shows the form that answers it.
 Each page shows what the API lets the person read. Runs follow the grants of what ran, such as
 `can.run` on a workflow or `can.apply` on an action. A connector's webhooks and their deliveries
 need [`can.manage`](../auth/authorization.md) on the connector, and **Sync now** and **Run now**
-need `can.run` on the sync or pipeline, and logs need `can.observe(project.logs)`. See
+need `can.run` on the sync or pipeline, as does cancelling its runs. Cancelling a projection's run
+takes `can.manage(project.source)`. Logs need `can.observe(project.logs)`. See
 [Authorization](../auth/authorization.md).
 
 To start a sync from your own pages, use `SyncButton`. It turns into **Syncing…** until the run

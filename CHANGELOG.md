@@ -51,6 +51,11 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The Console's Logs page shows the last 24 hours as bars, with warnings and errors marked: click one to
   go to its time. Lines are named by what wrote them, and a message a run repeats is one row. Select a
   line for its fields, its error's stack, the rest of its run, and when it was written before.
+- **Cancel run** stops a sync, a pipeline or a projection, as it already did a workflow: from the
+  Overview, the list's panel or the run's page. A run that is already saving its rows finishes. In code
+  and over HTTP too ([Cancel a run](docs/syncs/overview.md#cancel-a-run)).
+- **Console › Schedules** lists what starts work, on a timer or on an event, with when it is next and
+  **Run now**. `GET /api/schedules` lists them over HTTP.
 - Logs search and filter over everything they keep, not only the lines on screen: `search`, `levels`,
   `from` and `to` on `GET /api/logs` and in `@sixb/client/logs`. `GET /api/logs/day` counts the last 24
   hours by level.
@@ -92,6 +97,9 @@ Sixb packages are versioned independently. Each release entry names the packages
     `:root` and `.dark` in `app/globals.css`.
   - Code in your layout that handled the Console, such as its margins, can go. Settings still uses
     `SectionNav` and `useCurrentSection()`.
+- PostgreSQL and SQLite each get one small migration, for cancelling pipeline runs. During the upgrade,
+  a pipeline a worker of the previous release runs can still write its step's rows after it is
+  cancelled.
 - The Console's Graph and Lake health pages are gone. `/console/graph` opens the Map, and
   `/console/lake-health` opens Storage.
 

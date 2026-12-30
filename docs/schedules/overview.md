@@ -71,6 +71,13 @@ project's source, besides the run grants.
 An event schedule, or one attached to nothing, is refused. On a [branch](../deployment/branches.md),
 so is a schedule that starts a sync of connected accounts: they stay in production.
 
+## See what is scheduled
+
+**Console › Schedules** lists every schedule with what it starts, when it is next, and how the runs of
+what it starts went over the last 24 hours. `GET /api/schedules`, or `listSchedules()` from
+`@sixb/client`, returns each schedule's trigger, what it starts and its next time. Someone who doesn't
+manage the project's source gets the schedules that start something they may run.
+
 ## Triggers while a run waits
 
 A sync or pipeline reads its sources when it starts, so one run covers every trigger that arrives

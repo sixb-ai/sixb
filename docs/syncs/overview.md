@@ -39,6 +39,20 @@ One run of a sync runs at a time: a new run waits for the one in progress, and t
 meanwhile join it. A sync of an OAuth connector runs
 [once per connected account](#sync-connected-accounts), still one run of the sync at a time.
 
+## Cancel a run
+
+Cancel a queued or running run from the [Console](../apps/overview.md#console), with
+`POST /api/sync-runs/:runId/cancel`, or in code:
+
+```ts
+await sixb.syncs.runs.cancel(runId)
+```
+
+It takes `can.run` on the sync. The run ends `cancelled` at once, and its worker stops within about 20
+seconds. The rows it read are discarded, so the dataset stays as it was, and an
+[incremental sync](incremental.md) reads them again next time. A run that is already saving its rows
+can no longer be cancelled: the API answers 409, and the run ends by itself.
+
 ## Choose a sync mode
 
 Set `mode` in `defineSync("import-invoices", { mode: "append" })` to control how rows are written:
