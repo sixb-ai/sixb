@@ -36,6 +36,8 @@ import {
   useRunStatusLabels,
 } from "../../section-ui"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
 import { DAY_REFRESH_MS, useRunDay } from "../definitions/run-day"
 import { useRunFigures } from "../definitions/run-figures"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
@@ -105,7 +107,6 @@ export function ConsoleProjectionsPage() {
       id,
       folder,
       keywords: [messages.projections.kinds[kindOf(projection)], datasetId, targetOf(projection)],
-      href: projectionHref(id),
       ...figures.of(id, latestRun),
     }
   })
@@ -124,7 +125,36 @@ export function ConsoleProjectionsPage() {
         title: messages.projections.emptyTitle,
         description: messages.projections.emptyDescription,
       }}
+      panel={(id) => <ProjectionPanel projection={projections?.find((one) => one.id === id)} />}
     />
+  )
+}
+
+function ProjectionPanel({ projection }: { readonly projection: Projection | undefined }) {
+  const messages = useDataMessages().projections
+  const { open } = useDefinitionMessages()
+  const projectionId = projection?.id ?? ""
+  const runs = useQuery({
+    ...listProjectionRunsOptions({ query: { projectionId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: projection !== undefined,
+    retry: false,
+    refetchInterval: pollRuns,
+  })
+  if (!projection) return null
+
+  return (
+    <DefinitionPanel
+      open={{ label: open.projection, href: projectionHref(projectionId) }}
+      facts={[
+        {
+          label: messages.fills,
+          value: `${messages.kinds[kindOf(projection)]} · ${targetOf(projection)}`,
+        },
+      ]}
+      runs={runs}
+    >
+      <WhereItSits kind="projection" id={projectionId} inPanel />
+    </DefinitionPanel>
   )
 }
 

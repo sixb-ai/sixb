@@ -3,6 +3,7 @@ import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { Link } from "react-router-dom"
+import { ConsolePanelSection } from "../../../shell/console-panel"
 import {
   connectorHref,
   datasetHref,
@@ -126,13 +127,16 @@ function StepState({ state }: { readonly state: ChainStepState | undefined }) {
   )
 }
 
-/** Where a sync, dataset or projection sits between the connector and the objects. */
+/** Where a definition sits between the connector and the objects. */
 export function WhereItSits({
   kind,
   id,
+  inPanel = false,
 }: {
-  readonly kind: "sync" | "dataset" | "projection"
+  readonly kind: "sync" | "dataset" | "pipeline" | "projection"
   readonly id: string
+  /** In the panel beside a list, rather than on a page. */
+  readonly inPanel?: boolean
 }) {
   const messages = useDataMessages().flow
   const { flow } = useDataFlow()
@@ -140,12 +144,14 @@ export function WhereItSits({
   // Alone, it only names the page it is on.
   if (steps.length < 2) return null
 
+  const strip = <SourceStrip steps={steps} current={{ kind, id }} />
+  if (inPanel) {
+    return <ConsolePanelSection title={messages.whereItSits}>{strip}</ConsolePanelSection>
+  }
   return (
     <PageSection title={messages.whereItSits}>
       <Panel>
-        <div className="px-4 py-2.5">
-          <SourceStrip steps={steps} current={{ kind, id }} />
-        </div>
+        <div className="px-4 py-2.5">{strip}</div>
       </Panel>
     </PageSection>
   )

@@ -1,8 +1,11 @@
+import type { ListDatasetsResponse } from "@sixb/client"
 import {
   getDatasetOptions,
   listDatasetRowsOptions,
   listDatasetsOptions,
   listDatasetVersionsOptions,
+  listPipelineRunsOptions,
+  listSyncRunsOptions,
 } from "@sixb/client/hooks"
 import { fileNameFor, type FileRef, isFileRef } from "@sixb/core/blob-storage"
 import {
@@ -40,7 +43,7 @@ import { ChevronLeft, ChevronRight, Columns3, Database, Info, Search } from "luc
 import { type ReactNode, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { datasetHref } from "../../routes"
+import { datasetHref, pipelineHref } from "../../routes"
 import { DetailFallback, SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import {
   apiErrorMessage,
@@ -56,6 +59,8 @@ import {
   useNumbers,
 } from "../../section-ui"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
 import { type RunDay, useRunDay, writersDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock } from "../skeletons"
 import { useDatasetLiveUpdates, usePipelineLiveUpdates, useSyncLiveUpdates } from "./live-updates"
@@ -122,7 +127,6 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
     return {
       id,
       folder,
-      href: datasetHref(id),
       failing: false,
       figures: [numbers.count(schema.columns.length), numbers.count(rows)],
       brief: latestVersion
@@ -147,7 +151,58 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
         title: messages.datasets.emptyTitle,
         description: messages.datasets.emptyDescription,
       }}
+      panel={(id) => <DatasetPanel dataset={data?.find((dataset) => dataset.id === id)} />}
     />
+  )
+}
+
+function DatasetPanel({ dataset }: { readonly dataset: ListDatasetsResponse[number] | undefined }) {
+  const messages = useDataMessages()
+  const { open } = useDefinitionMessages()
+  const format = useFormat()
+  const numbers = useNumbers()
+  // Its runs are those of the first of what writes it.
+  const syncId = dataset?.syncIds[0]
+  const pipelineId = syncId === undefined ? dataset?.targetPipelineIds[0] : undefined
+  const shown = { retry: false, refetchInterval: pollRuns }
+  const syncRuns = useQuery({
+    ...listSyncRunsOptions({ query: { syncId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: syncId !== undefined,
+    ...shown,
+  })
+  const pipelineRuns = useQuery({
+    ...listPipelineRunsOptions({ query: { pipelineId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: pipelineId !== undefined,
+    ...shown,
+  })
+  if (!dataset) return null
+
+  const { latestVersion } = dataset
+  return (
+    <DefinitionPanel
+      open={{ label: open.dataset, href: datasetHref(dataset.id) }}
+      facts={[
+        ...(dataset.description
+          ? [{ label: messages.common.description, value: dataset.description }]
+          : []),
+        {
+          label: messages.storage.columns.rows,
+          value: latestVersion ? numbers.count(latestVersion.rowCount) : messages.datasets.declared,
+        },
+        {
+          label: messages.datasets.columnsMenu,
+          value: numbers.count(dataset.schema.columns.length),
+        },
+        ...(latestVersion
+          ? [{ label: messages.datasets.written, value: format.relative(latestVersion.createdAt) }]
+          : []),
+      ]}
+      runs={syncId ? syncRuns : pipelineId ? pipelineRuns : undefined}
+      runHref={pipelineId ? (runId) => pipelineHref(pipelineId, runId) : undefined}
+      logs={syncId ? "sync" : "pipeline"}
+    >
+      <WhereItSits kind="dataset" id={dataset.id} inPanel />
+    </DefinitionPanel>
   )
 }
 

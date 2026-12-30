@@ -35,6 +35,7 @@ import {
 } from "lucide-react"
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
+import { ConsolePanelSection } from "../../shell/console-panel"
 import { actionRunHref, workflowRunHref } from "../routes"
 import { SectionWorkspace, WorkspaceHeader } from "../section-page"
 import { CopyButton, IconTile, PageSection, Panel, PanelEmpty } from "../section-ui"
@@ -42,22 +43,21 @@ import { useConsoleMessages } from "./messages"
 
 const kinds = ["all", "sync", "pipeline", "workflow", "action", "webhook"] as const
 type Kind = (typeof kinds)[number]
+/** What logs, one run at a time. */
+export type LogsKind = Exclude<Kind, "all">
 const levels = ["all", "debug", "info", "warn", "error"] as const
 type Level = (typeof levels)[number]
 
+const builders = {
+  sync: () => logs.syncs(),
+  pipeline: () => logs.pipelines(),
+  workflow: () => logs.workflows(),
+  action: () => logs.actions(),
+  webhook: () => logs.webhooks(),
+}
+
 function builderFor(kind: Kind, level: Level): LogsBuilder {
-  const base =
-    kind === "sync"
-      ? logs.syncs()
-      : kind === "pipeline"
-        ? logs.pipelines()
-        : kind === "workflow"
-          ? logs.workflows()
-          : kind === "action"
-            ? logs.actions()
-            : kind === "webhook"
-              ? logs.webhooks()
-              : logs.all()
+  const base = kind === "all" ? logs.all() : builders[kind]()
   return level === "all" ? base : base.level(level)
 }
 
@@ -252,10 +252,7 @@ export function RunLogs({
   readonly runId: string
 }) {
   const messages = useConsoleMessages().logs
-  const builder = useMemo(
-    () => (kind === "workflow" ? logs.workflows() : logs.actions()).run(runId),
-    [kind, runId]
-  )
+  const builder = useMemo(() => builders[kind]().run(runId), [kind, runId])
   const access = useLogsAccess()
   const denied = access === "denied"
   const { lines, error } = useSixbLogs(builder, { enabled: access === "allowed" })
@@ -284,6 +281,49 @@ export function RunLogs({
         )}
       </Panel>
     </PageSection>
+  )
+}
+
+const LATEST_LINES = 20
+
+/** The last lines of one run, in a panel about more than its logs. A run without any has no part. */
+export function LatestLogs({ kind, runId }: { readonly kind: LogsKind; readonly runId: string }) {
+  const messages = useConsoleMessages().logs
+  const locale = useLocale()
+  const builder = useMemo(() => builders[kind]().run(runId), [kind, runId])
+  const access = useLogsAccess()
+  const { lines } = useSixbLogs(builder, {
+    enabled: access === "allowed",
+    history: LATEST_LINES,
+    max: LATEST_LINES,
+  })
+  if (lines.length === 0) return null
+
+  return (
+    <ConsolePanelSection title={messages.title}>
+      <ol className="flex flex-col gap-0.5 rounded-xl bg-muted/60 px-3.5 py-3 font-mono text-[0.6875rem] leading-[1.125rem]">
+        {lines.map((line) => (
+          <li key={line.cursor} className="flex gap-2.5">
+            <time dateTime={line.at} className="shrink-0 text-muted-foreground tabular-nums">
+              {new Date(line.at).toLocaleTimeString(locale, {
+                hour: "numeric",
+                minute: "2-digit",
+                second: "2-digit",
+              })}
+            </time>
+            <span
+              className={cn(
+                "line-clamp-4 min-w-0 break-words",
+                line.level === "error" && "text-red-700 dark:text-red-400",
+                line.level === "warn" && "text-amber-700 dark:text-amber-400"
+              )}
+            >
+              {line.message}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </ConsolePanelSection>
   )
 }
 

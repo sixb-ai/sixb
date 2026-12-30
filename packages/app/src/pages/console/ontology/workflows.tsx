@@ -3,12 +3,17 @@ import { useQuery } from "@tanstack/react-query"
 import { Workflow } from "lucide-react"
 import { workflowHref, workflowRunHref } from "../../routes"
 import { PageSection, Panel, PanelRow, RunStatusPill } from "../../section-ui"
+import { useDataMessages } from "../data/messages"
+import { scheduleFacts } from "../data/shared"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
 import { useRunDay } from "../definitions/run-day"
 import { useRunFigures } from "../definitions/run-figures"
 import { useWorkflowLiveUpdates } from "./hooks/workflow-live-updates"
 import { runTitle } from "./workflows/labels"
 import { useWorkflowMessages } from "./workflows/messages"
+import { RequestWorkflowRunDialog } from "./workflows/request-run-dialog"
 import { useRunTime } from "./workflows/run-time"
 import type { WorkflowSummary } from "./workflows/utils"
 
@@ -23,7 +28,6 @@ export function ConsoleWorkflowsPage() {
     id: workflow.id,
     folder: workflow.folder,
     keywords: workflowKeywords(workflow),
-    href: workflowHref(workflow.id),
     ...figures.of(workflow.id, workflow.latestRun),
   }))
 
@@ -41,10 +45,41 @@ export function ConsoleWorkflowsPage() {
         title: messages.noneTitle,
         description: messages.noneDescription,
       }}
+      panel={(id) => <WorkflowPanel workflow={data?.find((workflow) => workflow.id === id)} />}
     >
       {/* A deploy that removed the last workflow leaves its runs to cancel all the same. */}
       <RemovedWorkflowRuns />
     </DefinitionList>
+  )
+}
+
+function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary | undefined }) {
+  const messages = useDataMessages()
+  const { open } = useDefinitionMessages()
+  const workflowId = workflow?.id ?? ""
+  const runs = useQuery({
+    ...listWorkflowRunsOptions({ query: { workflowId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: workflow !== undefined,
+    retry: false,
+    refetchInterval: pollRuns,
+  })
+  if (!workflow) return null
+
+  return (
+    <DefinitionPanel
+      open={{ label: open.workflow, href: workflowHref(workflowId) }}
+      action={
+        <RequestWorkflowRunDialog
+          key={workflowId}
+          workflow={workflow}
+          trigger={{ variant: "outline", size: "sm" }}
+        />
+      }
+      facts={scheduleFacts(workflow.triggers, messages)}
+      runs={runs}
+      runHref={workflowRunHref}
+      logs="workflow"
+    />
   )
 }
 

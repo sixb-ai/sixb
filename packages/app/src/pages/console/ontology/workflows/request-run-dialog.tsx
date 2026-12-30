@@ -21,7 +21,7 @@ import {
 } from "@sixb/ui/components"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { AlertCircle, Loader2, Play } from "lucide-react"
-import { type SubmitEvent, useCallback, useState } from "react"
+import { type ComponentProps, type SubmitEvent, useCallback, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { workflowCanvasHref } from "../../../routes"
 import { notify } from "../../../section-page"
@@ -36,7 +36,14 @@ import {
 } from "./run-input-form"
 import type { WorkflowDetail } from "./utils"
 
-export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetail }) {
+export function RequestWorkflowRunDialog({
+  workflow,
+  trigger,
+}: {
+  workflow: Pick<WorkflowDetail, "id" | "input">
+  /** How the button that opens it looks, where it is one of several. */
+  trigger?: Pick<ComponentProps<typeof Button>, "variant" | "size">
+}) {
   const workflowMessages = useWorkflowMessages()
   const messages = workflowMessages.request
   const navigate = useNavigate()
@@ -124,7 +131,7 @@ export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetai
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button type="button" className="shrink-0">
+        <Button type="button" className="shrink-0" {...trigger}>
           <Play className="h-4 w-4" />
           {messages.open}
         </Button>

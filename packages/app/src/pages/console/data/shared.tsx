@@ -1,7 +1,7 @@
 import { cn } from "@sixb/ui/lib/utils"
 import { Cable, CalendarClock } from "lucide-react"
 import { MetaDot } from "../../section-ui"
-import { useDataMessages } from "./messages"
+import { type DataMessages, useDataMessages } from "./messages"
 
 // Keyed by the adapter `type` each `@sixb/connector-*` package declares; the files live in
 // `assets/connector-icons/`. Any other type, such as a project's own connector, gets a plug.
@@ -83,6 +83,28 @@ export function ConnectorIcon({
 
 function connectorIconSrc(file: string): string {
   return `/__sixb/assets/connector-icons/${file}`
+}
+
+/** What starts a definition on its own, for its panel. */
+export function scheduleFacts(
+  triggers: readonly { readonly scheduleId: string }[],
+  { common }: DataMessages
+) {
+  if (triggers.length === 0) return []
+  return [
+    {
+      label: triggers.length === 1 ? common.schedule : common.schedules,
+      value: (
+        <span className="flex flex-col font-mono text-xs leading-5">
+          {triggers.map(({ scheduleId }) => (
+            <span key={scheduleId} className="truncate" title={scheduleId}>
+              {scheduleId}
+            </span>
+          ))}
+        </span>
+      ),
+    },
+  ]
 }
 
 /** The schedule that starts something, on a row's second line. */

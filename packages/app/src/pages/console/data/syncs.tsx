@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CalendarClock, RefreshCw } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
 import { folderBack } from "../../folders"
+import { syncHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -27,6 +28,8 @@ import {
   useRunStatusLabels,
 } from "../../section-ui"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
 import { useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import {
@@ -39,7 +42,7 @@ import {
 import { useSyncLiveUpdates } from "./live-updates"
 import { type DataMessages, useDataMessages } from "./messages"
 import { SchemaPanel } from "./schema"
-import { ConnectorIcon } from "./shared"
+import { ConnectorIcon, scheduleFacts } from "./shared"
 import { WhereItSits } from "./source-strip"
 import { SyncButton } from "./sync-button"
 
@@ -55,7 +58,6 @@ export function ConsoleSyncsPage() {
     return {
       id: sync.id,
       folder: sync.folder,
-      href: `/console/syncs/${encodeURIComponent(sync.id)}`,
       icon: { key: connector.type, mark: <ConnectorIcon type={connector.type} size="sm" /> },
       // On a sync of an OAuth connector, the latest run is only the account that ran last.
       failing: sync.accounts
@@ -85,7 +87,36 @@ export function ConsoleSyncsPage() {
         title: messages.syncs.emptyTitle,
         description: messages.syncs.emptyDescription,
       }}
+      panel={(id) => <SyncPanel sync={data?.find((sync) => sync.id === id)} />}
     />
+  )
+}
+
+function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] | undefined }) {
+  const messages = useDataMessages()
+  const { open } = useDefinitionMessages()
+  const syncId = sync?.id ?? ""
+  const runs = useQuery({
+    ...listSyncRunsOptions({ query: { syncId, limit: PANEL_RUNS, order: "desc" } }),
+    enabled: sync !== undefined,
+    retry: false,
+    refetchInterval: pollRuns,
+  })
+  if (!sync) return null
+
+  return (
+    <DefinitionPanel
+      open={{ label: open.sync, href: syncHref(syncId) }}
+      action={<SyncButton key={syncId} sync={syncId} className="flex-wrap gap-y-1" />}
+      facts={[
+        ...scheduleFacts(sync.triggers, messages),
+        { label: messages.common.mode, value: messages.common.modes[sync.mode] },
+      ]}
+      runs={runs}
+      logs="sync"
+    >
+      <WhereItSits kind="sync" id={syncId} inPanel />
+    </DefinitionPanel>
   )
 }
 
