@@ -374,11 +374,12 @@ export class PgAgentRunStore implements AgentRunStore {
         )
       }
 
-      for (const { step, messages } of input.steps) {
+      for (const { step, messages, ended } of input.steps) {
         await tx`
           INSERT INTO agent_run_work (project_id, run_id, step, messages)
           VALUES (${input.projectId}, ${input.id}, ${step}, ${serializeAgentRunWork(messages)})
           ON CONFLICT (project_id, run_id, step) DO UPDATE SET messages = EXCLUDED.messages
+          WHERE ${ended}::boolean
         `
       }
     })

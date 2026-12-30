@@ -44,8 +44,9 @@ saved when it ends, and once before its tools run unless they all only read: its
 may have run, until the end of the step replaces it. A run that ends this way keeps its steps, with
 the messages it read between them, as its answer (`joinRunWork`), so the turn that continues it
 checks on a call it never heard from instead of doing it again. A runner that ends its own run joins
-the same steps and sends them with `finish`, which drops the saved ones. Saving is never waited for:
-a call goes unrecorded only if its runner disappears before that request gets out.
+the same steps and sends them with `finish`, which drops the saved ones. Saving is never waited for,
+and a save that failed is made again: a call goes unrecorded only if its runner disappears before one
+gets through.
 
 What follows a turn's end, its children still at work stopped, its unread steers released and a turn
 paused on calls already decided resumed, is `afterAgentRunFinished` (`run-after-finish.ts`): the worker's session host and
@@ -120,8 +121,8 @@ files                                  where the run's files are stored and read
                                        its tools' and its children's files
 authorization · workspace              for a runner that binds the project in its own process: the
                                        execution's authority, and a persistent workspace's moves
-saveWork(steps)                        steps of the run, each over what was saved of it, for whoever
-                                       ends it should its runner disappear
+saveWork(steps)                        steps of the run, one that ended over what was saved of it
+                                       before, for whoever ends it should its runner disappear
 finish                                 messages and the run's end in one transaction, then the
                                        host's afterFinish: children stopped, a decided turn resumed
 ```

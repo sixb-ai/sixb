@@ -5,9 +5,9 @@ import type { ModelMessage } from "../models/messages"
 import {
   AGENT_RUN_FAILURE_CODES,
   type AgentRunRecord,
-  type AgentRunStepWork,
   type AgentThreadPlace,
   type AppendAgentMessageInput,
+  type SaveAgentRunStepWork,
 } from "../storage/agents"
 import { agentRunClaimExecutionToken, createAgentRunExecutionToken } from "./ids"
 import { AGENT_INLINE_IMAGE_LIMITS } from "./inline-images"
@@ -82,8 +82,9 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     session.checkpoint(input as Parameters<AgentRunSession["checkpoint"]>[0]),
   saveWork: (session, [steps]) =>
     session.saveWork(
-      (steps as readonly AgentRunStepWork[]).map(({ step, messages }) => ({
+      (steps as readonly SaveAgentRunStepWork[]).map(({ step, messages, ended }) => ({
         step,
+        ended,
         messages: ownMessages(session.run, messages),
       }))
     ),

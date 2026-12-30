@@ -26,7 +26,6 @@ import type { Storage, StorageTransaction } from "../storage"
 import {
   type AgentInboxItemRecord,
   type AgentRunRecord,
-  type AgentRunStepWork,
   type AgentStorage,
   AgentStorageError,
   type AgentThreadSandboxState,
@@ -34,6 +33,7 @@ import {
   type ConversationAgentRunRecord,
   type CreateAgentContextCheckpointInput,
   type FinishAgentRunInput,
+  type SaveAgentRunStepWork,
   type StartAgentRunInput,
   type SubagentRunFile,
   type SubagentRunRecord,
@@ -145,10 +145,10 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
    */
   renewLease(leaseExpiresAt: string): Promise<void>
   /**
-   * Keep steps of the run, each in place of what was kept of it before. Should its runner
-   * disappear, whoever ends the run finishes it with them (see endInterruptedAgentRun).
+   * Keep steps of the run, one that ended in place of what was kept of it before. Should its
+   * runner disappear, whoever ends the run finishes it with them (see endInterruptedAgentRun).
    */
-  saveWork(steps: readonly AgentRunStepWork[]): Promise<void>
+  saveWork(steps: readonly SaveAgentRunStepWork[]): Promise<void>
   /**
    * End the run, with what it did appended first in the same transaction. Absorbs a transient
    * storage failure with a few short retries; see {@link AgentExecutionLostError} and

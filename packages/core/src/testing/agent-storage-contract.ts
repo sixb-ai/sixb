@@ -3010,14 +3010,18 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
           step: index,
           messages: [answer(text)],
         })
+        const ended = (index: number) => ({ ...step(index), ended: true })
+        const asked = (index: number) => ({ ...step(index, "Asked"), ended: false })
         const executionToken = "exec_1"
         await storage.runs.saveWork({
           ...run,
           executionToken,
-          steps: [step(10), step(1, "Asked")],
+          steps: [ended(10), asked(1)],
         })
-        await storage.runs.saveWork({ ...run, executionToken, steps: [step(2)] })
-        await storage.runs.saveWork({ ...run, executionToken, steps: [step(1), step(0)] })
+        await storage.runs.saveWork({ ...run, executionToken, steps: [ended(2)] })
+        await storage.runs.saveWork({ ...run, executionToken, steps: [ended(1), ended(0)] })
+        // Sent before the step ended, and there only now.
+        await storage.runs.saveWork({ ...run, executionToken, steps: [asked(1)] })
         const { messages } = await storage.messages.list({ projectId, threadId: "thr_1" })
         expect(messages).toEqual([])
 
@@ -3027,14 +3031,18 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
           ifLapsedBy: at("2026-06-23T10:03:00.000Z"),
         })
         await expectAgentError(
-          storage.runs.saveWork({ ...run, executionToken, steps: [step(1, "Late")] }),
+          storage.runs.saveWork({
+            ...run,
+            executionToken,
+            steps: [{ ...step(1, "Late"), ended: true }],
+          }),
           "execution_lost"
         )
         const kept = [step(0), step(1), step(2), step(10)]
         expect(await storage.runs.getWork(run)).toEqual(kept)
 
-        await storage.runs.saveWork({ ...run, executionToken: "exec_2", steps: [step(11)] })
-        expect(await storage.runs.getWork(run)).toEqual([...kept, step(11)])
+        await storage.runs.saveWork({ ...run, executionToken: "exec_2", steps: [asked(11)] })
+        expect(await storage.runs.getWork(run)).toEqual([...kept, step(11, "Asked")])
 
         await storage.runs.finish({ ...run, executionToken: "exec_2", status: "cancelled" })
         expect(await storage.runs.getWork(run)).toEqual([])

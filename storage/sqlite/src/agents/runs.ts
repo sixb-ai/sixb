@@ -435,10 +435,11 @@ export class SqliteAgentRunStore implements AgentRunStore {
 
         const save = this.db.query(
           `INSERT INTO agent_run_work (project_id, run_id, step, messages) VALUES (?, ?, ?, ?)
-           ON CONFLICT (project_id, run_id, step) DO UPDATE SET messages = excluded.messages`
+           ON CONFLICT (project_id, run_id, step) DO UPDATE SET messages = excluded.messages
+           WHERE ?`
         )
-        for (const { step, messages } of input.steps) {
-          save.run(input.projectId, input.id, step, serializeAgentRunWork(messages))
+        for (const { step, messages, ended } of input.steps) {
+          save.run(input.projectId, input.id, step, serializeAgentRunWork(messages), ended)
         }
       })
       .immediate()
