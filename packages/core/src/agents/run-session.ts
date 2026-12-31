@@ -852,25 +852,45 @@ export async function finishAndAnnounce(
   return finished
 }
 
-/** End a run in its runner's place, with the work the runner saved. */
+/**
+ * How many times whoever ends a run in its runner's place claims it to try with the work it saved,
+ * while storage fails: a few minutes, as each claim lapses before the next.
+ */
+const SAVED_WORK_ATTEMPTS = 5
+
+/**
+ * End a run in its runner's place, with the work the runner saved. While storage fails, it throws
+ * and keeps that work for the next attempt. Work that is refused, or that fails at every attempt, is
+ * left out: it must not keep the run, and its conversation, from ever ending.
+ */
 export async function finishWithSavedWork(
   host: Pick<AgentRunSessionHost, "projectId" | "storage">,
   session: AgentRunSession,
   outcome: AgentRunOutcome
 ): Promise<AgentRunRecord> {
-  const { id } = session.run
-  const work = joinRunWork(
-    await host.storage.agents.runs.getWork({ projectId: host.projectId, id })
-  )
+  const { id, attempt } = session.run
+  let work: readonly AppendAgentMessageInput[] | undefined
   try {
+    work = joinRunWork(await host.storage.agents.runs.getWork({ projectId: host.projectId, id }))
     return await finishAndAnnounce(session, outcome, work)
   } catch (failure) {
-    if (failure instanceof AgentExecutionLostError || work.length === 0) throw failure
+    if (failure instanceof AgentExecutionLostError || work?.length === 0) throw failure
 
-    // Work that cannot be kept must not keep the run, and its conversation, from ever ending.
+    // The run's first claim was its runner's: each one since took it over to end it.
+    const attempts = attempt - 1
+    if (!isRefusedWork(failure) && attempts < SAVED_WORK_ATTEMPTS) throw failure
+
     console.error(`[Sixb] Agent run '${id}' ends without the work it saved.`, failure)
     return finishAndAnnounce(session, outcome)
   }
+}
+
+/** Whether storage read the work and would not have it, as it would not at any later attempt. */
+function isRefusedWork(failure: unknown): boolean {
+  return (
+    failure instanceof AgentRunRefusedError ||
+    (failure instanceof AgentFinalizationError && failure.cause instanceof AgentStorageError)
+  )
 }
 
 /** A project's members and a run's authority, as the in-process session reads them. */
