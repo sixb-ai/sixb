@@ -234,6 +234,26 @@ describe("sixb.runs", () => {
     expect((await runs.day("pipeline")).definitions).toEqual([])
   })
 
+  // Removal proof: list a kind's statuses together. The newest hundred are all queued.
+  test("lists the run that a long queue waits for", async () => {
+    const { storage, runs } = createRuns()
+    setSystemTime(at("08:00"))
+    await startTestPipelineRun(storage, { id: "running", projectId, pipelineId: "orders" })
+    setSystemTime(at("09:00"))
+    for (let count = 0; count < 101; count++) {
+      await queueTestPipelineRun(storage, {
+        id: `queued-${count}`,
+        projectId,
+        pipelineId: "orders",
+      })
+    }
+
+    const active = await runs.active()
+    expect(active.total).toBe(102)
+    expect(active.runs).toHaveLength(101)
+    expect(active.runs[0]).toMatchObject({ id: "running", status: "running" })
+  })
+
   test("lists what runs before what waits for its turn, with the step a pipeline is at", async () => {
     const { storage, runs } = createRuns()
     setSystemTime(at("09:00"))

@@ -18,7 +18,8 @@ export interface DefinitionRunDay {
   readonly usualMs?: number
   /**
    * Absent when the latest run to end did not fail. On a sync of an OAuth connector each account
-   * is followed on its own, and one that fails is enough.
+   * is followed on its own, and one that fails is enough. One the sync no longer reads, once it was
+   * disconnected or its owner suspended, has nothing left to mend.
    */
   readonly failing?: {
     /** When the first of the failures in a row started, or the first of this day. */
@@ -43,8 +44,11 @@ const JOINED_WITHIN_MS = 10 * 60_000
 /** How many runs have to agree before their middle duration says how long one usually takes. */
 const USUAL_FROM_RUNS = 3
 
-/** Each definition that ran, by id. */
-export function summarizeRunDay(spans: readonly RunSpan[]): readonly DefinitionRunDay[] {
+/** Each definition that ran, by id. `accountsRead` leaves out the failures of every other account. */
+export function summarizeRunDay(
+  spans: readonly RunSpan[],
+  accountsRead?: ReadonlySet<string>
+): readonly DefinitionRunDay[] {
   const oldestFirst = [...spans].sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime())
   const byDefinition = groupBy(oldestFirst, (span) => span.definitionId)
 
@@ -52,7 +56,7 @@ export function summarizeRunDay(spans: readonly RunSpan[]): readonly DefinitionR
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([definitionId, runs]) => {
       const usualMs = usualDuration(runs)
-      const failing = failuresInARow(runs)
+      const failing = failuresInARow(runs, accountsRead)
       const { status, startedAt, finishedAt } = runs[runs.length - 1]!
       return {
         definitionId,
@@ -94,10 +98,15 @@ function groupBy<TKey>(
   return groups
 }
 
-function failuresInARow(oldestFirst: readonly RunSpan[]): DefinitionRunDay["failing"] {
+function failuresInARow(
+  oldestFirst: readonly RunSpan[],
+  accountsRead: ReadonlySet<string> | undefined
+): DefinitionRunDay["failing"] {
   let failing: DefinitionRunDay["failing"]
   let last: RunSpan | undefined
-  for (const runs of groupBy(oldestFirst, (run) => run.connectionId).values()) {
+  for (const [account, runs] of groupBy(oldestFirst, (run) => run.connectionId)) {
+    if (account !== undefined && accountsRead?.has(account) === false) continue
+
     // A cancelled or superseded run says nothing about whether the next one works.
     const ended = runs.filter((run) => run.status === "succeeded" || run.status === "failed")
     const latest = ended.slice(ended.map((run) => run.status).lastIndexOf("succeeded") + 1)

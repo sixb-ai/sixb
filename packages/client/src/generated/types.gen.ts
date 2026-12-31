@@ -35030,7 +35030,7 @@ export type ListActiveRunsResponses = {
       canCancel: boolean
     }>
     /**
-     * How many there are, those past the first hundred of a kind included.
+     * How many there are, those past the first hundred of a kind and a status included.
      */
     total: number
   }

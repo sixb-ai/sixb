@@ -101691,7 +101691,7 @@
                     },
                     "total": {
                       "type": "number",
-                      "description": "How many there are, those past the first hundred of a kind included."
+                      "description": "How many there are, those past the first hundred of a kind and a status included."
                     }
                   },
                   "required": ["runs", "total"],

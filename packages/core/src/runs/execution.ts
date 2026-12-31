@@ -1,9 +1,11 @@
 import type { ActionsRuntime } from "../actions/execution"
 import { isRuntimeAllowed } from "../authorization"
+import { isOAuthConnectorDefinition } from "../connectors"
 import type { PipelinesRuntime } from "../pipelines/execution"
 import type { ProjectionsRuntime } from "../projections/execution"
 import type { SixbRuntimeContext } from "../runtime/types"
 import { type RunSpan, runSpanTimes } from "../storage/run-listing"
+import type { SyncConnections } from "../syncs/connections"
 import type { SyncsRuntime } from "../syncs/execution"
 import { webhookDefinitionId } from "../webhooks/registry"
 import type { WorkflowsRuntime } from "../workflows/execution"
@@ -32,7 +34,7 @@ export interface ActiveRun {
 export interface ActiveRuns {
   /** Running first, then queued, then waiting, each the newest first. */
   readonly runs: readonly ActiveRun[]
-  /** How many there are, those past the first hundred of a kind included. */
+  /** How many there are, those past the first hundred of a kind and a status included. */
   readonly total: number
 }
 
@@ -54,7 +56,8 @@ export interface RunsRuntime {
 }
 
 const DAY_MS = 24 * 60 * 60_000
-const ACTIVE_PER_KIND = 100
+/** Of each kind and status, so that what waits never hides what runs. */
+const ACTIVE_LISTED = 100
 const ACTIVE_ORDER = ["running", "queued", "waiting"] as const
 /** How many earlier runs say how long one usually takes, when its day holds too few. */
 const EARLIER_RUNS = 5
@@ -78,6 +81,8 @@ interface RunReader {
   spans(filter: SpanFilter, definitionId?: string): Promise<readonly RunSpan[]>
   /** Those that wait, on the one kind whose runs do. */
   waiting?(filter: Omit<SpanFilter, "statuses">): Promise<readonly RunSpan[]>
+  /** The accounts these definitions read now, on the one kind that runs once for each. */
+  accountsRead?(definitionIds: ReadonlySet<string>): Promise<ReadonlySet<string>>
 }
 
 export function createRunsRuntime(
@@ -87,6 +92,7 @@ export function createRunsRuntime(
     readonly pipelines: PipelinesRuntime
     readonly projections: ProjectionsRuntime
     readonly syncs: SyncsRuntime
+    readonly syncConnections: SyncConnections
     readonly workflows: WorkflowsRuntime
     readonly webhooks: () => readonly WebhookReference[]
   }
@@ -103,6 +109,19 @@ export function createRunsRuntime(
     sync: {
       definitionIds: () => idsOf(syncs.list()),
       spans: (filter, syncId) => syncs.runs.listSpans({ ...filter, syncId }),
+      accountsRead: async (syncIds) => {
+        const connectors = new Set(
+          syncs
+            .list()
+            .filter((sync) => syncIds.has(sync.id))
+            .map((sync) => sync.connector)
+            .filter(isOAuthConnectorDefinition)
+        )
+        const accounts = await Promise.all(
+          [...connectors].map((connector) => sources.syncConnections.list(connector))
+        )
+        return new Set(idsOf(accounts.flat()))
+      },
     },
     pipeline: {
       definitionIds: () => idsOf(pipelines.list()),
@@ -163,7 +182,7 @@ export function createRunsRuntime(
   // Syncs, pipelines and workflows list the runs of what the caller may run, and that is what
   // cancelling one takes.
   const activeSyncs = async (): Promise<ActiveRuns> => {
-    const page = await syncs.runs.list({ statuses: ["running", "queued"], limit: ACTIVE_PER_KIND })
+    const page = await listByStatus(["running", "queued"], (filter) => syncs.runs.list(filter))
     return {
       total: page.total,
       runs: page.runs.map((run) => ({
@@ -177,10 +196,7 @@ export function createRunsRuntime(
   }
 
   const activePipelines = async (): Promise<ActiveRuns> => {
-    const page = await pipelines.runs.list({
-      statuses: ["running", "queued"],
-      limit: ACTIVE_PER_KIND,
-    })
+    const page = await listByStatus(["running", "queued"], (filter) => pipelines.runs.list(filter))
     return {
       total: page.total,
       runs: await Promise.all(
@@ -203,10 +219,9 @@ export function createRunsRuntime(
   }
 
   const activeProjections = async (): Promise<ActiveRuns> => {
-    const page = await projections.runs.list({
-      statuses: ["running", "queued"],
-      limit: ACTIVE_PER_KIND,
-    })
+    const page = await listByStatus(["running", "queued"], (filter) =>
+      projections.runs.list(filter)
+    )
     return {
       total: page.total,
       runs: page.runs.map((run) => ({
@@ -222,7 +237,7 @@ export function createRunsRuntime(
   }
 
   const activeWorkflows = async (): Promise<ActiveRuns> => {
-    const page = await workflows.runs.list({ statuses: ACTIVE_ORDER, limit: ACTIVE_PER_KIND })
+    const page = await listByStatus(ACTIVE_ORDER, (filter) => workflows.runs.list(filter))
     return {
       total: page.total,
       runs: page.runs.map((run) => ({
@@ -251,7 +266,7 @@ export function createRunsRuntime(
           projectId: runtime.projectId,
           connectorId,
           statuses: ["running"],
-          limit: ACTIVE_PER_KIND,
+          limit: ACTIVE_LISTED,
         })
       )
     )
@@ -306,11 +321,19 @@ export function createRunsRuntime(
         .flat()
         .filter((span) => known.has(span.definitionId))
 
+      const failedOnAccounts = spans.filter(
+        (span) => span.status === "failed" && span.connectionId !== undefined
+      )
+      const accountsRead =
+        failedOnAccounts.length === 0
+          ? undefined
+          : await reader.accountsRead?.(new Set(failedOnAccounts.map((span) => span.definitionId)))
+
       return {
         from,
         to,
         definitions: await Promise.all(
-          summarizeRunDay(spans).map(async (definition) => {
+          summarizeRunDay(spans, accountsRead).map(async (definition) => {
             const isActive = definition.marks.some((mark) => mark.status === "running")
             if (definition.usualMs !== undefined || !isActive) return definition
 
@@ -327,6 +350,35 @@ export function createRunsRuntime(
       }
     },
   }
+}
+
+/**
+ * The runs of each of these statuses, `running` given first and read last: a run that starts in
+ * between is found twice and counted once, rather than missed.
+ */
+async function listByStatus<
+  TStatus extends ActiveRun["status"],
+  TRun extends { readonly id: string },
+>(
+  statuses: readonly TStatus[],
+  list: (filter: {
+    readonly statuses: readonly TStatus[]
+    readonly limit: number
+  }) => Promise<{ readonly runs: readonly TRun[]; readonly total: number }>
+): Promise<{ readonly runs: readonly TRun[]; readonly total: number }> {
+  const runs = new Map<string, TRun>()
+  let total = 0
+
+  for (const status of [...statuses].reverse()) {
+    const page = await list({ statuses: [status], limit: ACTIVE_LISTED })
+    total += page.total
+
+    for (const run of page.runs) {
+      if (runs.has(run.id)) total -= 1
+      runs.set(run.id, run)
+    }
+  }
+  return { runs: [...runs.values()], total }
 }
 
 function idsOf(definitions: readonly { readonly id: string }[]): readonly string[] {
