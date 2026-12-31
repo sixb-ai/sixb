@@ -2,6 +2,7 @@ import type { ListActiveRunsResponse } from "@sixb/client"
 import {
   listActionsOptions,
   listActiveRunsOptions,
+  listConnectorsOptions,
   listPipelinesOptions,
   listProjectionsOptions,
   listSyncsOptions,
@@ -26,7 +27,12 @@ import { type CancellableKind, CancelRunButton } from "../definitions/cancel-run
 import { clockTime, Elapsed, formatSpan, useNow } from "../definitions/clock"
 import { DayAxis, DayLines } from "../definitions/day-timeline"
 import { OpenDefinitionContext } from "../definitions/definition-panel"
-import { connectorsToReconnect, isFailing, isSyncAtFault } from "../definitions/failing"
+import {
+  type ConnectorFaults,
+  connectorsAtFault,
+  isFailing,
+  isSyncAtFault,
+} from "../definitions/failing"
 import { useDefinitionMessages } from "../definitions/messages"
 import { type OpenPanel, useOpenPanel, useRowKeys } from "../definitions/open-panel"
 import {
@@ -172,12 +178,13 @@ function useDays(): Record<RunKind, RunDay> {
   }
 }
 
-/** Every definition that runs on its own, and the connectors with an account to reconnect. */
+/** Every definition that runs on its own, and the connectors at fault. */
 function useWatched(days: Record<RunKind, RunDay>, now: number) {
   const messages = useDataMessages()
   useSyncLiveUpdates()
   usePipelineLiveUpdates()
   useWorkflowLiveUpdates()
+  const connectors = useQuery({ ...listConnectorsOptions(), retry: false })
   const syncs = useQuery({ ...listSyncsOptions(), retry: false })
   const pipelines = useQuery({ ...listPipelinesOptions(), retry: false })
   const projections = useQuery({
@@ -237,13 +244,10 @@ function useWatched(days: Record<RunKind, RunDay>, now: number) {
       })
     ),
   ]
-  const lists = [syncs, pipelines, projections, workflows]
+  const lists = [connectors, syncs, pipelines, projections, workflows]
   return {
     watched,
-    connectors: Array.from(connectorsToReconnect(syncs.data ?? []), ([id, accounts]) => ({
-      id,
-      accounts,
-    })),
+    connectors: connectorsAtFault(connectors.data ?? [], syncs.data ?? [], days.webhook),
     pending: lists.some((list) => list.isPending),
     /** A list did not load, so what fails in it is not known. */
     incomplete: lists.some((list) => list.isError && !list.data),
@@ -304,7 +308,7 @@ function LateRow({
       tone="warn"
       kind={kinds[item.kind]}
       name={<DefinitionName item={item} rowProps={rowProps} />}
-      message={item.day?.usualMs === undefined ? null : usually(formatSpan(item.day.usualMs))}
+      message={active.usualMs === undefined ? null : usually(formatSpan(active.usualMs))}
       aside={
         <>
           {running} <Elapsed since={active.since} behindMs={behindMs} />
@@ -314,10 +318,10 @@ function LateRow({
   )
 }
 
-function ConnectorRow({ id, accounts }: { readonly id: string; readonly accounts: number }) {
+function ConnectorRow({ id, signedOut, failingWebhooks }: ConnectorFaults) {
   const messages = useOverviewMessages()
   const { kinds } = useDefinitionMessages()
-  const { accountsNeedReconnecting } = useDataMessages().syncButton
+  const { connectors, syncButton } = useDataMessages()
   return (
     <Row
       tone="warn"
@@ -327,7 +331,11 @@ function ConnectorRow({ id, accounts }: { readonly id: string; readonly accounts
           {id}
         </Link>
       }
-      message={accountsNeedReconnecting(accounts)}
+      message={
+        signedOut > 0
+          ? syncButton.accountsNeedReconnecting(signedOut)
+          : connectors.failingWebhooks(failingWebhooks)
+      }
       action={
         <Button asChild variant="outline" size="sm">
           <Link to={connectorHref(id)}>{messages.open}</Link>

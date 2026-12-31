@@ -44,7 +44,12 @@ import {
   PanelNote,
   pollRuns,
 } from "../definitions/definition-panel"
-import { connectorsToReconnect, isSyncAtFault, isSyncFailing } from "../definitions/failing"
+import {
+  connectorsAtFault,
+  isSyncAtFault,
+  isSyncFailing,
+  webhookRunId,
+} from "../definitions/failing"
 import { useDefinitionMessages } from "../definitions/messages"
 import { mergedRunDay, type RunDay, useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock, TrailingSkeleton } from "../skeletons"
@@ -82,25 +87,22 @@ export function ConsoleConnectorsPage() {
     [connectors, syncDay, webhookDay]
   )
   const now = useNow() + day.behindMs
-  const toReconnect = connectorsToReconnect(syncs ?? [])
+  const atFault = connectorsAtFault(connectors ?? [], syncs ?? [], webhookDay)
 
   const items =
     syncs &&
     connectors?.map((connector): DefinitionItem => {
       const { id, folder, type, syncIds, webhooks } = connector
       const own = syncs.filter((sync) => sync.connector.id === id)
-      const signedOut = toReconnect.get(id) ?? 0
+      const { signedOut = 0, failingWebhooks = 0 } = atFault.find((fault) => fault.id === id) ?? {}
       const failingSyncs = own.filter((sync) => isSyncAtFault(sync, syncDay.byId.get(sync.id)))
-      const failingWebhooks = webhooks.filter(
-        (webhook) => webhookDay.byId.get(webhookRunId(id, webhook.id))?.failing
-      )
       const problem =
         signedOut > 0
           ? messages.syncs.needReconnecting(signedOut)
           : failingSyncs.length > 0
             ? messages.connectors.failingSyncs(failingSyncs.length)
-            : failingWebhooks.length > 0
-              ? messages.connectors.failingWebhooks(failingWebhooks.length)
+            : failingWebhooks > 0
+              ? messages.connectors.failingWebhooks(failingWebhooks)
               : undefined
       const lastRanAt = [
         day.byId.get(id)?.latest.startedAt,
@@ -151,11 +153,6 @@ export function ConsoleConnectorsPage() {
       }}
     />
   )
-}
-
-/** What a webhook's runs are listed under. */
-function webhookRunId(connectorId: string, webhookId: string): string {
-  return `${connectorId}/${webhookId}`
 }
 
 function ConnectorPanel({

@@ -140,18 +140,31 @@ function below(flow: DataFlow, datasetId: string, seen: Set<string>): ChainStep[
   if (projection) return projectionSteps(projection, moreProjections.length)
 
   const [pipeline, ...morePipelines] = flow.pipelines.filter((candidate) =>
-    stepsOf(candidate).some(({ inputs }) => inputs.some(({ dataset }) => dataset.id === datasetId))
+    readsDataset(candidate, datasetId)
   )
   if (!pipeline) return []
   const outputs = outputsOf(pipeline, datasetId)
   // An output something reads says more than one where the way ends.
-  const output = outputs.find((id) => below(flow, id, new Set(seen)).length > 0) ?? outputs[0]
+  const output = outputs.find((id) => !seen.has(id) && isRead(flow, id)) ?? outputs[0]
   return [
     step("pipeline", pipeline.id, { run: pipeline.latestRun, others: morePipelines.length }),
     ...(output === undefined
       ? []
       : [step("dataset", output, { others: outputs.length - 1 }), ...below(flow, output, seen)]),
   ]
+}
+
+function readsDataset(pipeline: Pipeline, datasetId: string): boolean {
+  return stepsOf(pipeline).some(({ inputs }) =>
+    inputs.some(({ dataset }) => dataset.id === datasetId)
+  )
+}
+
+function isRead(flow: DataFlow, datasetId: string): boolean {
+  return (
+    flow.projections.some((projection) => projection.datasetId === datasetId) ||
+    flow.pipelines.some((pipeline) => readsDataset(pipeline, datasetId))
+  )
 }
 
 function step(

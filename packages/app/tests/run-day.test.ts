@@ -127,3 +127,24 @@ test("a dataset's day is that of all that writes it", () => {
   })
   expect(both?.marks).toHaveLength(2)
 })
+
+test("a merged day keeps what is late, and the oldest of its failures", () => {
+  const quick = day([mark("running", "11:00")], {
+    definitionId: "quick",
+    usualMs: 60_000,
+    failing: { since: at("11:30"), inARow: 1 },
+  })
+  // It runs longer, as it always does.
+  const slow = day([mark("running", "10:00")], {
+    definitionId: "slow",
+    usualMs: 3 * 60 * 60_000,
+    failing: { since: at("02:00"), inARow: 9 },
+  })
+  const source = { byId: new Map(), behindMs: 0, pending: false, failed: false }
+  const both = mergedRunDay([source], [{ id: "crm", days: [quick, slow] }]).byId.get("crm")
+
+  expect(definitionState(both, true, now)).toEqual({
+    failing: { since: new Date(at("02:00")) },
+    active: { status: "running", since: new Date(at("11:00")), usualMs: 60_000, late: true },
+  })
+})

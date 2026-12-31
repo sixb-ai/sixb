@@ -4,8 +4,12 @@ import { useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 
 export type RunKind = GetRunDayData["query"]["kind"]
-export type DefinitionDay = GetRunDayResponse["definitions"][number]
-export type RunMark = DefinitionDay["marks"][number]
+type ReadDay = GetRunDayResponse["definitions"][number]
+export interface DefinitionDay extends ReadDay {
+  /** The days it is made of. Each has a usual time of its own, and the whole has none. */
+  readonly sources?: readonly DefinitionDay[]
+}
+export type RunMark = ReadDay["marks"][number]
 
 export const DAY_MS = 24 * 60 * 60_000
 /** Events refresh it sooner, on the kinds that have them. */
@@ -51,9 +55,12 @@ function mergeDays(
     definitionId: id,
     total: days.reduce((sum, day) => sum + day.total, 0),
     failed: days.reduce((sum, day) => sum + day.failed, 0),
-    failing: days.find((day) => day.failing)?.failing,
+    failing: days
+      .flatMap((day) => day.failing ?? [])
+      .reduce<DefinitionDay["failing"]>((a, b) => (a && a.since <= b.since ? a : b), undefined),
     latest: days.map((day) => day.latest).reduce((a, b) => (b.startedAt > a.startedAt ? b : a)),
     marks: [...mergeMarks(days.flatMap((day) => day.marks))],
+    sources: days,
   }
 }
 
@@ -85,6 +92,7 @@ export interface DefinitionState {
   readonly active?: {
     readonly status: "running" | "queued" | "waiting"
     readonly since: Date
+    readonly usualMs?: number
     /** It has taken much longer than it usually does. */
     readonly late: boolean
   }
@@ -95,29 +103,27 @@ export function definitionState(
   failing: boolean,
   now: number
 ): DefinitionState {
-  const mark = activeMark(day?.marks ?? [])
-  const since = mark && new Date(mark.from)
+  const active = activeRun(day?.sources ?? (day ? [day] : []), now)
   return {
     ...(failing ? { failing: day?.failing ? { since: new Date(day.failing.since) } : {} } : {}),
-    ...(mark && since
-      ? {
-          active: {
-            status: mark.status,
-            since,
-            late: mark.status === "running" && isLate(now - since.getTime(), day?.usualMs),
-          },
-        }
-      : {}),
+    ...(active ? { active } : {}),
   }
 }
 
-type ActiveMark = RunMark & { readonly status: "running" | "queued" | "waiting" }
-
-/** The one to report of the runs that have not ended: the longest that runs, then what waits. */
-function activeMark(marks: readonly RunMark[]): ActiveMark | undefined {
+/** The one to report of the runs that have not ended: a late one, the longest, then what waits. */
+function activeRun(days: readonly DefinitionDay[], now: number): DefinitionState["active"] {
   for (const status of ["running", "queued", "waiting"] as const) {
-    const mark = marks.find((candidate) => candidate.status === status && !candidate.to)
-    if (mark) return { ...mark, status }
+    const runs = days.flatMap(({ marks, usualMs }) => {
+      const mark = marks.find((candidate) => candidate.status === status && !candidate.to)
+      if (!mark) return []
+      const since = new Date(mark.from)
+      const late = status === "running" && isLate(now - since.getTime(), usualMs)
+      return [{ status, since, usualMs, late }]
+    })
+    const [first] = runs.sort(
+      (a, b) => Number(b.late) - Number(a.late) || a.since.getTime() - b.since.getTime()
+    )
+    if (first) return first
   }
   return undefined
 }
