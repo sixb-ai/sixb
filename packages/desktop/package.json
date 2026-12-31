@@ -1,6 +1,6 @@
 {
   "name": "@sixb/desktop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Ship a Sixb project's app as a desktop app",
   "keywords": [
     "sixb",

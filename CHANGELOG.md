@@ -2,7 +2,12 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-31 — Sixb 0.2.20
+
+0.2.20 rebuilds the Console around what fails, what runs and why, and runs agents in a process of their
+own, so heavy background work no longer slows a chat down. You publish artifacts from the command line,
+look at any past state of one before you restore it, and name members before they sign in. It needs
+Bun 1.5.0.
 
 ### Breaking changes
 
@@ -13,6 +18,25 @@ Sixb packages are versioned independently. Each release entry names the packages
   not start on the Bun of earlier images.
 - `sixb.users.list()`, `useUsers()`, `GET /api/users` and `sixb users list` now include people who have
   not signed in yet. Pass `status: "active"` for the previous list.
+- The comments of an artifact are under `sixb.artifacts.comments`. Rename the methods in your code:
+
+  | Before | Now |
+  | --- | --- |
+  | `artifacts.listComments(id)` | `artifacts.comments.list(id)` |
+  | `artifacts.addComment(id, input)` | `artifacts.comments.create(id, input)` |
+  | `artifacts.resolveComment(id, commentId)` | `artifacts.comments.resolve(id, commentId)` |
+  | `artifacts.resolveComment(id, commentId, false)` | `artifacts.comments.reopen(id, commentId)` |
+  | `artifacts.deleteComment(id, commentId)` | `artifacts.comments.delete(id, commentId)` |
+
+- A restore point is named by `r` and its revision, such as `"r12"`, and a number is now a version:
+
+  | Before | Now |
+  | --- | --- |
+  | `artifacts.restore(id, 12)` | `artifacts.restore(id, "r12")` |
+  | `artifacts.getRestorePoint(id, 12)` | `artifacts.getVersion(id, "r12")` |
+  | `/api/artifacts/{id}/restore-points/12` | `/api/artifacts/{id}/versions/r12` |
+
+  `artifacts.restore(id, 12)` still compiles, and now restores version 12.
 
 ### Highlights
 
@@ -24,6 +48,24 @@ Sixb packages are versioned independently. Each release entry names the packages
 - With `sixb deploy`, a worker that runs out of memory stops alone. Each one has its own memory limit,
   and the app and the orchestrator keep running while it restarts. Before, the whole deployment could
   stop with it. Workers also give way to the app when the server's CPU is busy.
+- Publish a folder or a file as an artifact from the command line, and download one to change it
+  ([Publish from the command line](docs/artifacts/overview.md#publish-from-the-command-line)):
+
+  ```bash
+  sixb artifacts publish work/q3-review --kind document --title "Q3 operating review"
+  sixb artifacts pull art_k3m9q2x7tp work/q3-review
+  ```
+
+  - The folder remembers its artifact, so publishing it again updates that one. Changes others made to
+    a document, a canvas or a video meanwhile are merged with yours.
+  - It opens what it published in a headless browser and prints what a reader would find wrong.
+    `sixb artifacts check <id>` does it alone.
+  - The Agent publishes with the same command: its `publish_artifact` and `open_artifact` tools are
+    gone. What it publishes shows in the chat while its turn still runs.
+- Look at any past state of an artifact before you restore it, from its **History**. Your own edits are
+  in it too, and it keeps the last 50 restore points instead of 20. A version you created can be
+  restored as well ([Look back and restore](docs/artifacts/overview.md#look-back-and-restore)).
+- Edit a comment or a reply you wrote on an artifact.
 - Show an artifact's preview on a page of your own with `ArtifactPreview` from `@sixb/app`, as its card
   in the gallery shows it: `<ArtifactPreview artifactId={plan.id} />`. It takes every kind of artifact
   and fills the box you put it in
@@ -82,6 +124,19 @@ Sixb packages are versioned independently. Each release entry names the packages
   or an administrator with the new `editProfiles` operation fills them in
   ([Add what your project knows](docs/auth/members.md#add-what-your-project-knows)).
 - **Settings › Members** opens much faster in a project with many members.
+- Upload your picture in **Settings › Personal**, and position it in its circle. Your project's blob
+  storage keeps it, without the photo's metadata. Over HTTP, `PUT /api/auth/profile/avatar`.
+- An action's handlers receive `user`, the person who requested the run, or `null`. `user.is(assignee)`
+  and `user.inGroup(managers)` decide a rule, and `useCurrentUser()` returns the same object, so an
+  action and its button can share one
+  ([Know who requested the run](docs/actions/overview.md#know-who-requested-the-run)).
+- A projection fills a `ref.group()` property from a column of group IDs, with
+  `groupRef.fromId("team_id")` ([Point to groups](docs/projections/overview.md#point-to-groups)).
+- A turn that runs on your computer goes on when its connection drops for up to about a minute. If the
+  computer sleeps, the thread keeps every step the turn finished, and says which tool call may have
+  run, so `continue` checks before it does it again.
+- On PostgreSQL, reads through a shared link are much faster in a project with many object types, and
+  through links that reach many objects.
 
 ### Upgrade notes
 
@@ -118,9 +173,15 @@ Sixb packages are versioned independently. Each release entry names the packages
     `:root` and `.dark` in `app/globals.css`.
   - Code in your layout that handled the Console, such as its margins, can go. Settings still uses
     `SectionNav` and `useCurrentSection()`.
-- PostgreSQL and SQLite each get one small migration, for cancelling pipeline runs. During the upgrade,
-  a pipeline a worker of the previous release runs can still write its step's rows after it is
-  cancelled.
+- Run `sixb db migrate`. PostgreSQL gets the migrations `162` to `167` and SQLite `146` to `151`, for
+  edited comments, artifact history, cancelled pipelines, the steps of agent runs and members who have
+  not signed in. `sixb deploy` runs them for you.
+- During the upgrade, a pipeline a worker of the previous release runs can still write its step's rows
+  after it is cancelled.
+- An update to a document or a video over HTTP that is based on an older revision is merged, as a
+  canvas's already was. Send `baseFiles`, the files of that revision, so it always can be: without them
+  it answers `artifact_moved` when Sixb no longer keeps the revision.
+- What one run of the Agent uploads is limited to 10 GiB in all.
 - The Console's Graph and Lake health pages are gone. `/console/graph` opens the Map, and
   `/console/lake-health` opens Storage.
 - `?part=<board>` and `artifact:…#<board>` used to open a canvas's board over its canvas. They now open
@@ -131,6 +192,29 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Ontology migrations on SQLite work with the SQLite 3.54 that Bun 1.5.0 has on Linux. Earlier
   versions of Sixb store edited properties as text there: upgrade Sixb before Bun if you use
   `SqliteStorage` and have a migration to run.
+- On PostgreSQL, a chat no longer waits for the slow tool of another chat.
+- On PostgreSQL, a NUL character in what a command printed no longer loses the Agent's turn.
+- On PostgreSQL, a project whose database has a hyphen in its name can branch.
+- A turn that runs on your computer can read images and PDFs again.
+- A text file opened in the browser shows its accents: it now says it is UTF-8.
+- `RedisBroker` names the command that timed out, instead of saying the connection closed.
+- `@sixb/sandboxes-apple-container` waits until a command has all of its input. A command that stops
+  reading early is judged by its exit code, no longer killed.
+
+### Package versions
+
+- `0.2.18`: `@sixb/core`, `@sixb/server`, `@sixb/app`, `@sixb/sixb`, `@sixb/agent`,
+  `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/agent-worker`, `@sixb/branch-worker`,
+  `@sixb/lake-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/render-worker`,
+  `@sixb/sync-worker`, `@sixb/workflow-worker`.
+- `0.2.17`: `@sixb/client`, `@sixb/cli`, `@sixb/ducklake`, `create-sixb`.
+- `0.2.16`: `@sixb/deploy-ssh`.
+- `0.2.15`: `@sixb/ui`.
+- `0.2.14`: `@sixb/sandboxes-boxd`, `@sixb/sandboxes-local`.
+- `0.2.7`: `@sixb/broker-redis`.
+- `0.2.5`: `@sixb/auth-oidc`, `@sixb/sandboxes-azure`.
+- `0.2.2`: `@sixb/connector-sftp`, `@sixb/desktop`, `@sixb/sandboxes-apple-container`.
+- `0.2.1`: `@sixb/auth-magic-link`.
 
 ## 2026-12-28 — Sixb 0.2.19
 
