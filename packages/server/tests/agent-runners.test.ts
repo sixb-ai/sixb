@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import type { LanguageModel } from "@sixb/core"
 import {
   agent,
@@ -240,6 +240,10 @@ async function setup() {
 }
 
 describe("a runner outside the worker", () => {
+  afterEach(() => {
+    setSystemTime()
+  })
+
   // Removal proof: drop the requester check from the claim route; Bob runs Ava's turn, with her
   // authority.
   test("claims a turn only as the person who asked for it", async () => {
@@ -1295,10 +1299,11 @@ describe("a runner outside the worker", () => {
     expect(await claim(ava, live.run.id)).toBeNull()
     await live.assertOwned()
 
-    // Its runner stopped: the lease it took has lapsed, and nothing renews it.
+    // Its runner stopped: nothing renews the lease it took, and it lapses.
     const runId = await ask(ava, "Run until I stop.")
-    const stopped = await claim(ava, runId, new Date(Date.now() - 1_000).toISOString())
+    const stopped = await claim(ava, runId)
     if (!stopped) throw new Error("Expected the turn to be claimed.")
+    setSystemTime(Date.now() + 3 * 60_000)
 
     const refused = await claim(ava, runId).catch((error: unknown) => error)
 
