@@ -183,11 +183,13 @@ export class RedisConnectionManager {
         pending,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
-            this.discardClient(client)
-            reportAbandonedCommand(command, pending, timeoutMs)
+            // Before the client closes: closing fails the command too, with an error that does not
+            // say it timed out.
             reject(
               new RedisBrokerError(`Redis command ${command} did not respond within ${timeoutMs}ms`)
             )
+            this.discardClient(client)
+            reportAbandonedCommand(command, pending, timeoutMs)
           }, timeoutMs)
         }),
       ])
