@@ -45,6 +45,7 @@ import {
   type RunKind,
   useRunDay,
 } from "../definitions/run-day"
+import { useRunFailure } from "../definitions/run-failure"
 import { rowAlone } from "../definitions/tree"
 import { LateEvents } from "../late-events"
 import { useWorkflowLiveUpdates } from "../ontology/hooks/workflow-live-updates"
@@ -67,6 +68,8 @@ interface Watched {
   readonly state: DefinitionState
   readonly problem?: string
   readonly latestRun: {
+    readonly id: string
+    readonly status: string
     readonly startedAt?: string
     readonly queuedAt?: string
     readonly error?: { readonly message: string }
@@ -275,6 +278,9 @@ function FailingRow({
   const { kinds, since } = useDefinitionMessages()
   const locale = useLocale()
   const time = clockTime(new Date(failingSince(item)), now, locale)
+  // The latest run may be another since: one that runs again, or that someone cancelled.
+  const failedRun = item.latestRun?.status === "failed" ? item.latestRun : undefined
+  const failure = useRunFailure(item.kind, item.day?.failing?.runId ?? failedRun?.id)
   const inARow = item.day?.failing?.inARow ?? 1
 
   return (
@@ -282,7 +288,11 @@ function FailingRow({
       tone="bad"
       kind={kinds[item.kind]}
       name={<DefinitionName item={item} rowProps={rowProps} />}
-      message={item.latestRun?.error?.message ?? item.problem ?? messages.lastRunFailed}
+      message={
+        failure.pending
+          ? null
+          : (failure.message ?? failedRun?.error?.message ?? item.problem ?? messages.lastRunFailed)
+      }
       aside={inARow > 1 ? messages.inARow(inARow, time) : since(time)}
       action={item.action}
     />

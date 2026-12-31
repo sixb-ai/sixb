@@ -92,16 +92,19 @@ const days: Record<string, readonly object[]> = {
     day("sync-mercury-customers", {
       total: 9,
       failed: 3,
-      failing: { since: ago(185), inARow: 3 },
+      failing: { since: ago(185), inARow: 3, runId: "run-mercury" },
     }),
     day("sync-github-files", {
       usualMs: 60_000,
       marks: [{ status: "running", from: ago(90), runs: 1 }],
     }),
-    day("sync-google-mail", { failed: 1, failing: { since: ago(20), inARow: 1 } }),
+    day("sync-google-mail", {
+      failed: 1,
+      failing: { since: ago(20), inARow: 1, runId: "run-mail" },
+    }),
   ],
   webhook: [
-    day("github/push", { failed: 1, failing: { since: ago(5), inARow: 1 } }),
+    day("github/push", { failed: 1, failing: { since: ago(5), inARow: 1, runId: "delivery" } }),
     day("github/release"),
   ],
 }
@@ -137,6 +140,22 @@ const project = {
     total: 3,
   },
 }
+
+/** The last line of a run that failed, as `GET /api/logs` answers it. */
+const failureLine = (runId: string, message: string) => ({
+  count: 1,
+  lines: [
+    {
+      level: "error",
+      message,
+      fields: { error: { name: "Error", code: "sync.execution_failed" } },
+      at: ago(10),
+      context: { run: { kind: "sync", id: runId } },
+      cursor: "l1.1",
+    },
+  ],
+  hasMore: false,
+})
 
 function Address() {
   const { pathname, search } = useLocation()
@@ -183,7 +202,8 @@ function rows(view: ReturnType<typeof renderOverview>, heading: RegExp) {
 
 test("lists what fails first, then late runs and the connectors at fault", async () => {
   const view = renderOverview(project)
-  await waitFor(() => view.getByText(/3 in a row since/))
+  // Someone who may not read logs, or this API without them, still has what the run's record says.
+  await waitFor(() => view.getByText("Mercury answered 401"))
 
   const attention = rows(view, /^Needs attention/).map((row) => row.textContent)
   expect(attention).toHaveLength(5)
@@ -278,6 +298,30 @@ test("what failed and runs again still needs attention", async () => {
   })
   await waitFor(() => view.getByText(/3 in a row since/))
   expect(rows(view, /^Needs attention/)).toHaveLength(1)
+})
+
+// Red check: take the latest run's message first, as its record has it, and each case shows that.
+test.each([
+  ["failed", "Sync execution failed."],
+  ["cancelled", "Execution was cancelled."],
+  ["running", undefined],
+])("says what the code threw, while the latest run is %s", async (status, message) => {
+  const latestRun = {
+    id: status === "failed" ? "run-mercury" : "run-after",
+    status,
+    startedAt: ago(1),
+    ...(message ? { error: { code: "sync.execution_failed", message } } : {}),
+  }
+  const view = renderOverview({
+    ...project,
+    "/api/connectors": [],
+    "/api/syncs": [sync("sync-mercury-customers", { latestRun })],
+    "/api/pipelines": [],
+    "/api/logs": failureLine("run-mercury", "Mercury answered 401: the key was revoked"),
+  })
+
+  await waitFor(() => view.getByText("Mercury answered 401: the key was revoked"))
+  expect(rows(view, /^Needs attention/)[0]?.textContent).toContain("3 in a row since")
 })
 
 test("a day's bars count each run in the quarter of an hour it started", () => {

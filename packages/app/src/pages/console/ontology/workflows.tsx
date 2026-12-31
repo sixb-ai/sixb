@@ -73,6 +73,7 @@ export function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary
           trigger={{ variant: "outline", size: "sm" }}
         />
       }
+      overlaps
       facts={scheduleFacts(workflow.triggers, messages)}
       runs={runs}
       runHref={workflowRunHref}
