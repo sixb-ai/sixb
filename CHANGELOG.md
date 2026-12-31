@@ -19,6 +19,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 
   With `resolve`, return it in the `source`: each repository can have its own. Sixb refuses to start
   while `auth` is in the old place.
+- Code that calls `resume()` on a Vercel or boxd factory with `resolve` passes `requestCredentials`,
+  as with a static source that has an `auth`: `[]` when the repository needs none. Agents already do.
 
 ### Highlights
 
@@ -46,10 +48,11 @@ Sixb packages are versioned independently. Each release entry names the packages
   no longer reads it. Until you do, branches still run, but the copies of a deleted git branch stay: a
   person's until it goes unused for 7 days, a deployed preview's until you take the preview down. The
   Console also doesn't say when a preview is behind.
-- Opening the connection of a suspended member fails with `connector.authorization_invalid` instead
-  of `connector.not_found`, so code that turns to another account for a person who has none doesn't
-  do it for them. It says so whether or not they had connected one. A connector the project doesn't
-  register fails with `connector.configuration_invalid`.
+- Opening the connection of a suspended member, or of someone who is not one, fails with
+  `connector.authorization_invalid` instead of `connector.not_found`, so code that turns to another
+  account for a person who has none doesn't do it for them. It says so whether or not they had
+  connected one. A connector the project doesn't register fails with
+  `connector.configuration_invalid`.
 
 ## 2026-12-31 — Sixb 0.2.20
 

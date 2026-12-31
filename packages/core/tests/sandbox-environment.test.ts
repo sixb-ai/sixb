@@ -89,6 +89,10 @@ test("source authentication cannot be silently skipped by direct creation", () =
   expect(() => sandboxCreationEnvironment(config, { environment: { source } })).toThrow(
     "execution-prepared"
   )
+  // As an execution passes it. Removal proof: look only at `environment.source.auth`.
+  expect(() => sandboxCreationEnvironment(config, { environment: { source: repository } })).toThrow(
+    "execution-prepared"
+  )
   expect(sandboxCreationEnvironment(config, { environment: {} })).toEqual({})
   expect(() =>
     sandboxCreationEnvironment(

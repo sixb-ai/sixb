@@ -7,6 +7,8 @@ import type { SandboxRequestCredential } from "./sandbox"
 export interface SandboxOAuthConnector {
   readonly kind: "connector"
   readonly id: string
+  /** Who may own its connections. Omitted, only the project. */
+  readonly owners?: readonly ConnectorConnectionSelector["owner"]["type"][]
   readonly adapter: {
     readonly authentication: {
       readonly type: "oauth2"

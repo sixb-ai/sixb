@@ -39,9 +39,9 @@ export interface GitHubOAuthSandboxOptions {
   /**
    * What the run of a person without a connected account does: `"fail"` (the default), so nobody's
    * work silently becomes a bot's, or `"fallback"`, which uses `fallback` for them too. An account
-   * that has to be reconnected, or a suspended member's, always fails. A run keeps the identity it
-   * began with, whatever the person connects or disconnects meanwhile. Only for `owner: "user"`: a
-   * project's connection has no person to stand in for.
+   * that has to be reconnected, or a suspended member's, always fails. The identity is chosen
+   * when the run's sandbox session starts and kept until it ends, whatever the person connects or
+   * disconnects meanwhile. Only for `owner: "user"`, on a connector whose `owners` include it.
    */
   readonly whenNotConnected?: "fail" | "fallback"
 }
@@ -216,6 +216,12 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
   const ownerMode = parseOwnerMode(options.owner)
   const fallback = parseFallback(options.fallback)
   const notConnectedFallback = parseWhenNotConnected(options.whenNotConnected, fallback, ownerMode)
+  // Nobody could connect: everyone would work as the fallback, and nothing would say why.
+  if (notConnectedFallback && !connector.owners?.includes("user")) {
+    throw new Error(
+      `[SixbGitHub] whenNotConnected: "fallback" is for people's connections, which connector '${connector.id}' does not allow. Add owners: ["user"] to its definition.`
+    )
+  }
 
   // Who each person's run works as, by its signal: a renewal changes the token, not the author of
   // the sandbox's commits.

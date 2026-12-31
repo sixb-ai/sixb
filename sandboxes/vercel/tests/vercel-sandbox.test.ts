@@ -776,7 +776,7 @@ describe("VercelSandboxFactory", () => {
       params: { client: param("string") },
       resolve: () => ({ source: { type: "git", url: "https://example.com/app.git" } }),
     })
-    await expect(resolved.resume("private-repository")).rejects.toThrow("execution-prepared")
+    await expect(resolved.resume("private-repository")).rejects.toThrow("requestCredentials: []")
   })
 
   test("prepares static source and setup once through Sixb, never native cloning", async () => {

@@ -251,12 +251,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
     // Like syncs, never open a suspended person's connection, even while its revocation is unfinished.
     // Said before a missing one, and not as `connector.not_found`: code that then works as someone
     // else must not for a person who lost their access.
-    if (!(await this.isActiveOwner(selector.owner))) {
-      throw createConnectorCodedError(
-        "connector.authorization_invalid",
-        `Connector '${definition.id}' does not open the connections of a suspended member.`
-      )
-    }
+    await this.assertActiveOwner(definition, selector.owner)
     if (!connection) {
       throw createConnectorCodedError(
         "connector.not_found",
@@ -795,11 +790,21 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
   }
 
   // A suspended person's connections are never read, even while their revocation is unfinished.
-  private async isActiveOwner(owner: ConnectorConnectionSelector["owner"]): Promise<boolean> {
-    if (owner.type === "project" || !this.users) return true
+  private async assertActiveOwner(
+    definition: ConnectorDefinition,
+    owner: ConnectorConnectionSelector["owner"]
+  ): Promise<void> {
+    if (owner.type === "project" || !this.users) return
 
     const [user] = await this.users.getByIds({ projectId: this.projectId, ids: [owner.id] })
-    return user?.status === "active"
+    if (user?.status === "active") return
+
+    throw createConnectorCodedError(
+      "connector.authorization_invalid",
+      user
+        ? `Connector '${definition.id}' does not open the connections of a ${user.status} member.`
+        : `Connector '${definition.id}' opens no connection for user '${owner.id}': the project has no such member.`
+    )
   }
 
   private async withoutSuspendedOwners(

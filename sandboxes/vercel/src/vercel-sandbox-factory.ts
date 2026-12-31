@@ -175,7 +175,7 @@ export class VercelSandboxFactory<
     const mayNeedCredentials = resolve !== undefined || source?.auth !== undefined
     if (mayNeedCredentials && options.requestCredentials === undefined) {
       throw new SandboxError(
-        "[Sandbox] Authenticated sandbox configuration requires execution-prepared request credentials on resume."
+        "[Sandbox] resume needs execution-prepared `requestCredentials`, as the sandbox's source may have an `auth`. When it has none, pass `requestCredentials: []`."
       )
     }
     assertNoLegacyPersistence(this.defaults)

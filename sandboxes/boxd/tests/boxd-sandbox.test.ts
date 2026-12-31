@@ -430,7 +430,7 @@ describe("persistence", () => {
     const auth = { authorize: () => Promise.reject(new Error("must not authorize")) }
     for (const options of [{ source: { ...source, auth } }, { resolve: () => ({ source }) }]) {
       await expect(factory(new FakeBoxd(), options).resume(name)).rejects.toThrow(
-        "execution-prepared"
+        "requestCredentials: []"
       )
     }
   })

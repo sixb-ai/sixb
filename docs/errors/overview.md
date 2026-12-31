@@ -49,7 +49,7 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `branch.copy_closed` | No | This run is no longer on its copy: it was refreshed, deleted, or opened somewhere else. `message` says which. | Run `sixb dev --branch` again. |
 | `branch.refused` | No | A branch refused something that would reach outside it or act on production, such as a connector outside a sync, or a webhook. `message` says what, and what to do instead. | Test that part in production, once merged. |
 | `connector.adapter_invalid` | No | A connector adapter returned data that violates its Sixb contract. | Fix or upgrade the adapter before retrying. |
-| `connector.authorization_invalid` | No | An OAuth connection run or authorization transition is no longer valid, or a connection belongs to a suspended member. | Start a new connector connection run, or restore the member. |
+| `connector.authorization_invalid` | No | An OAuth connection run or authorization transition is no longer valid, or a connection's owner is suspended or not a member. | Start a new connector connection run, restore the member, or check the owner's ID. |
 | `connector.authorization_required` | No | The connection cannot provide credentials in its current state. | Reauthorize the connector and select an account when requested. |
 | `connector.configuration_invalid` | No | Connector definitions, storage, or credential protection are misconfigured. | Fix the connector runtime configuration and restart Sixb. |
 | `connector.credentials_unavailable` | No | Stored connector credentials failed validation or authenticated decryption. | Verify the encryption key and reauthorize affected connections. |

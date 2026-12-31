@@ -713,7 +713,7 @@ describe("GitHub OAuth workspace auth", () => {
 
   // The sandbox's commits carry the first grant's author. Regression proof: drop
   // `identities` from githubOAuth; the first run pushes as the bot, and the second as the person.
-  test("a run keeps the identity it began with", async () => {
+  test("a session keeps the identity it began with", async () => {
     const bot = botAccess()
     const options = { fallback: bot.auth, whenNotConnected: "fallback" } as const
 
@@ -858,5 +858,13 @@ describe("GitHub OAuth workspace auth", () => {
         whenNotConnected: "fallback",
       })
     ).toThrow('not owner: "project"')
+    // Nobody could connect, so everyone would silently work as the bot.
+    expect(() =>
+      githubOAuth({
+        connector: defineConnector("github", github({ auth: { oauth: OAUTH } })),
+        fallback: botAccess().auth,
+        whenNotConnected: "fallback",
+      })
+    ).toThrow('Add owners: ["user"] to its definition')
   })
 })

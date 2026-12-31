@@ -29,8 +29,11 @@ export function sandboxCreationEnvironment<TParams extends ParamsConfig>(
     )
   }
   if (environment.source) {
+    // An execution passes its source without the `auth`: the factory's own still tells.
+    const authenticated =
+      environment.source.auth !== undefined || configuration.source?.auth !== undefined
     if (
-      (environment.source.auth !== undefined || environment.source.access === "write") &&
+      (authenticated || environment.source.access === "write") &&
       !options.requestCredentials?.length
     ) {
       throw new SandboxError(
