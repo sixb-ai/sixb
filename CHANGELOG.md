@@ -11,6 +11,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 - The Agent image `ghcr.io/sixb-ai/sixb-agent:1.5.0` has Bun 1.5.0. If your agents work in a
   repository that uses Sixb, move their sandboxes to it before you upgrade Sixb there: `sixb` does
   not start on the Bun of earlier images.
+- `sixb.users.list()`, `useUsers()`, `GET /api/users` and `sixb users list` now include people who have
+  not signed in yet. Pass `status: "active"` for the previous list.
 
 ### Highlights
 
@@ -72,6 +74,14 @@ Sixb packages are versioned independently. Each release entry names the packages
   - The page's address names the board or section you select, or the board you open. On a canvas you can
     only read, a click on a board's name selects it too.
   - A link anyone can open takes `?part=` and `&open=1` too, for every kind of artifact.
+- Name someone before they sign in: `sixb.users.add({ email })`, or an invitation, adds a `pending`
+  member you can assign work to at once. They keep their ID when they sign in, and adding them gives no
+  access ([Name someone before they sign in](docs/auth/members.md#name-someone-before-they-sign-in)).
+- Declare what else you know about members, such as a job title or a manager, with
+  `createSixb({ users: { attributes } })`. Every profile carries them, typed. Your code, `oidc({ attributes })`,
+  or an administrator with the new `editProfiles` operation fills them in
+  ([Add what your project knows](docs/auth/members.md#add-what-your-project-knows)).
+- **Settings › Members** opens much faster in a project with many members.
 
 ### Upgrade notes
 
