@@ -1238,7 +1238,7 @@ await sixb.artifacts.unshare(artifact.id, { type: "group", id: "finance" })
   `sixb.artifacts.list({ sharedWithMe: true })` lists it (`GET /api/artifacts?sharedWithMe=true`).
 - Sharing with someone again replaces their role. Removing them applies at their next request.
 - Only its owner shares it: anyone else who reads it is refused with 403 `not_allowed`, and
-  someone it isn't shared with with 403 `not_shared`. An unknown or inactive user, an unknown
+  someone it isn't shared with with 403 `not_shared`. An unknown or suspended user, an unknown
   group, or the owner themselves is refused with 400 `invalid_share`.
 - Every credential reaches what is shared this way, an access token included, as it reaches what
   its principal owns.

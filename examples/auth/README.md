@@ -36,7 +36,9 @@ whole flow, not just sign-in:
 - **Groups** — `security-admins` and `team-members` (`security/groups/`).
 - **Bootstrap** — the first user to sign in (`admin@example.com`) is added to
   `security-admins`.
-- **Membership policy** — security admins can invite, assign groups, suspend,
+- **User attributes** — a job title, a manager, and an office for each member
+  (`users.attributes` in `sixb.config.ts`).
+- **Membership policy** — security admins can invite, edit, assign groups, suspend,
   and reactivate members in `security-admins` and `team-members`
   (`security/policies/default-membership.ts`).
 - **Resource grants** — `team-members` can view `Note`, view the team-notes dataset,
@@ -51,11 +53,13 @@ Try the complete flow:
 1. Sign in to the app at `http://localhost:3000` as `admin@example.com`.
 2. Open **Settings › Members** at `http://localhost:3000/settings/members` and invite a teammate
    into `team-members`.
+   They are listed right away, as not signed in yet: you can already set their job title, or make
+   them someone's manager.
 3. Open the sign-in link for the teammate. It should land at `http://localhost:3000`, where the
    page shows the teammate, their groups, and granted notes.
 4. As the teammate, `/settings/members` sends you home: `app/layout.tsx` shows Members and Service
    accounts only to `security-admins`. Personal and Developers stay open to everyone.
-5. Return as the admin to edit the teammate's groups, suspend them, or reactivate them.
+5. Return as the admin to edit the teammate's profile and groups, suspend them, or reactivate them.
    Suspending revokes active sessions immediately; reactivation does not restore old sessions.
 
 The app's own page is intentionally small: it proves the invitation, group membership, and scoped

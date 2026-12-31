@@ -91,7 +91,7 @@ Run these from your project root:
 | `sixb use <branch>` | Send the [instance commands](#query-and-operate) to a branch instead of production, until `sixb use production`; `sixb use` alone says where they go. [More](../deployment/branches.md#query-a-branch-from-the-cli). |
 | `sixb build` | Build the runtime and browser assets into `.sixb/dist`. |
 | `sixb desktop build` | Package the deployed app as a [desktop app](../apps/desktop.md) for this machine. |
-| `sixb typegen` | Generate ontology types for typed queries. |
+| `sixb typegen` | Generate the types of your ontology and [user attributes](../auth/members.md#add-what-your-project-knows). |
 | `sixb check` | Validate the project and check provider health. `--migrate` first does what `sixb db migrate` does, and `--lake` checks the lake too, in one load, as a deploy does. |
 | `sixb run <script> [args...]` | Run a [script](../fundamentals/scripts.md) against the project; with `--deployed`, on its deployment. |
 | `sixb db migrate` | Apply storage migrations, prepare declared query indexes on supported providers, and collect the values of newly unique properties. |

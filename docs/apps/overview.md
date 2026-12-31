@@ -241,7 +241,7 @@ at the same path replaces the built-in one: `app/settings/members/page.tsx` repl
 | Your account | Personal | `/settings/personal` | Their name (editable unless their identity provider sets it), email and groups, the theme, and where they are signed in |
 | Your account | Developers | `/settings/developers` | Their [personal access tokens](../auth/members.md#service-accounts-and-tokens) |
 | Your account | Memory | `/settings/memory` | What [the agent remembers](../models/overview.md#it-remembers) of them and of the project, with its history, to correct or delete |
-| Project | Members | `/settings/members` | **People**: members and invitations their membership policy covers, by group. **Groups**: who is in each. **Service accounts**: accounts for automation and their tokens. Each tab is for those whose policy lets them invite, assign groups or suspend, or, for Service accounts, holds `serviceAccounts` |
+| Project | Members | `/settings/members` | **People**: members and invitations their membership policy covers, by group. **Groups**: who is in each. **Service accounts**: accounts for automation and their tokens. Each tab is for those whose policy lets them invite, edit profiles, assign groups or suspend, or, for Service accounts, holds `serviceAccounts` |
 | Project | Usage | `/settings/usage` | This month's [usage limits](../models/usage-and-limits.md), then cost, tokens and every model call for a date range; for those with `can.observe(agent.usage)` |
 | Project | Activity | `/settings/activity` | Who [uses the app](activity.md): visits, the pages viewed in them, and each user's active days; for those with `can.observe(project.activity)` |
 

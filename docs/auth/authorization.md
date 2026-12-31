@@ -58,7 +58,7 @@ Pass a definition, an array of definitions, or a selector such as `every.object(
 | `can.observe(project.activity)` | Read the app's [visits and page views](../apps/activity.md). |
 | `can.observe(project.console)` | Open the app's [Console](../apps/overview.md#choose-who-sees-the-console). Each of its pages still takes its own grants. |
 | `can.observe(agent.threads)` | Read other users' [agent conversations](../apps/activity.md#read-a-conversation), read-only. It shows everything the agent showed them, whatever the reader's own permissions. |
-| `can.view(project.users)` | Read the [member directory](members.md#read-the-member-directory): names, emails, avatars, and status. |
+| `can.view(project.users)` | Read the [member directory](members.md#read-the-member-directory): names, emails, avatars, status, and [what your project knows about them](members.md#add-what-your-project-knows). |
 | `can.manage(project.source)` | Open a branch with a copy of all of production's data, whatever the holder's own grants and clearances, [run a cron schedule now](../schedules/overview.md#run-now), and [cancel or retry a projection's run](../projections/overview.md#runs). Grant it only to people trusted with all of production's data. |
 | `can.share(invoiceShare)` | Issue and revoke links from a [Share definition](shared-access.md). |
 

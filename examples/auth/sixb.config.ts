@@ -5,6 +5,8 @@ import {
   type GroupDefinition,
   InMemoryBlobStorage,
   InMemoryLakeStorage,
+  ref,
+  stringEnum,
 } from "@sixb/core"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
 import { renderAcmeMagicLinkEmail } from "./lib/magic-link-email"
@@ -34,6 +36,15 @@ async function createAuthExampleSixb() {
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     auth: createAuthStrategy(),
+    // What the project knows about its members, beyond their name and email. Security admins fill
+    // it in from Settings › Members, and code reads it with `sixb.users.get(user)`.
+    users: {
+      attributes: {
+        jobTitle: { schema: "string", label: "Job title" },
+        manager: { schema: ref.user(), label: "Manager" },
+        office: { schema: stringEnum(["Lyon", "Paris", "Remote"]), label: "Office" },
+      },
+    },
   })
 }
 

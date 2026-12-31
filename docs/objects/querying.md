@@ -344,7 +344,8 @@ Relationship properties, when present, are available as `linkProperties` on the 
 
 Pass a [`ref.user()` property](../ontology/properties.md#reference-a-user) to `expand()` to
 include each member's profile under `.users`: their `id`, `email`, `displayName`, `avatarUrl`,
-and `status`. The property value itself stays `{ type: "user", id }`:
+`status`, and [`attributes`](../auth/members.md#add-what-your-project-knows). The property value
+itself stays `{ type: "user", id }`:
 
 ```ts
 const { objects: tasks } = await sixb

@@ -23,6 +23,8 @@ export const securityAdminFullAccess = defineRole("security-admin.full-access", 
     can.append(every.object()),
     can.apply(every.action()),
     can.run(every.workflow()),
+    // Names and pictures in the app, and the manager picker in Settings › Members.
+    can.view(project.users),
     // The Console; each of its pages still takes the grants above.
     can.observe(project.console),
     can.observe(project.logs),
