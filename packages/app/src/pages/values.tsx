@@ -733,7 +733,7 @@ const USER_PROFILE_STALE_MS = 5 * 60_000
  * `can.view(project.users)`, or for an id no member has, it shows the id. The lookup is the
  * member picker's, so a page of chips asks once per member and a choice names its chip at once.
  */
-function UserRefChip({ user }: { readonly user: UserRef }) {
+export function UserRefChip({ user }: { readonly user: UserRef }) {
   const messages = useValueMessages()
   const profile = useUser(user, { retry: false, staleTime: USER_PROFILE_STALE_MS }).data
   const icon = <UserRound className="size-3 shrink-0 text-sky-600 dark:text-sky-400" />

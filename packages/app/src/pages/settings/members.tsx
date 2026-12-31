@@ -20,6 +20,7 @@ import {
   revokeAuthInvitationMutation,
   suspendAuthMemberMutation,
   updateAuthMemberGroupsMutation,
+  updateAuthMemberMutation,
 } from "@sixb/client/hooks"
 import {
   AlertDialog,
@@ -56,11 +57,14 @@ import {
   ChevronRight,
   Link2,
   Loader2,
+  Mail,
+  MailX,
   MoreHorizontal,
   PanelRight,
   Pencil,
   Plus,
   RotateCcw,
+  UserPen,
   UsersRound,
   X,
 } from "lucide-react"
@@ -92,6 +96,12 @@ import {
   GroupPicker,
   PersonAvatar,
 } from "./controls"
+import {
+  EditProfileDialog,
+  isPending,
+  MemberAttributes,
+  type UserAttribute,
+} from "./member-profile"
 import { type SettingsMessages, useSettingsMessages } from "./messages"
 import { ServiceAccountsTab } from "./service-accounts"
 
@@ -140,10 +150,12 @@ export function SettingsMembersPage() {
   const access = useSessionAccess()
   const format = useFormat()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [inviteOpen, setInviteOpen] = useState(false)
+  /** The address the invite dialog opens with, empty for someone new, or null while it is closed. */
+  const [inviteEmail, setInviteEmail] = useState<string | null>(null)
   const [createAccountOpen, setCreateAccountOpen] = useState(false)
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null)
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null)
+  const [profileMemberId, setProfileMemberId] = useState<string | null>(null)
   const [draftGroupIds, setDraftGroupIds] = useState<string[]>([])
   const [pendingAction, setPendingAction] = useState<{
     readonly type: MemberAction
@@ -184,6 +196,7 @@ export function SettingsMembersPage() {
   })
 
   const assignableGroups = optionsQuery.data?.groups
+  const attributes = optionsQuery.data?.userAttributes ?? []
   const members = membersQuery.data?.members ?? []
   const groupsById = useMemo(() => {
     // Members can hold groups the caller cannot assign; invitation options often know their labels.
@@ -203,14 +216,30 @@ export function SettingsMembersPage() {
     : inviteDisabledReason(inviteOptions, messages.invite)
 
   const inGroup = (groupIds: readonly string[]) => !groupFilter || groupIds.includes(groupFilter)
-  const visibleMembers = members.filter((member) => inGroup(member.groupIds))
-  // Someone invited is one of the people, not yet joined: they follow those who have.
-  const visibleInvitations = pendingInvitations.filter((invitation) => inGroup(invitation.groupIds))
+  const invitationOf = (member: Member) =>
+    isPending(member.user)
+      ? pendingInvitations.find((invitation) => invitation.email === member.user.email)
+      : undefined
+  // The groups they are in and, until they sign in, those their invitation will give them.
+  const groupIdsOf = (member: Member) => [
+    ...new Set([...member.groupIds, ...(invitationOf(member)?.groupIds ?? [])]),
+  ]
+  const visibleMembers = members.filter((member) => inGroup(groupIdsOf(member)))
+  // Someone who has not signed in yet is one of the people: they follow those who have. Their
+  // invitation has a row of its own only when this person may not manage them, or when it was sent
+  // before an invitation added a member.
+  const joinedMembers = visibleMembers.filter((member) => !isPending(member.user))
+  const pendingMembers = visibleMembers.filter((member) => isPending(member.user))
+  const memberEmails = new Set(members.map((member) => member.user.email))
+  const visibleInvitations = pendingInvitations.filter(
+    (invitation) => inGroup(invitation.groupIds) && !memberEmails.has(invitation.email)
+  )
 
   const findMember = (id: string | null | undefined) =>
     members.find((member) => member.user.id === id) ?? null
   const selectedMember = findMember(selectedMemberId)
   const editingMember = findMember(editingMemberId)
+  const profileMember = findMember(profileMemberId)
   const actionMember = findMember(pendingAction?.memberId)
 
   // A member who disappears after a refetch closes their sheet instead of leaving it empty.
@@ -243,6 +272,16 @@ export function SettingsMembersPage() {
     },
   })
 
+  const updateProfile = useMutation({
+    ...updateAuthMemberMutation(),
+    onSuccess: async (result) => {
+      notify.success(messages.profile.updated(displayName(result.member.user)))
+      setProfileMemberId(null)
+      // A corrected email revokes the invitation sent to the old one.
+      await Promise.all([refreshMembers(), refreshInvitations()])
+    },
+  })
+
   const suspendMember = useMutation({
     ...suspendAuthMemberMutation(),
     onSuccess: async (result) => {
@@ -264,7 +303,7 @@ export function SettingsMembersPage() {
   const createInvitation = useMutation({
     ...createAuthInvitationMutation(),
     onSuccess: async (result) => {
-      setInviteOpen(false)
+      setInviteEmail(null)
       if (result.delivery.link) {
         setRevealedLink({ ...result.delivery.link, email: result.invitation.email })
       }
@@ -273,9 +312,9 @@ export function SettingsMembersPage() {
           ? messages.invite.sent(result.invitation.email)
           : messages.invite.created(result.invitation.email)
       )
-      // The invitation leads the people, where it now lives.
+      // The person invited is now one of the people.
       if (tab !== "people") showTab("people")
-      await refreshInvitations()
+      await Promise.all([refreshMembers(), refreshInvitations()])
     },
   })
 
@@ -295,7 +334,7 @@ export function SettingsMembersPage() {
       } else {
         notify.success(messages.invitations.sentAgain(email))
       }
-      await refreshInvitations()
+      await Promise.all([refreshMembers(), refreshInvitations()])
     },
     onError: (error) => notify.error(apiErrorMessage(error, messages.invite.createFailed)),
   })
@@ -313,6 +352,16 @@ export function SettingsMembersPage() {
     onError: (error) => notify.error(apiErrorMessage(error, messages.invitations.revokeFailed)),
   })
 
+  const openInvite = (email = "") => {
+    createInvitation.reset()
+    setInviteEmail(email)
+  }
+
+  const openEditProfile = (member: Member) => {
+    updateProfile.reset()
+    setProfileMemberId(member.user.id)
+  }
+
   const openEditGroups = (member: Member) => {
     updateGroups.reset()
     setDraftGroupIds([...member.groupIds])
@@ -327,8 +376,9 @@ export function SettingsMembersPage() {
     setPendingAction(null)
   }
 
-  const noteFor = (member: Member, action: "assignGroups" | "suspend" | "reactivate") => {
+  const noteFor = (member: Member, action: keyof Member["capabilities"]) => {
     if (member.capabilities[action]) return null
+    if (action === "editProfile") return messages.notes.cannotEditProfile
     if (action === "assignGroups") return messages.notes.cannotAssign
     if (action === "reactivate") return messages.notes.cannotReactivate
     return member.user.id === currentUser?.id
@@ -344,39 +394,60 @@ export function SettingsMembersPage() {
     )
   }
 
+  const isRenewing = (invitation: Invitation) =>
+    renewInvitation.isPending && renewInvitation.variables?.body.email === invitation.email
+
+  const invitationDetail = (invitation: Invitation) =>
+    isExpired(invitation)
+      ? messages.invitations.expiredOn(format.date(invitation.expiresAt))
+      : messages.invitations.invited(format.relative(invitation.createdAt))
+
+  const renewButton = (invitation: Invitation) => (
+    <button
+      type="button"
+      disabled={isRenewing(invitation)}
+      onClick={() => renewInvite(invitation)}
+      className={rowActionClass}
+    >
+      {isRenewing(invitation) ? messages.invitations.renewing : messages.invitations.copyNewLink}
+    </button>
+  )
+
+  const invitationItems = (invitation: Invitation) => (
+    <>
+      <DropdownMenuItem disabled={isRenewing(invitation)} onSelect={() => renewInvite(invitation)}>
+        <Link2 />
+        {messages.invitations.copyNewLink}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        variant="destructive"
+        disabled={revokingInvitationId === invitation.id}
+        onSelect={() => revokeInvite(invitation.id)}
+      >
+        <MailX />
+        {messages.invitations.revoke}
+      </DropdownMenuItem>
+    </>
+  )
+
   const invitationRow = (invitation: Invitation) => {
     const pending = invitation.status === "pending"
-    const renewing =
-      renewInvitation.isPending && renewInvitation.variables?.body.email === invitation.email
     return (
       <PeopleRow
         key={invitation.id}
         invited
         muted={!pending}
-        avatar={<InviteeAvatar email={invitation.email} />}
+        avatar={<InviteeAvatar name={invitation.email} />}
         name={invitation.email}
         detail={
-          isExpired(invitation)
-            ? messages.invitations.expiredOn(format.date(invitation.expiresAt))
-            : pending
-              ? messages.invitations.invited(format.relative(invitation.createdAt))
-              : invitation.status === "accepted"
-                ? messages.invitations.status.accepted
-                : messages.invitations.status.revoked
+          pending
+            ? invitationDetail(invitation)
+            : invitation.status === "accepted"
+              ? messages.invitations.status.accepted
+              : messages.invitations.status.revoked
         }
         groups={<GroupChips groupIds={invitation.groupIds} groupsById={groupsById} />}
-        status={
-          pending ? (
-            <button
-              type="button"
-              disabled={renewing}
-              onClick={() => renewInvite(invitation)}
-              className="text-[0.8125rem] font-medium text-foreground hover:underline hover:underline-offset-4 disabled:opacity-60"
-            >
-              {renewing ? messages.invitations.renewing : messages.invitations.copyNewLink}
-            </button>
-          ) : null
-        }
+        status={pending ? renewButton(invitation) : null}
         menu={
           pending ? (
             <DropdownMenu>
@@ -392,19 +463,7 @@ export function SettingsMembersPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44">
-                <DropdownMenuItem disabled={renewing} onSelect={() => renewInvite(invitation)}>
-                  <Link2 />
-                  {messages.invitations.copyNewLink}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  disabled={revokingInvitationId === invitation.id}
-                  onSelect={() => revokeInvite(invitation.id)}
-                >
-                  <Ban />
-                  {allMessages.common.revoke}
-                </DropdownMenuItem>
+                {invitationItems(invitation)}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null
@@ -413,21 +472,79 @@ export function SettingsMembersPage() {
     )
   }
 
+  // Nothing to edit on someone who signed in to a project that declares no attribute.
+  const hasProfile = (member: Member) => isPending(member.user) || attributes.length > 0
+
+  const memberDetail = ({ user }: Member, invitation: Invitation | undefined) => {
+    if (user.displayName?.trim()) {
+      return invitation && isExpired(invitation)
+        ? `${user.email} · ${invitationDetail(invitation)}`
+        : user.email
+    }
+    if (invitation) return invitationDetail(invitation)
+
+    return user.joinedAt
+      ? messages.joined(format.date(user.joinedAt))
+      : messages.added(format.date(user.createdAt))
+  }
+
+  /** When they were last here or, for someone who has not signed in, what to do next. */
+  const memberStatus = ({ user, lastActiveAt }: Member, invitation: Invitation | undefined) => {
+    if (user.status === "suspended") {
+      return <span className="text-amber-700 dark:text-amber-400">{messages.status.suspended}</span>
+    }
+    if (invitation) return renewButton(invitation)
+    if (isPending(user) && disabledReason === null) {
+      return (
+        <button type="button" onClick={() => openInvite(user.email)} className={rowActionClass}>
+          {messages.sendInvitation}
+        </button>
+      )
+    }
+    if (lastActiveAt === undefined) {
+      return <span className="text-muted-foreground">{messages.neverSignedIn}</span>
+    }
+
+    return Date.now() - Date.parse(lastActiveAt) < ACTIVE_NOW_MS ? (
+      <span className="text-foreground/80">{messages.activeNow}</span>
+    ) : (
+      <span className="text-muted-foreground">{format.relative(lastActiveAt)}</span>
+    )
+  }
+
+  const memberInvitationItems = ({ user }: Member, invitation: Invitation | undefined) => {
+    if (invitation) return invitationItems(invitation)
+    if (!isPending(user) || disabledReason !== null) return null
+
+    return (
+      <DropdownMenuItem onSelect={() => openInvite(user.email)}>
+        <Mail />
+        {messages.sendInvitation}
+      </DropdownMenuItem>
+    )
+  }
+
   const memberRow = (member: Member) => {
     const name = displayName(member.user)
-    const active = member.user.status === "active"
+    const pending = isPending(member.user)
+    const invitation = invitationOf(member)
     const isSelf = member.user.id === currentUser?.id
     return (
       <PeopleRow
         key={member.user.id}
         onOpen={() => setSelectedMemberId(member.user.id)}
-        muted={!active}
+        invited={pending}
+        muted={member.user.status === "suspended"}
         avatar={
-          <MemberAvatar
-            name={member.user.displayName}
-            email={member.user.email}
-            avatarUrl={member.user.avatarUrl}
-          />
+          pending ? (
+            <InviteeAvatar name={name} />
+          ) : (
+            <MemberAvatar
+              name={member.user.displayName}
+              email={member.user.email}
+              avatarUrl={member.user.avatarUrl}
+            />
+          )
         }
         name={
           <>
@@ -437,35 +554,23 @@ export function SettingsMembersPage() {
             ) : null}
           </>
         }
-        detail={
-          name === member.user.email
-            ? messages.joined(format.date(member.user.createdAt))
-            : member.user.email
-        }
+        detail={memberDetail(member, invitation)}
         groups={
           <GroupChips
-            groupIds={member.groupIds}
+            groupIds={groupIdsOf(member)}
             managedGroupIds={member.managedGroupIds}
             groupsById={groupsById}
           />
         }
-        status={
-          !active ? (
-            <span className="text-amber-700 dark:text-amber-400">{messages.status.suspended}</span>
-          ) : member.lastActiveAt === undefined ? (
-            <span className="text-muted-foreground">{messages.neverSignedIn}</span>
-          ) : Date.now() - Date.parse(member.lastActiveAt) < ACTIVE_NOW_MS ? (
-            <span className="text-foreground/80">{messages.activeNow}</span>
-          ) : (
-            <span className="text-muted-foreground">{format.relative(member.lastActiveAt)}</span>
-          )
-        }
+        status={memberStatus(member, invitation)}
         menu={
           <MemberMenu
             member={member}
             name={name}
             onOpen={() => setSelectedMemberId(member.user.id)}
+            onEditProfile={hasProfile(member) ? () => openEditProfile(member) : undefined}
             onEditGroups={() => openEditGroups(member)}
+            invitationItems={memberInvitationItems(member, invitation)}
             onAction={(type) => setPendingAction({ type, memberId: member.user.id })}
           />
         }
@@ -500,7 +605,7 @@ export function SettingsMembersPage() {
         {allMessages.serviceAccounts.newAccount}
       </Button>
     ) : inviteOptions && disabledReason === null ? (
-      <Button type="button" size="sm" onClick={() => setInviteOpen(true)}>
+      <Button type="button" size="sm" onClick={() => openInvite()}>
         <Plus />
         {messages.inviteButton}
       </Button>
@@ -587,7 +692,8 @@ export function SettingsMembersPage() {
               />
             ) : (
               <>
-                {visibleMembers.map(memberRow)}
+                {joinedMembers.map(memberRow)}
+                {pendingMembers.map(memberRow)}
                 {visibleInvitations.map(invitationRow)}
               </>
             )}
@@ -614,11 +720,8 @@ export function SettingsMembersPage() {
 
       {inviteOptions ? (
         <InviteDialog
-          open={inviteOpen}
-          onOpenChange={(open) => {
-            setInviteOpen(open)
-            if (open) createInvitation.reset()
-          }}
+          initialEmail={inviteEmail}
+          onClose={() => setInviteEmail(null)}
           options={inviteOptions}
           isSubmitting={createInvitation.isPending}
           errorMessage={
@@ -630,21 +733,42 @@ export function SettingsMembersPage() {
         />
       ) : null}
 
+      <EditProfileDialog
+        member={profileMember}
+        invited={profileMember !== null && invitationOf(profileMember) !== undefined}
+        attributes={attributes}
+        isSubmitting={updateProfile.isPending}
+        errorMessage={
+          updateProfile.isError
+            ? apiErrorMessage(updateProfile.error, messages.profile.updateFailed)
+            : null
+        }
+        onClose={() => setProfileMemberId(null)}
+        onSubmit={(body) =>
+          profileMember && updateProfile.mutate({ path: { userId: profileMember.user.id }, body })
+        }
+      />
+
       <MemberSheet
         member={selectedMember}
         isSelf={selectedMember?.user.id === currentUser?.id}
+        attributes={attributes}
+        hasProfile={selectedMember !== null && hasProfile(selectedMember)}
+        groupIds={selectedMember ? groupIdsOf(selectedMember) : []}
         groupsById={groupsById}
+        profileNote={selectedMember ? noteFor(selectedMember, "editProfile") : null}
         groupsNote={selectedMember ? noteFor(selectedMember, "assignGroups") : null}
         accessNote={
           selectedMember
             ? noteFor(
                 selectedMember,
-                selectedMember.user.status === "active" ? "suspend" : "reactivate"
+                selectedMember.user.status === "suspended" ? "reactivate" : "suspend"
               )
             : null
         }
         busy={suspendMember.isPending || reactivateMember.isPending}
         onClose={() => setSelectedMemberId(null)}
+        onEditProfile={openEditProfile}
         onEditGroups={openEditGroups}
         onAction={(type, memberId) => setPendingAction({ type, memberId })}
       />
@@ -663,9 +787,11 @@ export function SettingsMembersPage() {
                     : messages.confirm.reactivateTitle(displayName(actionMember.user))}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  {pendingAction.type === "suspend"
-                    ? messages.confirm.suspendDescription
-                    : messages.confirm.reactivateDescription}
+                  {pendingAction.type === "reactivate"
+                    ? messages.confirm.reactivateDescription
+                    : isPending(actionMember.user)
+                      ? messages.confirm.suspendPendingDescription
+                      : messages.confirm.suspendDescription}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -777,6 +903,10 @@ export function SettingsMembersPage() {
 
 // Signed-in activity is recorded about once a minute, so a few minutes reads as now.
 const ACTIVE_NOW_MS = 5 * 60_000
+
+/** What to do next about someone who has not signed in, where a member's last activity shows. */
+const rowActionClass =
+  "text-[0.8125rem] font-medium text-foreground hover:underline hover:underline-offset-4 disabled:opacity-60"
 
 // Who, groups, last active, menu: shared by the rows and their skeleton.
 const peopleRowClass =
@@ -908,14 +1038,14 @@ function MemberAvatar({
   )
 }
 
-/** Someone invited, not yet a member: a dashed outline where their picture will be. */
-function InviteeAvatar({ email }: { readonly email: string }) {
+/** Someone who has not signed in yet: a dashed outline where their picture will be. */
+function InviteeAvatar({ name }: { readonly name: string }) {
   return (
     <span
       aria-hidden
       className="flex size-[34px] shrink-0 items-center justify-center rounded-[10px] border border-dashed border-foreground/25 bg-background text-sm font-semibold text-muted-foreground"
     >
-      {email.charAt(0).toUpperCase()}
+      {name.charAt(0).toUpperCase()}
     </span>
   )
 }
@@ -986,13 +1116,19 @@ function GroupRow({
 function MemberMenu({
   member,
   name,
+  invitationItems,
   onOpen,
+  onEditProfile,
   onEditGroups,
   onAction,
 }: {
   readonly member: Member
   readonly name: string
+  /** What can be done about the invitation of someone who has not signed in. */
+  readonly invitationItems: ReactNode
   readonly onOpen: () => void
+  /** Absent when their profile has nothing to edit. */
+  readonly onEditProfile?: () => void
   readonly onEditGroups: () => void
   readonly onAction: (type: MemberAction) => void
 }) {
@@ -1015,12 +1151,32 @@ function MemberMenu({
           <PanelRight />
           {messages.viewDetails}
         </DropdownMenuItem>
+        {onEditProfile ? (
+          <DropdownMenuItem disabled={!member.capabilities.editProfile} onSelect={onEditProfile}>
+            <UserPen />
+            {messages.editProfile}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem disabled={!member.capabilities.assignGroups} onSelect={onEditGroups}>
           <Pencil />
           {messages.editGroups}
         </DropdownMenuItem>
+        {invitationItems ? (
+          <>
+            <DropdownMenuSeparator />
+            {invitationItems}
+          </>
+        ) : null}
         <DropdownMenuSeparator />
-        {member.user.status === "active" ? (
+        {member.user.status === "suspended" ? (
+          <DropdownMenuItem
+            disabled={!member.capabilities.reactivate}
+            onSelect={() => onAction("reactivate")}
+          >
+            <RotateCcw />
+            {messages.reactivate}
+          </DropdownMenuItem>
+        ) : (
           <DropdownMenuItem
             variant="destructive"
             disabled={!member.capabilities.suspend}
@@ -1028,14 +1184,6 @@ function MemberMenu({
           >
             <Ban />
             {messages.suspend}
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            disabled={!member.capabilities.reactivate}
-            onSelect={() => onAction("reactivate")}
-          >
-            <RotateCcw />
-            {messages.reactivate}
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>
@@ -1050,15 +1198,16 @@ interface InviteBody {
 }
 
 function InviteDialog({
-  open,
-  onOpenChange,
+  initialEmail,
+  onClose,
   options,
   isSubmitting,
   errorMessage,
   onSubmit,
 }: {
-  readonly open: boolean
-  readonly onOpenChange: (open: boolean) => void
+  /** The address to start from, or null while the dialog is closed. */
+  readonly initialEmail: string | null
+  readonly onClose: () => void
   readonly options: InvitationOptions
   readonly isSubmitting: boolean
   readonly errorMessage: string | null
@@ -1070,13 +1219,13 @@ function InviteDialog({
   const [groupIds, setGroupIds] = useState<string[]>([])
   const [revealLink, setRevealLink] = useState(false)
 
-  // Each opening starts empty.
+  // Each opening starts afresh.
   useEffect(() => {
-    if (!open) return
-    setEmail("")
+    if (initialEmail === null) return
+    setEmail(initialEmail)
     setGroupIds([])
     setRevealLink(false)
-  }, [open])
+  }, [initialEmail])
 
   // Drop selected groups the person can no longer give, so a submit never sends a stale id.
   useEffect(() => {
@@ -1100,7 +1249,7 @@ function InviteDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={initialEmail !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent className="gap-6 sm:max-w-[30rem]">
         <form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
@@ -1157,12 +1306,7 @@ function InviteDialog({
             {errorMessage ? <FormError>{errorMessage}</FormError> : null}
           </div>
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={isSubmitting}
-            >
+            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
               {allMessages.common.cancel}
             </Button>
             <Button type="submit" disabled={!canSubmit}>
@@ -1179,21 +1323,32 @@ function InviteDialog({
 function MemberSheet({
   member,
   isSelf,
+  attributes,
+  hasProfile,
+  groupIds,
   groupsById,
+  profileNote,
   groupsNote,
   accessNote,
   busy,
   onClose,
+  onEditProfile,
   onEditGroups,
   onAction,
 }: {
   readonly member: Member | null
   readonly isSelf: boolean
+  readonly attributes: readonly UserAttribute[]
+  readonly hasProfile: boolean
+  /** With those the invitation of someone who has not signed in will give them. */
+  readonly groupIds: readonly string[]
   readonly groupsById: ReadonlyMap<string, AuthGroupOption>
+  readonly profileNote: string | null
   readonly groupsNote: string | null
   readonly accessNote: string | null
   readonly busy: boolean
   readonly onClose: () => void
+  readonly onEditProfile: (member: Member) => void
   readonly onEditGroups: (member: Member) => void
   readonly onAction: (type: MemberAction, memberId: string) => void
 }) {
@@ -1218,7 +1373,9 @@ function MemberSheet({
                     {displayName(member.user)}
                   </SheetTitle>
                   {isSelf ? <Pill>{messages.you}</Pill> : null}
-                  {member.user.status === "active" ? (
+                  {member.user.status === "pending" ? (
+                    <Pill>{messages.status.pending}</Pill>
+                  ) : member.user.status === "active" ? (
                     <Pill tone="ok">{messages.status.active}</Pill>
                   ) : (
                     <Pill tone="warn">{messages.status.suspended}</Pill>
@@ -1228,6 +1385,33 @@ function MemberSheet({
               </div>
             </div>
             <div className="flex-1 divide-y divide-border overflow-auto px-6">
+              {hasProfile ? (
+                <SheetSection
+                  title={messages.sheet.profile}
+                  description={
+                    attributes.length > 0
+                      ? messages.sheet.profileDescription
+                      : messages.profile.pendingDescription
+                  }
+                  action={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!member.capabilities.editProfile}
+                      onClick={() => onEditProfile(member)}
+                    >
+                      <Pencil />
+                      {messages.sheet.edit}
+                    </Button>
+                  }
+                  note={profileNote}
+                >
+                  {attributes.length > 0 ? (
+                    <MemberAttributes user={member.user} attributes={attributes} />
+                  ) : null}
+                </SheetSection>
+              ) : null}
               <SheetSection
                 title={messages.sheet.groups}
                 description={messages.sheet.groupsDescription}
@@ -1246,7 +1430,7 @@ function MemberSheet({
                 note={groupsNote}
               >
                 <GroupChips
-                  groupIds={member.groupIds}
+                  groupIds={groupIds}
                   managedGroupIds={member.managedGroupIds}
                   groupsById={groupsById}
                 />
@@ -1254,12 +1438,14 @@ function MemberSheet({
               <SheetSection
                 title={messages.sheet.access}
                 description={
-                  member.user.status === "active"
-                    ? messages.sheet.suspendHint
-                    : messages.sheet.reactivateHint
+                  member.user.status === "suspended"
+                    ? messages.sheet.reactivateHint
+                    : isPending(member.user)
+                      ? messages.sheet.suspendPendingHint
+                      : messages.sheet.suspendHint
                 }
                 action={
-                  member.user.status === "active" ? (
+                  member.user.status !== "suspended" ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -1289,8 +1475,12 @@ function MemberSheet({
               <SheetSection title={messages.sheet.details}>
                 <dl className="grid grid-cols-2 gap-4 text-[0.8125rem]">
                   <div>
-                    <dt className="text-muted-foreground">{messages.sheet.created}</dt>
-                    <dd className="mt-1 font-medium">{format.date(member.user.createdAt)}</dd>
+                    <dt className="text-muted-foreground">
+                      {member.user.joinedAt ? messages.sheet.created : messages.sheet.added}
+                    </dt>
+                    <dd className="mt-1 font-medium">
+                      {format.date(member.user.joinedAt ?? member.user.createdAt)}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">{messages.sheet.updated}</dt>
