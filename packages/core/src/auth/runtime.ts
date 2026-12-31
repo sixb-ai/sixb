@@ -1218,22 +1218,18 @@ export class AuthRuntime {
     const scope = this.resolveMembershipPolicyScopeForUser(caller.groupIds)
     const { limit, offset } = normalizePagination(input)
 
-    // First slice loads all users, attaches groups, then filters and paginates in
-    // memory. Adequate for expected member counts; revisit with indexed queries if
-    // projects grow large.
+    // Who the caller may see depends on everyone's groups, so all users are read, then filtered and
+    // paginated in memory. The number of queries does not depend on how many there are.
     const result = await storage.users.list({ projectId: this.projectId, order: input.order })
 
     const canChangeEmail = this.canChangeEmails(scope)
     const members: Omit<MemberSummary, "managedAttributeIds" | "lastActiveAt">[] = []
-    for (const user of result.users) {
-      const { groupIds, managedGroupIds } = memberGroups(
-        await storage.groupMemberships.listForUser({ projectId: this.projectId, userId: user.id })
-      )
+    for (const member of await this.withGroups(storage, result.users)) {
+      const { user, groupIds, managedGroupIds, placingGroupIds } = member
 
       // Visibility is scope-based: a member is listed when the caller can edit their profile,
       // assign groups or suspend over the groups that place them. This keeps out-of-scope users'
       // emails, status, and group shape hidden.
-      const placingGroupIds = await this.placingGroupIds(storage, user, groupIds)
       const canEditProfile = canPerformMembershipOperation(scope, "editProfiles", placingGroupIds)
       const canAssignGroups = canPerformMembershipOperation(scope, "assignGroups", placingGroupIds)
       const canSuspendScope = canPerformMembershipOperation(scope, "suspend", placingGroupIds)
@@ -1259,39 +1255,22 @@ export class AuthRuntime {
     }
 
     const page = paginate(members, { limit, offset })
-    // Read for the page only: each is a session and an identity lookup.
-    const now = new Date()
-    const listed = await Promise.all(
-      page.page.map(async (member) => {
-        const [lastActiveAt, managedAttributeIds] = await Promise.all([
-          this.lastActiveAt(storage, member.user.id, now),
-          this.managedAttributeIds(storage, member.user.id),
-        ])
-        return { ...member, managedAttributeIds, ...(lastActiveAt ? { lastActiveAt } : {}) }
-      })
-    )
-    return { members: listed, hasMore: page.hasMore, total: page.total }
-  }
+    // Read for the page only.
+    const userIds = page.page.map((member) => member.user.id)
+    const [lastActive, managedAttributes] = await Promise.all([
+      storage.sessions.lastActiveByUserIds({ projectId: this.projectId, userIds }),
+      this.managedAttributeIds(storage, userIds),
+    ])
+    const listed = page.page.map((member) => {
+      const lastActiveAt = lastActive.get(member.user.id)
+      return {
+        ...member,
+        managedAttributeIds: managedAttributes.get(member.user.id) ?? [],
+        ...(lastActiveAt ? { lastActiveAt } : {}),
+      }
+    })
 
-  /** A member's latest activity: their most recently used session, live or ended. */
-  private async lastActiveAt(
-    storage: AuthStorage,
-    userId: string,
-    now: Date
-  ): Promise<Date | undefined> {
-    const [live] = await storage.sessions.listActiveByUserId({
-      projectId: this.projectId,
-      userId,
-      now,
-    })
-    if (live) return live.lastSeenAt ?? live.createdAt
-    const { sessions } = await storage.sessions.listByUserId({
-      projectId: this.projectId,
-      userId,
-      limit: 1,
-    })
-    const latest = sessions[0]
-    return latest ? (latest.lastSeenAt ?? latest.createdAt) : undefined
+    return { members: listed, hasMore: page.hasMore, total: page.total }
   }
 
   /**
@@ -1355,7 +1334,7 @@ export class AuthRuntime {
     const changes = normalizeMemberChanges(this.userAttributes, input)
 
     const current = await storage.users.getById({ projectId: this.projectId, id: userId })
-    const managedIds = await this.managedAttributeIds(storage, userId)
+    const managedIds = (await this.managedAttributeIds(storage, [userId])).get(userId) ?? []
     const managedChanges = Object.entries(changes.attributes)
       .filter(([id, value]) => {
         const unchanged = userAttributeValuesEqual(current?.attributes[id], value ?? undefined)
@@ -1791,7 +1770,7 @@ export class AuthRuntime {
     const strategy = this.getStrategy()
     if (!strategy?.providerProfileFields) return []
 
-    const identities = await this.strategyIdentities(storage, strategy, userId)
+    const identities = await this.strategyIdentities(storage, strategy, [userId])
     const managed = new Set(
       identities.flatMap((identity) => strategy.providerProfileFields?.(identity) ?? [])
     )
@@ -1799,20 +1778,22 @@ export class AuthRuntime {
     return PROFILE_FIELDS.filter((field) => managed.has(field))
   }
 
-  // The ids of the attributes the active strategy's provider sets at sign-in.
+  // The ids of the attributes the active strategy's provider sets at sign-in, by user id.
   private async managedAttributeIds(
     storage: AuthStorage,
-    userId: string
-  ): Promise<readonly string[]> {
+    userIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
+    const managed = new Map<string, readonly string[]>()
     const strategy = this.getStrategy()
-    if (!strategy?.providerUserAttributes) return []
+    if (!strategy?.providerUserAttributes || this.userAttributes.list().length === 0) return managed
 
-    const identities = await this.strategyIdentities(storage, strategy, userId)
-    const managed = identities.flatMap((identity) =>
-      Object.keys(this.providerAttributes(identity.claims ?? {}))
-    )
+    for (const identity of await this.strategyIdentities(storage, strategy, userIds)) {
+      const ids = Object.keys(this.providerAttributes(identity.claims ?? {}))
+      const known = managed.get(identity.userId) ?? []
+      managed.set(identity.userId, [...new Set([...known, ...ids])])
+    }
 
-    return [...new Set(managed)]
+    return managed
   }
 
   /** What the active strategy's provider fills with these claims, held to the project's attributes. */
@@ -1829,14 +1810,14 @@ export class AuthRuntime {
     }
   }
 
-  // A person's identities with the active strategy. One from a strategy the project no longer uses
-  // manages nothing.
+  // These people's identities with the active strategy. One from a strategy the project no longer
+  // uses manages nothing.
   private async strategyIdentities(
     storage: AuthStorage,
     strategy: AuthStrategy,
-    userId: string
+    userIds: readonly string[]
   ): Promise<readonly UserIdentityRecord[]> {
-    const identities = await storage.identities.listForUser({ projectId: this.projectId, userId })
+    const identities = await storage.identities.listForUsers({ projectId: this.projectId, userIds })
     return identities.filter((identity) => identity.strategyId === strategy.id)
   }
 
@@ -1910,51 +1891,52 @@ export class AuthRuntime {
     scope: MembershipPolicyScope,
     operation: MembershipOperation,
     userId: string
-  ): Promise<{
-    readonly user: UserRecord
-    readonly groupIds: readonly string[]
-    readonly managedGroupIds: readonly string[]
-  }> {
+  ): Promise<MemberWithGroups> {
     const user = await storage.users.getById({ projectId: this.projectId, id: userId })
-    const { groupIds, managedGroupIds } = memberGroups(
-      user ? await storage.groupMemberships.listForUser({ projectId: this.projectId, userId }) : []
-    )
+    const [member] = await this.withGroups(storage, user ? [user] : [])
 
-    const manageable =
-      user !== null &&
-      canPerformMembershipOperation(
-        scope,
-        operation,
-        await this.placingGroupIds(storage, user, groupIds)
-      )
-    if (!manageable) {
+    if (!member || !canPerformMembershipOperation(scope, operation, member.placingGroupIds)) {
       throw new AuthStorageError(
         "missing_user",
         `[Sixb] User '${userId}' not found for project '${this.projectId}'.`
       )
     }
 
-    return { user, groupIds, managedGroupIds }
+    return member
   }
 
-  // The groups that decide who manages someone: those they hold and, until they join, those their
-  // latest invitation names. Expired or revoked, it still says whose they are.
-  private async placingGroupIds(
+  // These people with their groups, in their order. `placingGroupIds` decide who manages someone:
+  // the groups they hold and, until they join, those their latest invitation names. Expired or
+  // revoked, it still says whose they are.
+  private async withGroups(
     storage: AuthStorage,
-    user: UserRecord,
-    heldGroupIds: readonly string[]
-  ): Promise<readonly string[]> {
-    if (user.joinedAt) return heldGroupIds
+    users: readonly UserRecord[]
+  ): Promise<readonly MemberWithGroups[]> {
+    const { projectId } = this
+    const [memberships, invitations] = await Promise.all([
+      storage.groupMemberships.listForUsers({ projectId, userIds: users.map((user) => user.id) }),
+      storage.invitations.listLatestByEmails({
+        projectId,
+        emails: users.filter((user) => !user.joinedAt).map((user) => user.email),
+      }),
+    ])
 
-    const {
-      invitations: [invitation],
-    } = await storage.invitations.list({
-      projectId: this.projectId,
-      email: user.email,
-      order: "desc",
-      limit: 1,
+    const membershipsByUser = new Map<string, GroupMembershipRecord[]>()
+    for (const membership of memberships) {
+      const held = membershipsByUser.get(membership.userId)
+      if (held) held.push(membership)
+      else membershipsByUser.set(membership.userId, [membership])
+    }
+    const invitedGroupIds = new Map(
+      invitations.map((invitation) => [invitation.email, invitation.groupIds])
+    )
+
+    return users.map((user) => {
+      const { groupIds, managedGroupIds } = memberGroups(membershipsByUser.get(user.id) ?? [])
+      const invited = user.joinedAt ? undefined : invitedGroupIds.get(user.email)
+      const placingGroupIds = invited ? [...new Set([...groupIds, ...invited])] : groupIds
+      return { user, groupIds, managedGroupIds, placingGroupIds }
     })
-    return invitation ? [...new Set([...heldGroupIds, ...invitation.groupIds])] : heldGroupIds
   }
 
   private resolveMemberGroupIds(input: readonly string[]): readonly string[] {
@@ -2290,6 +2272,14 @@ export class AuthRuntime {
 
 function newUserId(): string {
   return `usr_${randomUUID()}`
+}
+
+interface MemberWithGroups {
+  readonly user: UserRecord
+  readonly groupIds: readonly string[]
+  readonly managedGroupIds: readonly string[]
+  /** The groups that decide who manages them. */
+  readonly placingGroupIds: readonly string[]
 }
 
 function memberGroups(memberships: readonly GroupMembershipRecord[]): {

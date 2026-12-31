@@ -414,7 +414,7 @@ describe("oidc auth strategy", () => {
     ).rejects.toMatchObject({ reason: "no_trusted_address" })
 
     await expect(
-      authStorage.identities.listForUser({ projectId, userId: "usr_ava" })
+      authStorage.identities.listForUsers({ projectId, userIds: ["usr_ava"] })
     ).resolves.toEqual([])
     const attempt = await authStorage.oidcAuthorizationAttempts.getById({
       projectId,

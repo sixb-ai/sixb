@@ -49,13 +49,15 @@ export class InMemoryAuthUserIdentityStore implements AuthUserIdentityStore {
     return cloneOptionalRecord(record)
   }
 
-  async listForUser(params: {
+  async listForUsers(params: {
     readonly projectId: string
-    readonly userId: string
+    readonly userIds: readonly string[]
   }): Promise<readonly UserIdentityRecord[]> {
+    const userIds = new Set(params.userIds)
+
     return [...this.state.identities.values()]
       .filter((identity) => identity.projectId === params.projectId)
-      .filter((identity) => identity.userId === params.userId)
+      .filter((identity) => userIds.has(identity.userId))
       .sort((a, b) => {
         const delta = a.createdAt.getTime() - b.createdAt.getTime()
         if (delta !== 0) return delta

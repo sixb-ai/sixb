@@ -1303,6 +1303,94 @@ export function runAuthStorageContractSuite<TStorage extends AuthStorage>(
       })
     })
 
+    test("reads what a list of members shows in one call each", async () => {
+      await withStorage(async (storage) => {
+        const userIds = ["usr_1", "usr_2", "usr_3", "usr_missing"]
+        for (const id of userIds.slice(0, 3))
+          await createUser(storage, { id, email: `${id}@acme.com` })
+        await createUser(storage, { projectId: "other", email: "usr_1@acme.com" })
+
+        const join = (userId: string, groupId: string, project = projectId) =>
+          storage.groupMemberships.upsert({ projectId: project, userId, groupId, source: "manual" })
+        await join("usr_2", "sales")
+        await join("usr_1", "sales")
+        await join("usr_1", "legal")
+        await join("usr_1", "finance", "other")
+        const memberships = await storage.groupMemberships.listForUsers({ projectId, userIds })
+        expect(memberships.map(({ userId, groupId }) => [userId, groupId])).toEqual([
+          ["usr_1", "legal"],
+          ["usr_1", "sales"],
+          ["usr_2", "sales"],
+        ])
+
+        for (const [subject, userId] of [
+          ["okta_1", "usr_1"],
+          ["okta_2", "usr_2"],
+          ["okta_3", "usr_3"],
+        ] as const) {
+          await storage.identities.upsert({ projectId, strategyId: "okta", subject, userId })
+        }
+        const identities = await storage.identities.listForUsers({
+          projectId,
+          userIds: ["usr_1", "usr_3"],
+        })
+        expect(identities.map(({ subject }) => subject).sort()).toEqual(["okta_1", "okta_3"])
+
+        // The session used last counts, though a newer one was never used again and it has ended.
+        const createSession = (id: string, userId: string, createdAt: string) =>
+          storage.sessions.create({
+            id,
+            projectId,
+            userId,
+            strategyId: "okta",
+            tokenHash: id,
+            createdAt: at(createdAt),
+            expiresAt: at("2026-06-14T10:00:00.000Z"),
+          })
+        await createSession("ses_used", "usr_1", "2026-05-14T10:00:00.000Z")
+        await createSession("ses_newer", "usr_1", "2026-05-15T10:00:00.000Z")
+        await createSession("ses_other", "usr_2", "2026-05-13T10:00:00.000Z")
+        const lastSeenAt = at("2026-05-16T10:00:00.000Z")
+        await storage.sessions.touch({ projectId, id: "ses_used", lastSeenAt })
+        await storage.sessions.revoke({ projectId, id: "ses_used", revokedAt: lastSeenAt })
+        const lastActive = await storage.sessions.lastActiveByUserIds({ projectId, userIds })
+        expect([...lastActive].sort()).toEqual([
+          ["usr_1", lastSeenAt],
+          ["usr_2", at("2026-05-13T10:00:00.000Z")],
+        ])
+
+        const invite = (id: string, email: string, createdAt: string, groupIds: string[]) =>
+          storage.invitations.createOrUpdateActive({
+            id,
+            projectId,
+            email,
+            groupIds,
+            createdAt: at(createdAt),
+            expiresAt: at("2099-01-01T00:00:00.000Z"),
+          })
+        await invite("inv_old", "ava@acme.com", "2026-05-14T10:00:00.000Z", ["sales"])
+        await storage.invitations.revoke({ projectId, id: "inv_old", revokedAt: lastSeenAt })
+        await invite("inv_new", "ava@acme.com", "2026-05-15T10:00:00.000Z", ["legal", "finance"])
+        await storage.invitations.revoke({ projectId, id: "inv_new", revokedAt: lastSeenAt })
+        await invite("inv_ben", "ben@acme.com", "2026-05-14T10:00:00.000Z", ["sales"])
+        await invite("inv_zoe", "zoe@acme.com", "2026-05-14T10:00:00.000Z", ["sales"])
+        const latest = await storage.invitations.listLatestByEmails({
+          projectId,
+          emails: ["Ava@acme.com", "ben@acme.com", "nobody@acme.com"],
+        })
+        expect(latest.map(({ id, groupIds }) => [id, groupIds]).sort()).toEqual([
+          ["inv_ben", ["sales"]],
+          ["inv_new", ["legal", "finance"]],
+        ])
+
+        const nobody = { projectId, userIds: [] }
+        expect(await storage.groupMemberships.listForUsers(nobody)).toEqual([])
+        expect(await storage.identities.listForUsers(nobody)).toEqual([])
+        expect((await storage.sessions.lastActiveByUserIds(nobody)).size).toBe(0)
+        expect(await storage.invitations.listLatestByEmails({ projectId, emails: [] })).toEqual([])
+      })
+    })
+
     test("removes group memberships and is idempotent for missing rows and users", async () => {
       await withStorage(async (storage) => {
         await createUser(storage)

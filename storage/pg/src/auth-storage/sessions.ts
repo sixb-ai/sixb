@@ -13,7 +13,7 @@ import {
   type PgStoreClient,
   runPgTransaction,
 } from "../transactions"
-import type { PgAuthSessionRow } from "./rows"
+import type { PgAuthSessionRow, PgDate } from "./rows"
 import { rowToSessionRecord } from "./rows"
 import {
   createSession,
@@ -74,6 +74,23 @@ export class PgAuthSessionStore implements AuthSessionStore {
       sessions: rows.slice(0, params.limit).map(rowToSessionRecord),
       hasMore: rows.length > params.limit,
     }
+  }
+
+  async lastActiveByUserIds(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<ReadonlyMap<string, Date>> {
+    if (params.userIds.length === 0) return new Map()
+
+    const rows = await this.sql<{ readonly user_id: string; readonly last_active_at: PgDate }[]>`
+      SELECT user_id, MAX(COALESCE(last_seen_at, created_at)) AS last_active_at
+      FROM auth_sessions
+      WHERE project_id = ${params.projectId}
+        AND user_id = ANY(${[...params.userIds]}::text[])
+      GROUP BY user_id
+    `
+
+    return new Map(rows.map((row) => [row.user_id, new Date(row.last_active_at)]))
   }
 
   async findValidByTokenHash(params: {

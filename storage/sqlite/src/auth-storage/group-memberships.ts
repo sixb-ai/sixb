@@ -31,6 +31,25 @@ export class SqliteAuthGroupMembershipStore implements AuthGroupMembershipStore 
     return listMembershipsForUser(this.db, params)
   }
 
+  async listForUsers(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<readonly GroupMembershipRecord[]> {
+    const rows = this.db
+      .query(
+        `
+        SELECT *
+        FROM auth_group_memberships
+        WHERE project_id = ?
+          AND user_id IN (SELECT value FROM json_each(?))
+        ORDER BY user_id ASC, group_id ASC
+      `
+      )
+      .all(params.projectId, JSON.stringify(params.userIds)) as SqliteAuthGroupMembershipRow[]
+
+    return rows.map(rowToGroupMembershipRecord)
+  }
+
   async listForGroup(params: {
     readonly projectId: string
     readonly groupId: string

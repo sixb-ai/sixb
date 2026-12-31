@@ -616,9 +616,10 @@ export interface AuthUserIdentityStore {
     readonly strategyId: string
     readonly subject: string
   }): Promise<UserIdentityRecord | null>
-  listForUser(params: {
+  /** Every identity of these users, oldest first. */
+  listForUsers(params: {
     readonly projectId: string
-    readonly userId: string
+    readonly userIds: readonly string[]
   }): Promise<readonly UserIdentityRecord[]>
   /** Every identity one strategy linked, in subject order. */
   listForStrategy(params: {
@@ -670,6 +671,14 @@ export interface AuthSessionStore {
   }): Promise<readonly SessionRecord[]>
   /** Every session of a user, revoked and expired ones too, newest first: a sign-in history. */
   listByUserId(params: ListAuthSessionsInput): Promise<ListAuthSessionsResult>
+  /**
+   * When each of these users was last active, by user id: the latest use of any of their sessions,
+   * live or ended. Someone who never had one is absent.
+   */
+  lastActiveByUserIds(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<ReadonlyMap<string, Date>>
   /** A live browser (cookie) session whose secret hashes to `tokenHash`. */
   findValidByTokenHash(params: {
     readonly projectId: string
@@ -766,6 +775,11 @@ export interface AuthInvitationStore {
     readonly now: Date
   }): Promise<InvitationRecord | null>
   list(input: ListAuthInvitationsInput): Promise<ListAuthInvitationsResult>
+  /** The newest invitation of each of these addresses, whatever its status, in any order. */
+  listLatestByEmails(params: {
+    readonly projectId: string
+    readonly emails: readonly string[]
+  }): Promise<readonly InvitationRecord[]>
   accept(params: {
     readonly projectId: string
     readonly id: string
@@ -802,6 +816,11 @@ export interface AuthGroupMembershipStore {
   listForUser(params: {
     readonly projectId: string
     readonly userId: string
+  }): Promise<readonly GroupMembershipRecord[]>
+  /** The memberships of all these users, by user, then by group. */
+  listForUsers(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
   }): Promise<readonly GroupMembershipRecord[]>
   listForGroup(params: {
     readonly projectId: string

@@ -87,6 +87,28 @@ export class SqliteAuthSessionStore implements AuthSessionStore {
     }
   }
 
+  async lastActiveByUserIds(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<ReadonlyMap<string, Date>> {
+    const rows = this.db
+      .query(
+        `
+        SELECT user_id, MAX(COALESCE(last_seen_at, created_at)) AS last_active_at
+        FROM auth_sessions
+        WHERE project_id = ?
+          AND user_id IN (SELECT value FROM json_each(?))
+        GROUP BY user_id
+      `
+      )
+      .all(params.projectId, JSON.stringify(params.userIds)) as {
+      readonly user_id: string
+      readonly last_active_at: string
+    }[]
+
+    return new Map(rows.map((row) => [row.user_id, new Date(row.last_active_at)]))
+  }
+
   async findValidByTokenHash(params: {
     readonly projectId: string
     readonly id: string
