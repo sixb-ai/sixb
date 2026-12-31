@@ -96,7 +96,6 @@ export function LogList({
     if (scrollTop < MORE_WITHIN) store.loadNewer()
   }, [store, hasNewer, onView, groups, loaded, loadsAlone])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the rows change.
   useLayoutEffect(() => {
     const scroller = scrollerRef.current
     const list = listRef.current
@@ -113,6 +112,7 @@ export function LogList({
       if (row) scroller.scrollTop = row.offsetTop - top
     }
     settle()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- it runs when the rows change.
   }, [groups, window.target, settle])
 
   // An address, or a line of the panel, can open a line that is off screen or not loaded.
