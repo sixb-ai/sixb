@@ -90,7 +90,7 @@ sixb artifacts publish work/q3-review
 - Both print JSON: the artifact's id, version and revision, and a publish's `warnings`, each with
   what to fix.
 - The folder remembers its artifact in `.sixb-artifact.json`, so publishing it again updates that
-  artifact. Delete that file to publish the folder as a new one.
+  artifact. Delete that file to publish the folder, or a copy of it, as a new one.
 - Files and folders whose names start with a dot are not published.
 - When someone else changed the artifact since, your changes to a document, a canvas or a video are
   merged with theirs, and the folder gets the result. Any other kind is refused: pull the artifact

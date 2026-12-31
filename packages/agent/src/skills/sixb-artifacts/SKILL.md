@@ -63,7 +63,8 @@ go beside each picture.
 ## Revise
 
 The folder remembers its artifact: edit its files and publish it again, without a kind or an id.
-Pass `--kind` again only for a different deliverable, from another folder.
+Pass `--kind` again only for a different deliverable, from another folder. To start one from a copy
+of this folder, delete the copy's `.sixb-artifact.json` first: it still names this artifact.
 
 ```bash
 sixb artifacts publish work/q3-review

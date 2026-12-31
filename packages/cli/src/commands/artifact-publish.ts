@@ -363,6 +363,15 @@ async function publishTarget(
   if (kind && kind !== artifact.kind) {
     fail(`Artifact '${id}' is a ${artifact.kind}, and an update keeps its kind.`)
   }
+  // Said of a new artifact, in a folder copied from another's: it would replace that one.
+  if (held && kind && title && title !== artifact.title) {
+    fail(
+      `This folder holds artifact '${id}', titled '${artifact.title}': publishing it as '${title}' would replace it.`,
+      "invalid_arguments",
+      `To update or rename that artifact, leave out --kind. To publish the folder as a new one, delete its ${ARTIFACT_FOLDER_FILE} first.`
+    )
+  }
+
   return { artifact, title: title || artifact.title, baseRevision, held: held?.files ?? [] }
 }
 
