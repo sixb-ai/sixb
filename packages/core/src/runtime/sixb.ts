@@ -222,6 +222,7 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
       pipelines,
       projections,
       syncs,
+      syncConnections,
       workflows,
       webhooks: () =>
         dependencies.definitions.connectors.list().flatMap((connector) =>

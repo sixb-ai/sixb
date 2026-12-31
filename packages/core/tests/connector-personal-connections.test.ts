@@ -17,6 +17,7 @@ import { ConnectorService } from "../src/connectors/service"
 import type { AuthorizablePrincipal, TrustedPrimitiveRef } from "../src/execution"
 import { bindDurablePrimitiveExecution } from "../src/execution/primitive"
 import {
+  claimTestRun,
   createTestActionExecution,
   createTestAutomaticWorkflowExecution,
   createTestSixb,
@@ -857,6 +858,48 @@ describe("sync runs people request", () => {
       connection: expect.objectContaining({ id: connectionOf("user-b") }),
       latestRuns: [],
     })
+  })
+
+  // Removal proof: leave `accountsRead` out of `runs.day`. Ada's account, which nobody can mend once
+  // it is gone, keeps the sync failing for the rest of the day.
+  test("a sync fails for the accounts it still reads, not one that was disconnected", async () => {
+    const { inbox, sixbAs, connectionOf, storage } = await syncHost()
+    const { syncs, runs } = sixbAs("user-a", managers)
+    for (const id of ["user-a", "user-b"] as const) {
+      await syncs.request({ syncId: inbox.id, connectionId: connectionOf(id), runId: id })
+      const { execution } = await claimTestRun(storage.syncRuns, { projectId, id })
+      await storage.syncRuns.finish({
+        projectId,
+        id,
+        executionToken: execution.token,
+        status: "failed",
+        rowsRead: 0,
+        error: {
+          code: "sync.execution_failed",
+          message: "Sync execution failed.",
+          retryable: false,
+          at: new Date().toISOString(),
+        },
+      })
+    }
+    const today = async () => (await runs.day("sync")).definitions[0]
+    expect((await today())?.failing).toMatchObject({ inARow: 1 })
+
+    await storage.connectorConnections.disconnectConnection({
+      projectId,
+      connectorId,
+      connectionId: connectionOf("user-a"),
+    })
+    expect((await today())?.failing).toMatchObject({ runId: "user-b" })
+    await storage.auth.suspendUserAndRevokeSessions({
+      projectId,
+      userId: "user-b",
+      suspendedAt: new Date(),
+    })
+
+    // Its history still counts them.
+    expect(await today()).toMatchObject({ total: 2, failed: 2 })
+    expect(await today()).not.toHaveProperty("failing")
   })
 
   // Removal proof: return true from `seesConnection`; Ada reads Ben's sync status.

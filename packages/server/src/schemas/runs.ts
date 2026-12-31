@@ -33,7 +33,7 @@ export const ActiveRunsResponseSchema = z.object({
     .describe("Running first, then queued, then waiting, each the newest first."),
   total: z
     .number()
-    .describe("How many there are, those past the first hundred of a kind included."),
+    .describe("How many there are, those past the first hundred of a kind and a status included."),
 })
 
 export const RunDayQuerySchema = z.object({ kind: RunKindSchema })
