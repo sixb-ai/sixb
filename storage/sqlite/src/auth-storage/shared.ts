@@ -186,23 +186,30 @@ export function requireSessionById(
   return session
 }
 
-export function getInvitationGroupIds(
+/** The invitations of these rows, in their order. Their groups are read in one query. */
+export function invitationRowsToRecords(
   db: Database,
-  params: { readonly projectId: string; readonly invitationId: string }
-): readonly string[] {
-  const rows = db
+  projectId: string,
+  rows: readonly SqliteAuthInvitationRow[]
+): readonly InvitationRecord[] {
+  const groups = db
     .query(
       `
-      SELECT group_id
+      SELECT invitation_id, group_id
       FROM auth_invitation_groups
       WHERE project_id = ?
-        AND invitation_id = ?
-      ORDER BY position ASC, group_id ASC
+        AND invitation_id IN (SELECT value FROM json_each(?))
+      ORDER BY invitation_id ASC, position ASC, group_id ASC
     `
     )
-    .all(params.projectId, params.invitationId) as Array<{ readonly group_id: string }>
+    .all(projectId, JSON.stringify(rows.map((row) => row.id))) as {
+    readonly invitation_id: string
+    readonly group_id: string
+  }[]
+  const groupIds = new Map<string, string[]>(rows.map((row) => [row.id, []]))
+  for (const group of groups) groupIds.get(group.invitation_id)?.push(group.group_id)
 
-  return rows.map((row) => row.group_id)
+  return rows.map((row) => rowToInvitationRecord(row, groupIds.get(row.id) ?? []))
 }
 
 export function getInvitationById(
@@ -704,11 +711,6 @@ export function mapUniqueConstraintError(
 }
 
 function invitationRowToRecord(db: Database, row: SqliteAuthInvitationRow): InvitationRecord {
-  return rowToInvitationRecord(
-    row,
-    getInvitationGroupIds(db, {
-      projectId: row.project_id,
-      invitationId: row.id,
-    })
-  )
+  const [invitation] = invitationRowsToRecords(db, row.project_id, [row])
+  return invitation
 }

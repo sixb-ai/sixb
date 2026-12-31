@@ -68,15 +68,17 @@ export class PgAuthUserIdentityStore implements AuthUserIdentityStore {
     return row ? rowToIdentityRecord(row) : null
   }
 
-  async listForUser(params: {
+  async listForUsers(params: {
     readonly projectId: string
-    readonly userId: string
+    readonly userIds: readonly string[]
   }): Promise<readonly UserIdentityRecord[]> {
+    if (params.userIds.length === 0) return []
+
     const rows = await this.sql<PgAuthUserIdentityRow[]>`
       SELECT *
       FROM auth_user_identities
       WHERE project_id = ${params.projectId}
-        AND user_id = ${params.userId}
+        AND user_id = ANY(${[...params.userIds]}::text[])
       ORDER BY created_at ASC, strategy_id ASC, subject ASC
     `
 

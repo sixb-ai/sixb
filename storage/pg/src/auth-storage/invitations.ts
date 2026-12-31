@@ -14,16 +14,15 @@ import {
   runPgTransaction,
 } from "../transactions"
 import type { PgAuthInvitationRow } from "./rows"
-import { rowToInvitationRecord } from "./rows"
 import {
   appendPagination,
   assertNonEmpty,
   dateOrNow,
   getActiveInvitationByEmail,
   getInvitationById,
-  getInvitationGroupIds,
   hasEmptyFilter,
   invitationCreatorColumns,
+  invitationRowsToRecords,
   mapUniqueConstraintError,
   normalizeEmail,
   normalizeGroupIds,
@@ -202,17 +201,7 @@ export class PgAuthInvitationStore implements AuthInvitationStore {
       input
     )
     const rows = await this.sql.unsafe<PgAuthInvitationRow[]>(query, queryParams)
-    const invitations = await Promise.all(
-      rows.map(async (row) =>
-        rowToInvitationRecord(
-          row,
-          await getInvitationGroupIds(this.sql, {
-            projectId: row.project_id,
-            invitationId: row.id,
-          })
-        )
-      )
-    )
+    const invitations = await invitationRowsToRecords(this.sql, input.projectId, rows)
     const total = Number(totalRow?.count ?? 0)
 
     return {
@@ -220,6 +209,23 @@ export class PgAuthInvitationStore implements AuthInvitationStore {
       hasMore: (input.offset ?? 0) + rows.length < total,
       total,
     }
+  }
+
+  async listLatestByEmails(params: {
+    readonly projectId: string
+    readonly emails: readonly string[]
+  }): Promise<readonly InvitationRecord[]> {
+    if (params.emails.length === 0) return []
+
+    const rows = await this.sql<PgAuthInvitationRow[]>`
+      SELECT DISTINCT ON (email) *
+      FROM auth_invitations
+      WHERE project_id = ${params.projectId}
+        AND email = ANY(${params.emails.map(normalizeEmail)}::text[])
+      ORDER BY email, created_at DESC, id DESC
+    `
+
+    return invitationRowsToRecords(this.sql, params.projectId, rows)
   }
 
   async accept(params: {

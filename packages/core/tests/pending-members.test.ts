@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   type AuthorizationContext,
   AuthorizationError,
@@ -497,6 +497,50 @@ describe("members administration", () => {
     await expect(
       host.auth.updateMember(admin, { userId: hidden.id, displayName: "Lea" })
     ).rejects.toMatchObject({ code: "missing_user" })
+  })
+
+  // Removal proof: read a member's groups, invitation, sessions or identities inside a loop of
+  // `listMembers`.
+  test("listing members takes as many reads for two people as for twenty", async () => {
+    const { deps, host, sixb, signIn } = createProject()
+    const admin = await administrator(deps)
+    const { users, groupMemberships, invitations, identities, sessions } = deps.storage.auth
+
+    const invite = async (name: string) => {
+      const email = `${name}@acme.com`
+      await host.auth.invite(admin, { email, groups: [finance] }, destination)
+      return email
+    }
+    const reads = async () => {
+      let count = 0
+      const spies = [users, groupMemberships, invitations, identities, sessions].flatMap((store) =>
+        Object.getOwnPropertyNames(Object.getPrototypeOf(store))
+          .filter((method) => method !== "constructor")
+          .map((method) => {
+            const read = Reflect.get(store, method)
+            return spyOn(store, method as never).mockImplementation(((...args: unknown[]) => {
+              count += 1
+              return Reflect.apply(read, store, args)
+            }) as never)
+          })
+      )
+      const { total } = await host.auth.listMembers(admin)
+      for (const spy of spies) spy.mockRestore()
+      return { count, total }
+    }
+
+    await invite("ava")
+    await signIn(await invite("ben"))
+    const few = await reads()
+
+    for (let index = 0; index < 9; index++) {
+      await invite(`pending-${index}`)
+      await signIn(await invite(`joined-${index}`))
+    }
+    await sixb.users.add({ email: "added@acme.com" })
+
+    expect(few).toEqual({ count: 5, total: 2 })
+    expect(await reads()).toEqual({ count: 5, total: 21 })
   })
 
   test("editProfiles lets an administrator edit a member, and the event says who did", async () => {

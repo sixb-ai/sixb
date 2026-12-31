@@ -18,7 +18,7 @@ import type {
   UserSuspensionSource,
 } from "@sixb/core/storage"
 
-type PgDate = Date | string
+export type PgDate = Date | string
 
 export interface PgAuthUserRow {
   readonly project_id: string

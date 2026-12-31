@@ -9,15 +9,14 @@ import type {
 import { AuthStorageError } from "@sixb/core/storage"
 import { runImmediateTransaction } from "../transactions"
 import type { SqliteAuthInvitationRow } from "./rows"
-import { rowToInvitationRecord } from "./rows"
 import {
   appendPagination,
   assertNonEmpty,
   dateOrNow,
   getActiveInvitationByEmail,
   getInvitationById,
-  getInvitationGroupIds,
   hasEmptyFilter,
+  invitationRowsToRecords,
   mapUniqueConstraintError,
   normalizeEmail,
   normalizeGroupIds,
@@ -192,18 +191,37 @@ export class SqliteAuthInvitationStore implements AuthInvitationStore {
     const rows = this.db.query(query).all(...queryArgs) as SqliteAuthInvitationRow[]
 
     return {
-      invitations: rows.map((row) =>
-        rowToInvitationRecord(
-          row,
-          getInvitationGroupIds(this.db, {
-            projectId: row.project_id,
-            invitationId: row.id,
-          })
-        )
-      ),
+      invitations: invitationRowsToRecords(this.db, input.projectId, rows),
       hasMore: (input.offset ?? 0) + rows.length < totalRow.count,
       total: totalRow.count,
     }
+  }
+
+  async listLatestByEmails(params: {
+    readonly projectId: string
+    readonly emails: readonly string[]
+  }): Promise<readonly InvitationRecord[]> {
+    const rows = this.db
+      .query(
+        `
+        SELECT *
+        FROM (
+          SELECT *, ROW_NUMBER() OVER (
+            PARTITION BY email ORDER BY created_at DESC, id DESC
+          ) AS newest
+          FROM auth_invitations
+          WHERE project_id = ?
+            AND email IN (SELECT value FROM json_each(?))
+        )
+        WHERE newest = 1
+      `
+      )
+      .all(
+        params.projectId,
+        JSON.stringify(params.emails.map(normalizeEmail))
+      ) as SqliteAuthInvitationRow[]
+
+    return invitationRowsToRecords(this.db, params.projectId, rows)
   }
 
   async accept(params: {
