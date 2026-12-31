@@ -287,9 +287,11 @@ export type {
   TimeseriesStorage,
 } from "./timeseries/types"
 export type {
+  FailLostWebhookRunInput,
   FinishWebhookRunInput,
   FinishWebhookRunStatus,
   GetWebhookRunByDeliveryInput,
+  ListLostWebhookRunsInput,
   ListWebhookRunsInput,
   ListWebhookRunsResult,
   RenewWebhookRunInput,

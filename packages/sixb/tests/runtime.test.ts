@@ -14,6 +14,7 @@ import {
   defineProjection,
   defineSchedule,
   defineSync,
+  defineWebhook,
   defineWorkflow,
   defineWorkflowStep,
   type DomainEventLog,
@@ -31,7 +32,7 @@ import {
 import { reportEventDeliveryFailure } from "@sixb/core/internal/error-reporting"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import type { LakeMaintenance, LakeRetentionOptions } from "@sixb/core/lake-storage"
-import { createTestSixb } from "@sixb/core/testing"
+import { createTestSixb, startTestWebhookRun } from "@sixb/core/testing"
 import { createTestingScope } from "../../core/src/execution/scopes"
 import {
   migrateRuntimeStorage,
@@ -990,6 +991,56 @@ describe("split production runtime roles", () => {
         (beats) => beats.length === 1
       )
       expect(beat).toMatchObject({ owner: "orchestrator" })
+    } finally {
+      await runtime.stop()
+    }
+  })
+
+  // Reproduce: drop the connectors from `hasRecoverableRuns`; nothing looks at the run.
+  test("ends the webhook deliveries of a stopped server, in a project with only webhooks", async () => {
+    const storage = new InMemoryStorage()
+    const projectId = "cli-orchestrator-lost-webhooks"
+    const sixb = new SixbHost({
+      id: projectId,
+      ontology: [Transaction],
+      broker: new InMemoryBroker(),
+      storage,
+      lakeStorage: createLakeStorage(),
+      blobStorage: new InMemoryBlobStorage(),
+      connectors: [
+        defineConnector("github", {
+          type: "test",
+          connect: () => ({}),
+          webhooks: [
+            defineWebhook("events")
+              .post()
+              .json()
+              .verify(() => {})
+              .handle(() => {}),
+          ],
+        }),
+      ],
+    })
+    await startTestWebhookRun(storage, {
+      id: "dead",
+      projectId,
+      connectorId: "github",
+      webhookId: "events",
+      method: "POST",
+      route: "/api/webhooks/github/events",
+      requestBodyBytes: 12,
+      requestBodySha256: "0".repeat(64),
+      startedAt: new Date("2026-06-01T12:00:00.000Z"),
+      execution: { token: "first", leaseExpiresAt: new Date("2026-06-01T12:01:00.000Z") },
+    })
+
+    const runtime = await startOrchestratorRuntime(sixb)
+    try {
+      const run = await waitFor(
+        () => storage.webhookRuns.getById({ projectId, id: "dead" }),
+        (value) => value?.status !== "running"
+      )
+      expect(run).toMatchObject({ status: "failed" })
     } finally {
       await runtime.stop()
     }

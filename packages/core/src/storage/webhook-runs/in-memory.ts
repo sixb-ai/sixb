@@ -14,7 +14,9 @@ import {
 import { WebhookRunError } from "./errors"
 import { assertWebhookRunExecution } from "./provider"
 import type {
+  FailLostWebhookRunInput,
   FinishWebhookRunInput,
+  ListLostWebhookRunsInput,
   ListWebhookRunsInput,
   ListWebhookRunSpansInput,
   ListWebhookRunsResult,
@@ -24,7 +26,7 @@ import type {
   WebhookRunRecord,
   WebhookRunStorage,
 } from "./types"
-import { canRetryWebhookRun, WEBHOOK_RUN_FAILURE_CODES } from "./types"
+import { canRetryWebhookRun, isLostWebhookRun, WEBHOOK_RUN_FAILURE_CODES } from "./types"
 
 export class InMemoryWebhookRunStorage implements WebhookRunStorage {
   private readonly runs = new Map<string, WebhookRunRecord>()
@@ -134,6 +136,30 @@ export class InMemoryWebhookRunStorage implements WebhookRunStorage {
     }
 
     this.runs.set(storageKey(input.projectId, input.id), cloneRecord(next))
+    return cloneRecord(next)
+  }
+
+  async listLost(input: ListLostWebhookRunsInput): Promise<readonly WebhookRunRecord[]> {
+    return [...this.runs.values()]
+      .filter((run) => run.projectId === input.projectId && isLostWebhookRun(run, input.lapsedBy))
+      .sort((left, right) => compareStartedAt(left, right, "asc"))
+      .slice(0, input.limit)
+      .map(cloneRecord)
+  }
+
+  async failLost(input: FailLostWebhookRunInput): Promise<WebhookRunRecord | null> {
+    const key = storageKey(input.projectId, input.id)
+    const existing = this.runs.get(key)
+    if (!existing || !isLostWebhookRun(existing, input.lapsedBy)) return null
+
+    const next: WebhookRunRecord = {
+      ...existing,
+      status: "failed",
+      execution: undefined,
+      finishedAt: new Date(input.finishedAt),
+      error: parseSixbFailure(input.error, WEBHOOK_RUN_FAILURE_CODES),
+    }
+    this.runs.set(key, cloneRecord(next))
     return cloneRecord(next)
   }
 

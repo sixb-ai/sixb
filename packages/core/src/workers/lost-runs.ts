@@ -13,6 +13,7 @@ import {
   STALE_RUN_AFTER_MS,
 } from "../storage/run-claim"
 import { syncRunFinishedEvent } from "../syncs/run-events"
+import { endLostWebhookRuns } from "../webhooks/lost-runs"
 import {
   cancelWorkflowChildren,
   cancelWorkflowRunWithWaits,
@@ -39,7 +40,10 @@ function orphanedCause(run: LostRunCandidate): Error {
 
 export interface EndLostRunsInput {
   readonly projectId: string
-  readonly storage: Pick<Storage, "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction">
+  readonly storage: Pick<
+    Storage,
+    "syncRuns" | "pipelineRuns" | "workflowRuns" | "webhookRuns" | "transaction"
+  >
   /** Tells the workflow agent steps a cancel ends to stop, as a cancel from the API does. */
   readonly broker?: Broker
   readonly now: Date
@@ -55,7 +59,7 @@ export interface EndLostRunsInput {
 }
 
 interface EndLostRunsResult {
-  /** Runs that ended `cancelled`. */
+  /** Runs that ended: `cancelled`, or `failed` for a webhook's. */
   readonly ended: number
 }
 
@@ -110,6 +114,9 @@ interface RunKind<TRun extends LostRunCandidate> {
  * - A running run with no lease, from a version that held none, is given time to end on its old
  *   worker, then ends `cancelled`.
  *
+ * A webhook delivery has no claim to take it, only a retry its provider may never send: it ends
+ * `failed` minutes after its process stopped renewing it (see `endLostWebhookRuns`).
+ *
  * It also ends the children of a workflow run that ended before they did, which the run's own
  * cascade did not reach. A cancelled run does not count as having read its inputs, so the triggers
  * that were waiting on it fire again. Lapsed agent turns are the agent worker's: it ends them
@@ -121,6 +128,7 @@ export async function endLostRuns(input: EndLostRunsInput): Promise<EndLostRunsR
     endKind(input, syncRuns(input)),
     endKind(input, pipelineRuns(input)),
     endKind(input, workflowRuns(input)),
+    endWebhookRuns(input),
   ]
 
   // A kind that fails must not hold the others, and still has to reach the caller.
@@ -136,7 +144,10 @@ export async function endLostRuns(input: EndLostRunsInput): Promise<EndLostRunsR
   )
 }
 
-/** What the next pass would end, for someone about to start one. Nothing moves. */
+/**
+ * What the next pass would end of the runs that could still go on, for someone about to start one.
+ * Nothing moves. Webhook runs are not counted: theirs is only a late record of a failure.
+ */
 export async function countLostRuns(
   input: Omit<EndLostRunsInput, "limit">
 ): Promise<readonly LostRunCount[]> {
@@ -224,6 +235,15 @@ async function endKind<TRun extends LostRunCandidate>(
   }
 
   return { ended: ended + (orphans ?? 0) }
+}
+
+async function endWebhookRuns({
+  projectId,
+  storage,
+  now,
+  limit = DEFAULT_LIMIT,
+}: EndLostRunsInput): Promise<EndLostRunsResult> {
+  return { ended: await endLostWebhookRuns({ projectId, storage, now, limit }) }
 }
 
 async function endRun<TRun extends LostRunCandidate>(

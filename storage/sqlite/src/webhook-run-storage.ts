@@ -1,10 +1,15 @@
 import type { Database } from "bun:sqlite"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import { assertWebhookRunExecution } from "@sixb/core/internal/webhook-run-storage-provider"
+import {
+  assertWebhookRunExecution,
+  WEBHOOK_RUN_LEASE_MS,
+} from "@sixb/core/internal/webhook-run-storage-provider"
 import type {
   ExecutionStorage,
+  FailLostWebhookRunInput,
   FinishWebhookRunInput,
   GetWebhookRunByDeliveryInput,
+  ListLostWebhookRunsInput,
   ListWebhookRunsInput,
   ListWebhookRunSpansInput,
   ListWebhookRunsResult,
@@ -194,6 +199,45 @@ export class SqliteWebhookRunStorage implements WebhookRunStorage {
     })()
   }
 
+  async listLost(input: ListLostWebhookRunsInput): Promise<readonly WebhookRunRecord[]> {
+    const rows = this.db
+      .query(
+        `
+        SELECT * FROM webhook_runs
+        WHERE project_id = ? AND ${LOST_SQL}
+        ORDER BY started_at, id
+        LIMIT ?
+      `
+      )
+      .all(
+        input.projectId,
+        ...lostParameters(input.lapsedBy),
+        input.limit
+      ) as WebhookRunDatabaseRow[]
+    return rows.map(rowToWebhookRunRecord)
+  }
+
+  async failLost(input: FailLostWebhookRunInput): Promise<WebhookRunRecord | null> {
+    const row = this.db
+      .query(
+        `
+        UPDATE webhook_runs
+        SET status = 'failed', execution_token = NULL, execution_lease_expires_at = NULL,
+            finished_at = ?, error = ?
+        WHERE project_id = ? AND id = ? AND ${LOST_SQL}
+        RETURNING *
+      `
+      )
+      .get(
+        input.finishedAt.toISOString(),
+        serializeSixbFailure(input.error, WEBHOOK_RUN_FAILURE_CODES),
+        input.projectId,
+        input.id,
+        ...lostParameters(input.lapsedBy)
+      ) as WebhookRunDatabaseRow | null
+    return row ? rowToWebhookRunRecord(row) : null
+  }
+
   async getById(params: { projectId: string; id: string }): Promise<WebhookRunRecord | null> {
     const row = this.getWebhookRunRow(params.projectId, params.id)
     return row ? rowToWebhookRunRecord(row) : null
@@ -257,6 +301,18 @@ export class SqliteWebhookRunStorage implements WebhookRunStorage {
     }
     return rowToWebhookRunRecord(row)
   }
+}
+
+/** `isLostWebhookRun` in SQL. Times are stored as ISO strings, which compare in order. */
+const LOST_SQL = `
+  status = 'running' AND (
+    execution_lease_expires_at <= ? OR (execution_lease_expires_at IS NULL AND started_at <= ?)
+  )
+`
+
+function lostParameters(lapsedBy: Date): readonly [string, string] {
+  const startedBy = new Date(lapsedBy.getTime() - WEBHOOK_RUN_LEASE_MS)
+  return [lapsedBy.toISOString(), startedBy.toISOString()]
 }
 
 /** The runs `input` matches, before its page. Null when it can match none. */

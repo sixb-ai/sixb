@@ -2,6 +2,8 @@ import type { ExecutionStorage } from "../executions"
 import { findPrimitiveRunExecution } from "../executions/run-link"
 import { WebhookRunError } from "./errors"
 
+export { WEBHOOK_RUN_LEASE_MS } from "./types"
+
 /** Validate the semantic link between a durable Webhook delivery and its immutable execution. */
 export async function assertWebhookRunExecution(input: {
   readonly executions: ExecutionStorage
