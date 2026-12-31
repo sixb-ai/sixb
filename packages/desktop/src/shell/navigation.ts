@@ -5,6 +5,8 @@ export interface ShellConfig {
   /** The app, such as `https://app.example.com/`. */
   readonly appUrl: string
   readonly apiOrigin: string
+  /** Whether it was built signed, so that macOS lets it update itself. */
+  readonly updates: boolean
 }
 
 export interface NavigationState {

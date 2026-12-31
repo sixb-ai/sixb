@@ -52,6 +52,8 @@ export class DesktopRunner {
   private foldersKnown = false
   private waitingForFolders: ((folders: readonly string[]) => void)[] = []
   private unsent: RunnerCommand[] = []
+  /** The runs whose turns are running here now. */
+  private readonly turns = new Set<string>()
   private restart: ReturnType<typeof setTimeout> | null = null
   private restartWait: number = RESTART_WAIT_MS.first
   private stopping = false
@@ -74,6 +76,8 @@ export class DesktopRunner {
     for (const command of this.unsent.splice(0)) process.write(JSON.stringify(command))
     void process.exited.then((code) => {
       this.process = null
+      // Its turns went with it.
+      this.turns.clear()
       if (this.stopping) return
       if (Date.now() - started >= STEADY_MS) this.restartWait = RESTART_WAIT_MS.first
       // A sign-in that ended is no problem to report: started again, it waits for a new one.
@@ -120,6 +124,11 @@ export class DesktopRunner {
     this.folderList = this.folderList.filter((known) => known !== folder)
   }
 
+  /** Whether a turn is running on this computer. */
+  isWorking(): boolean {
+    return this.turns.size > 0
+  }
+
   /** Let it end a running turn and close its sessions, within a limit. */
   async stop(): Promise<void> {
     this.stopping = true
@@ -163,6 +172,12 @@ export class DesktopRunner {
       case "folders":
         if (Array.isArray(event.folders)) this.folderList = event.folders.map(String)
         this.answerFolders()
+        return
+      case "turn.started":
+        if (typeof event.runId === "string") this.turns.add(event.runId)
+        return
+      case "turn.ended":
+        if (typeof event.runId === "string") this.turns.delete(event.runId)
         return
       // Nothing runs in the list on file until it's signed in: none, so the next message asks, and
       // answering signs in. It would otherwise wait on a sign-in nobody was asked for.

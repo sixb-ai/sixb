@@ -10,11 +10,6 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# One deploy at a time: a push during a deploy waits for it.
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -22,6 +17,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
+    # One deploy at a time: a push during a deploy waits for it.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,6 +126,49 @@ When the server is reachable only over a tailnet, the job joins it instead of ho
           install -d -m 700 ~/.ssh
           printf 'Host *.ts.net\n  StrictHostKeyChecking accept-new\n' >> ~/.ssh/config
 ```
+
+## The desktop app
+
+For a project with a [desktop app](../apps/desktop.md#distribute-it), let the workflow release it too. After a deploy, ask which systems have an older version than `package.json`, and pass that on:
+
+```yaml
+jobs:
+  deploy:
+    outputs:
+      desktop: ${{ steps.desktop.outputs.platforms }}
+    steps:
+      # … the steps above, then:
+      - id: desktop
+        run: |
+          platforms="$(bun sixb desktop status --json | bun -e 'const { platforms } = await Bun.stdin.json(); console.log(platforms.filter((p) => p.outdated).map((p) => p.platform).join(" "))')"
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+```
+
+Then release from a Mac, only when macOS is behind. A push that leaves the version alone starts no Mac runner:
+
+```yaml
+  desktop-mac:
+    needs: deploy
+    if: contains(needs.deploy.outputs.desktop, 'darwin')
+    runs-on: macos-latest
+    environment: production
+    # One release at a time, so an older one can't finish last. Deploys don't wait for it.
+    concurrency:
+      group: desktop-mac
+      cancel-in-progress: false
+    timeout-minutes: 60 # Apple usually takes minutes to notarize.
+    steps:
+      # … the same checkout, setup-bun, install and "Reach the server" steps, then:
+      - run: bun sixb desktop release
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+```
+
+Store the [Apple signing variables](../apps/desktop.md#signing) in the `production` environment. `APPLE_API_KEY` holds the key's contents, since the runner has no file to point at.
 
 ## The project's own variables
 

@@ -44,6 +44,7 @@ export {
   type DesktopComputer,
   type DesktopComputerAccess,
   type DesktopPlatform,
+  type DesktopUpdateAccess,
   type SixbDesktop,
   useDesktop,
 } from "./useDesktop"

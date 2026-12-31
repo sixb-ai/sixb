@@ -190,6 +190,12 @@ export interface DeployTarget {
   destroy?(context: DeployPreviewContext): Promise<void>
   /** The deployment's previews on the target. */
   previews?(context: Pick<DeployOperationContext, "name">): Promise<readonly DeployPreviewStatus[]>
+  /**
+   * Replaces what the deployment serves of one system's desktop app with the files in
+   * `release.dir`, all at once. The app serves them at `/__sixb/desktop/<platform>/` from the
+   * folder `SIXB_DESKTOP_DIR` names.
+   */
+  publishDesktop?(release: DeployDesktopRelease, context: DeployOperationContext): Promise<void>
 }
 
 export interface DeployCheck {
@@ -383,6 +389,14 @@ export interface DeployLogsOptions {
 }
 
 export type DeployControlAction = "restart" | "start" | "stop"
+
+/** One system's desktop app, as `sixb desktop release` built it. */
+export interface DeployDesktopRelease {
+  readonly platform: "darwin" | "win32"
+  readonly version: string
+  /** A local folder of the files to serve, as they are. */
+  readonly dir: string
+}
 
 /** A script `sixb run --deployed` runs on the deployment. */
 export interface DeployScript {

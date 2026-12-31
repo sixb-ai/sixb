@@ -301,6 +301,15 @@ describe("the app's service worker", () => {
     }
   })
 
+  // Firefox sends `<a download>` to the worker as a page: slow to answer, it saved the app's shell
+  // under the installer's name. Reproduce: drop the DESKTOP_RELEASES check; this fails.
+  test("the desktop app's download passes through untouched", async () => {
+    const worker = startWorker({ network: online })
+    const url = "/__sixb/desktop/darwin/install.dmg"
+    expect(await worker.fetch(url, "navigate")).toBeUndefined()
+    expect(await worker.fetch(url, "cors")).toBeUndefined()
+  })
+
   // With navigation preload on, a page the worker leaves to the browser is requested twice: the
   // second request to an OIDC callback finds its attempt consumed, and shows an error.
   // Reproduce: return before `respondWith` for the reserved paths, as 0.2.16 did; this fails.
