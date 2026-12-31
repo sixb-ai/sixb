@@ -85,6 +85,39 @@ describe("DuckDB runtime connections", () => {
     }
   })
 
+  test("a signal ends the statement that runs, and the connection goes on", async () => {
+    // Red check: in NodeDuckDbExclusiveRuntime.statement, only run the statement; it computes on
+    // until the test times out. Without the repeat it does too: the abort comes before DuckDB starts.
+    const runtime = await createDuckDbRuntime({ config: { temp_directory: "" } }, 1)
+    const cancelled = new Error("run cancelled")
+
+    try {
+      await runtime.withExclusive(async (connection) => {
+        await connection.run("BEGIN; CREATE TEMP TABLE staged AS SELECT 1 AS id")
+        const controller = new AbortController()
+        const interrupted = connection.interruptedBy(controller.signal)
+        expect(await interrupted.query("SELECT id FROM staged")).toEqual([{ id: 1 }])
+
+        const statement = interrupted
+          .query("SELECT sum(hash(range)) AS total FROM range(1_000_000_000_000)")
+          .catch((error: unknown) => error)
+        controller.abort(cancelled)
+
+        expect(await statement).toBe(cancelled)
+        expect(await interrupted.run("SELECT 1").catch((error: unknown) => error)).toBe(cancelled)
+
+        await connection.run("ROLLBACK")
+        expect(
+          await connection.query(
+            "SELECT count(*) AS tables FROM duckdb_tables() WHERE table_name = 'staged'"
+          )
+        ).toEqual([{ tables: 0n }])
+      })
+    } finally {
+      await runtime.close()
+    }
+  })
+
   test("what setup SQL sets, secrets and attached databases are the same on every connection", async () => {
     // Red check: in NodeDuckDbRuntime.connect, skip runSessionStatements; every connection has
     // DuckDB's own time zone, schema and no variable. Run the setup SQL on every connection instead;

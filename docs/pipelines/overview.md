@@ -78,8 +78,10 @@ Cancel a queued or running run from the [Console](../apps/overview.md#console), 
 `POST /api/pipeline-runs/:runId/cancel`, or with `sixb.pipelines.runs.cancel(runId)`. It takes
 `can.run` on the pipeline.
 
-The step under way writes nothing, and the steps after it do not run. Steps that are done keep what
-they wrote. A step that is already saving its rows can no longer be cancelled, and the API answers 409.
+The run ends `cancelled` at once, and its worker stops within about 20 seconds, in the middle of a SQL
+query too. The step under way writes nothing, and the steps after it do not run. Steps that are done
+keep what they wrote. A step that is already saving its rows can no longer be cancelled, and the API
+answers 409.
 A cancelled run counts as having read its inputs, so the pipeline waits for its next trigger.
 
 ## TypeScript steps

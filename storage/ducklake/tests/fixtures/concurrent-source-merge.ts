@@ -22,6 +22,7 @@ try {
           runStatements: (statements) => transaction.runStatements(statements),
           withAppender: (table, use) => transaction.withAppender(table, use),
           discard: () => transaction.discard(),
+          interruptedBy: (signal) => transaction.interruptedBy(signal),
           async run(sql, values) {
             if (sql === "COMMIT" && firstCommit) {
               firstCommit = false

@@ -63,6 +63,8 @@ export interface ExecuteSqlTransformInput<TSqlDialect extends SqlDialect = SqlDi
    * with it and nothing is written. It may be asked again when the commit is tried again.
    */
   readonly beforeCommit?: () => Promise<void>
+  /** Ends the SQL while it runs: `execute` then rejects, and nothing is written. */
+  readonly signal?: AbortSignal
 }
 
 export interface PreviewSqlTransformInput<TSqlDialect extends SqlDialect = SqlDialect> {

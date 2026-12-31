@@ -104,6 +104,7 @@ describe("DuckLakeStorage changes between versions of identical rows", () => {
             withAppender: (tableName, useAppender) =>
               connection.withAppender(tableName, useAppender),
             discard: () => connection.discard(),
+            interruptedBy: (signal) => connection.interruptedBy(signal),
           }),
         session
       )

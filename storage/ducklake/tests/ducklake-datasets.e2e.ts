@@ -540,6 +540,7 @@ function failNextExclusiveRun(
           withAppender: (tableName, useAppender) =>
             exclusiveRuntime.withAppender(tableName, useAppender),
           discard: () => exclusiveRuntime.discard(),
+          interruptedBy: (signal) => exclusiveRuntime.interruptedBy(signal),
         }),
       session
     )
@@ -594,6 +595,7 @@ function wrapExclusiveRuntime(
     query: (sql, values) => runtime.query(sql, values),
     withAppender: (tableName, useAppender) => runtime.withAppender(tableName, useAppender),
     discard: () => runtime.discard(),
+    interruptedBy: (signal) => runtime.interruptedBy(signal),
   }
 }
 

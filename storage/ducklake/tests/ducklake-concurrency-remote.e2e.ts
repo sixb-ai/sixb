@@ -194,6 +194,7 @@ async function meetAfterBegin(storage: DuckLakeStorage, count: number) {
           query: (sql, values) => connection.query(sql, values),
           withAppender: (tableName, useAppender) => connection.withAppender(tableName, useAppender),
           discard: () => connection.discard(),
+          interruptedBy: (signal) => connection.interruptedBy(signal),
         }),
       session
     )
@@ -236,6 +237,7 @@ async function afterNextCommit<T>(
           },
           withAppender: (tableName, useAppender) => connection.withAppender(tableName, useAppender),
           discard: () => connection.discard(),
+          interruptedBy: (signal) => connection.interruptedBy(signal),
         }),
       session
     )

@@ -844,6 +844,39 @@ describe("runPipelineJob", () => {
     expect(lakeStorage.executeCalls).toHaveLength(0)
   })
 
+  test("ends a SQL step's query once the job is aborted", async () => {
+    // Red check: in executeSqlStep, leave `signal` out of `sql.execute`; the query gets none.
+    const lakeStorage = new SqlTransformLakeStorage()
+    await seedDatasetVersion(lakeStorage, rawCustomersDataset, [
+      { id: "cust_1", name: "Ada", email: "ada@example.com" },
+    ])
+    const controller = new AbortController()
+    lakeStorage.sql.execute = async ({ signal }) => {
+      controller.abort(new Error("run cancelled"))
+      signal?.throwIfAborted()
+      throw new Error("the query ran on")
+    }
+    const pipeline = definePipeline("customers").then(
+      definePipelineStep("customer-stats")
+        .inputs({ rawCustomers: rawCustomersDataset })
+        .output(customerStatsDataset)
+        .sql(({ rawCustomers }) => `select count(*) as value from ${rawCustomers}`)
+    )
+    const runtime = createRuntime({
+      pipelines: [pipeline],
+      datasets: [rawCustomersDataset, customerStatsDataset],
+      lakeStorage,
+    })
+
+    const ended = await runPipelineJob({
+      runtime,
+      job: { id: "run_sql", pipelineId: "customers" },
+      signal: controller.signal,
+    }).catch((error: unknown) => error)
+
+    expect(String(ended)).toContain("run cancelled")
+  })
+
   test("executes SQL steps through lakeStorage.sql.execute with pinned sources", async () => {
     const lakeStorage = new SqlTransformLakeStorage()
     const seededVersion = await seedDatasetVersion(lakeStorage, rawCustomersDataset, [

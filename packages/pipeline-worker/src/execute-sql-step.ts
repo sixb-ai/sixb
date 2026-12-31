@@ -139,6 +139,7 @@ export async function executeSqlStep(input: {
     },
     commitMessage: `pipeline ${pipeline.id} step ${step.id} run ${job.id}`,
     beforeCommit: input.beforeCommit,
+    signal,
   })
 
   const { outcome, ...version } = commit

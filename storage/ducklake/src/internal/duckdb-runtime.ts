@@ -92,6 +92,8 @@ export interface DuckDbExclusiveRuntime extends DuckDbQueryRuntime {
    * session state that could not be restored, such as a setting whose `RESET` failed.
    */
   discard(): void
+  /** The same connection, on which `signal` ends the statement that runs, and any after it. */
+  interruptedBy(signal: AbortSignal): DuckDbQueryRuntime
 }
 
 /** A connection kept across operations (see `DuckDbRuntime.openSession`). */
@@ -149,6 +151,8 @@ const DUCKDB_CONFIG_DEFAULTS: Readonly<Record<string, string>> = {
  * still returns it long before a worker's next scheduled run.
  */
 const DEFAULT_RELEASE_MEMORY_AFTER_IDLE_MS = 60_000
+
+const INTERRUPT_EVERY_MS = 1_000
 
 interface ScheduleOptions {
   /** Slots the operation holds: all of them keeps every other operation out. */
@@ -560,19 +564,28 @@ class NodeDuckDbSession implements DuckDbSession {
 class NodeDuckDbExclusiveRuntime implements DuckDbExclusiveRuntime {
   discarded = false
 
-  constructor(private readonly connection: DuckDBConnection) {}
+  constructor(
+    private readonly connection: DuckDBConnection,
+    private readonly signal?: AbortSignal
+  ) {}
 
   discard(): void {
     this.discarded = true
   }
 
+  interruptedBy(signal: AbortSignal): DuckDbQueryRuntime {
+    return new NodeDuckDbExclusiveRuntime(this.connection, signal)
+  }
+
   async run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
-    await this.connection.run(sql, values === undefined ? undefined : [...values])
+    await this.statement(() =>
+      this.connection.run(sql, values === undefined ? undefined : [...values])
+    )
   }
 
   async runStatements(statements: readonly string[]): Promise<void> {
     for (const sql of statements) {
-      await this.connection.run(sql)
+      await this.run(sql)
     }
   }
 
@@ -580,15 +593,40 @@ class NodeDuckDbExclusiveRuntime implements DuckDbExclusiveRuntime {
     sql: string,
     values?: readonly DuckDBValue[]
   ): Promise<readonly Record<string, unknown>[]> {
-    const reader = await this.connection.runAndReadAll(
-      sql,
-      values === undefined ? undefined : [...values]
+    const reader = await this.statement(() =>
+      this.connection.runAndReadAll(sql, values === undefined ? undefined : [...values])
     )
     return reader.convertRowObjects(sixbDuckDbValueConverter)
   }
 
   async queryRows(sql: string): Promise<DuckDbRows> {
-    return new NodeDuckDbRows(await this.connection.run(sql))
+    return new NodeDuckDbRows(await this.statement(() => this.connection.run(sql)))
+  }
+
+  /** Runs one statement, until the signal interrupts it. */
+  private async statement<T>(run: () => Promise<T>): Promise<T> {
+    const signal = this.signal
+    if (!signal) return run()
+
+    signal.throwIfAborted()
+    const interrupt = () => this.connection.interrupt()
+    // DuckDB forgets an interrupt that comes before the statement starts, so it is repeated.
+    let repeat: ReturnType<typeof setInterval> | undefined
+    const onAbort = () => {
+      interrupt()
+      repeat = setInterval(interrupt, INTERRUPT_EVERY_MS)
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+
+    try {
+      return await run()
+    } catch (error) {
+      signal.throwIfAborted()
+      throw error
+    } finally {
+      signal.removeEventListener("abort", onAbort)
+      clearInterval(repeat)
+    }
   }
 
   async withAppender<T>(

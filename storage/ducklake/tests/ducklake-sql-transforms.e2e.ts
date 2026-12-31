@@ -390,6 +390,43 @@ describe.each(["duckdb", "sqlite"] as const)("DuckLake %s SQL transforms", (cata
     expect(committed.rowCount).toBe(1)
   })
 
+  // Red check: in `execute`, pass `runtime` to `applySqlTransform` as it is; the query computes on.
+  once("ends the SQL once its signal aborts, and writes nothing", async () => {
+    await commitRows(storage, ordersDataset, [
+      { orderId: "ord_1", customerId: "cust_1", amount: 10 },
+    ])
+    const transform = {
+      sources: { orders: { dataset: ordersDataset } },
+      target: customersDataset,
+      mode: "snapshot",
+    } as const
+    const cancelled = new Error("run cancelled")
+    const controller = new AbortController()
+
+    const execution = storage.sql
+      .execute({
+        ...transform,
+        sql: ({ orders }) => `
+          SELECT customerId, sum(hash(range))::VARCHAR AS name
+          FROM ${orders}, range(1_000_000_000_000)
+          GROUP BY customerId
+        `,
+        signal: controller.signal,
+      })
+      .catch((error: unknown) => error)
+    controller.abort(cancelled)
+
+    expect(await execution).toBe(cancelled)
+    expect(await storage.getLatestVersion(customersDataset.id)).toBeNull()
+
+    const next = await storage.sql.execute({
+      ...transform,
+      sql: ({ orders }) => `SELECT customerId, orderId AS name FROM ${orders}`,
+      signal: new AbortController().signal,
+    })
+    expect(next.rowCount).toBe(1)
+  })
+
   once("pins SQL execute sources before committing the target snapshot", async () => {
     const ordersVersion = await commitRows(storage, ordersDataset, [
       { orderId: "ord_1", customerId: "cust_1", amount: 10 },
@@ -1412,5 +1449,6 @@ function wrapExclusiveRuntime(
     query: (sql, values) => runtime.query(sql, values),
     withAppender: (tableName, useAppender) => runtime.withAppender(tableName, useAppender),
     discard: () => runtime.discard(),
+    interruptedBy: (signal) => runtime.interruptedBy(signal),
   }
 }
