@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { InMemoryBroker, InMemoryStorage, type SecurityDefinitionCatalog } from "../src"
 import {
   type AgentRunPlanDefinitions,
@@ -8,6 +8,7 @@ import {
 } from "../src/agents"
 import type { AgentRunRecord } from "../src/storage/agents"
 import { createTestAgentExecution } from "../src/testing"
+import { underFakeTime } from "./helpers/fake-time"
 
 const PROJECT_ID = "agent-run-liveness-tests"
 const LEASE_MS = 60_000
@@ -72,6 +73,11 @@ function setup() {
 }
 
 describe("endLapsedAgentRuns", () => {
+  afterEach(() => {
+    jest.useRealTimers()
+    jest.restoreAllMocks()
+  })
+
   // Guard proof: drop "conversation" from the kinds it lists, and the lapsed turn stays running.
   test("ends a running turn whose lease lapsed, and leaves held and queued ones", async () => {
     const { host, finished, turn, read, storage } = setup()
@@ -188,6 +194,64 @@ describe("endLapsedAgentRuns", () => {
     expect(
       await storage.agents.inbox.list({ projectId: PROJECT_ID, threadId: "thread-run-lapsed" })
     ).toEqual([])
+  })
+
+  /** Runs the sweep as the orchestrator does, past the lease each pass that failed left. */
+  const sweeps = async (host: Parameters<typeof endLapsedAgentRuns>[0], passes: number) => {
+    let ended = 0
+    for (let pass = 0; pass < passes; pass += 1) {
+      const sweep = endLapsedAgentRuns(host, { leaseMs: LEASE_MS })
+      ended += await underFakeTime(sweep, 50)
+      jest.setSystemTime(Date.now() + LEASE_MS + 1_000)
+    }
+    return ended
+  }
+
+  // Guard proof: drop the attempts check from finishWithSavedWork; one second without storage, back
+  // just in time to end the turn alone, deletes everything it did.
+  test("keeps the saved work while storage fails, and ends the turn with it at the next pass", async () => {
+    jest.useFakeTimers()
+    spyOn(console, "error").mockImplementation(() => {})
+    const { host, read, storage, thread } = await lapsedWithWork("message-steer")
+    const transaction = spyOn(storage, "transaction")
+    // As many as one attempt at ending the run makes.
+    for (let failure = 0; failure < 4; failure += 1) {
+      transaction.mockRejectedValueOnce(new Error("Connection ended."))
+    }
+
+    expect(await sweeps(host, 1)).toBe(0)
+    expect((await read("run-lapsed")).status).toBe("running")
+
+    expect(await sweeps(host, 1)).toBe(1)
+    expect((await read("run-lapsed")).status).toBe("cancelled")
+    expect(await thread()).toEqual([
+      "step-1: Looking.",
+      "message-steer: Only the west.",
+      "step-2: The west is up.",
+    ])
+  })
+
+  // Guard proof: drop SAVED_WORK_ATTEMPTS from finishWithSavedWork; work that storage fails on each
+  // time keeps the turn running, and its conversation blocked, forever.
+  test("ends the turn without its work once every attempt with it failed", async () => {
+    jest.useFakeTimers()
+    spyOn(console, "error").mockImplementation(() => {})
+    const { host, read, storage, thread } = await lapsedWithWork("message-steer")
+    // Ending the run works, keeping what it said does not.
+    const transaction = storage.transaction.bind(storage)
+    const failing: typeof storage.transaction = (run, options) =>
+      transaction((tx) => {
+        if (tx.agents) tx.agents.messages.append = () => Promise.reject(new Error("Too large."))
+        return run(tx)
+      }, options)
+    spyOn(storage, "transaction").mockImplementation(failing as never)
+
+    expect(await sweeps(host, 4)).toBe(0)
+    expect((await read("run-lapsed")).status).toBe("running")
+
+    expect(await sweeps(host, 1)).toBe(1)
+    expect((await read("run-lapsed")).status).toBe("cancelled")
+    expect(await thread()).toEqual([])
   })
 
   // Guard proof: rethrow whatever finishing with the work throws; the turn runs forever, and

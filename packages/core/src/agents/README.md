@@ -46,7 +46,8 @@ the messages it read between them, as its answer (`joinRunWork`), so the turn th
 checks on a call it never heard from instead of doing it again. A runner that ends its own run joins
 the same steps and sends them with `finish`, which drops the saved ones. Saving is never waited for,
 and a save that failed is made again: a call goes unrecorded only if its runner disappears before one
-gets through.
+gets through. While storage fails, whoever ends a run keeps its steps for the next pass. It ends it
+without them once they are refused, or after five passes, so a conversation never stays blocked.
 
 What follows a turn's end, its children still at work stopped, its unread steers released and a turn
 paused on calls already decided resumed, is `afterAgentRunFinished` (`run-after-finish.ts`): the worker's session host and
