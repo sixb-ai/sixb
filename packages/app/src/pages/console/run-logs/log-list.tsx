@@ -14,12 +14,14 @@ import { useDefinitionMessages } from "../definitions/messages"
 import type { OpenPanel } from "../definitions/open-panel"
 import { LineRow } from "./line-row"
 import { groupLines, type LineGroup, lineId, parseLineId } from "./lines"
-import type { LogWindow, LogWindowStore } from "./log-window"
+import { LOADED_ALONE, type LogWindow, type LogWindowStore } from "./log-window"
 import { useLogMessages } from "./messages"
 import type { useRunNames } from "./names"
 
 /** How far from an end of what is loaded the list asks for more. */
 const MORE_WITHIN = 1200
+/** How many rows it asks for at a time. */
+const ROWS_WANTED = 100
 /** Scrolled further than this, the reader is no longer at the latest lines. */
 const AWAY_AFTER = 40
 
@@ -63,7 +65,10 @@ export function LogList({
   const soughtId = useRef<string>(undefined)
   const [away, setAway] = useState(false)
   const groups = useLineGroups(window.lines)
-  const { hasNewer } = window
+  const { hasNewer, hasOlder } = window
+  const loaded = window.lines.length
+  // A run that repeats a message is one row, so a page can take thousands of lines to fill.
+  const loadsAlone = loaded < LOADED_ALONE
 
   const settle = useCallback(() => {
     const scroller = scrollerRef.current
@@ -78,15 +83,18 @@ export function LogList({
     held.current =
       atLatest || !first ? undefined : { key: first.dataset.key, top: first.offsetTop - scrollTop }
     setAway(hasNewer || scrollTop > AWAY_AFTER)
-    store.follow(atLatest)
+    const fills = firstBelow(rows, scrollTop + clientHeight + MORE_WITHIN) + 1
+    store.follow(atLatest, atLatest ? countLines(groups.slice(0, fills)) : 0)
     onView(
       first?.dataset.newest && last?.dataset.oldest
         ? { newest: first.dataset.newest, oldest: last.dataset.oldest }
         : undefined
     )
-    if (scrollHeight - scrollTop - clientHeight < MORE_WITHIN) store.loadOlder()
+    if (loadsAlone && scrollHeight - scrollTop - clientHeight < MORE_WITHIN) {
+      store.loadOlder((loaded / groups.length) * ROWS_WANTED)
+    }
     if (scrollTop < MORE_WITHIN) store.loadNewer()
-  }, [store, hasNewer, onView])
+  }, [store, hasNewer, onView, groups, loaded, loadsAlone])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the rows change.
   useLayoutEffect(() => {
@@ -127,6 +135,8 @@ export function LogList({
     store.goTo(new Date(openAt))
   }, [openId, openAt, groups, window.loaded, store])
 
+  const loadMore = () => store.loadOlder((loaded / groups.length) * ROWS_WANTED)
+
   const toLatest = () => {
     if (hasNewer) {
       store.goTo()
@@ -153,6 +163,14 @@ export function LogList({
             rowProps={rowProps}
             nameRun={nameRun}
           />
+          {hasOlder && !loadsAlone ? (
+            <div className="flex justify-center pt-4">
+              <Button type="button" variant="outline" size="sm" onClick={loadMore}>
+                {messages.loadOlder}
+              </Button>
+            </div>
+          ) : null}
+          <div className="h-[calc(4rem+var(--safe-bottom,0px))]" />
         </div>
       </div>
       {away ? (
@@ -201,7 +219,7 @@ const Rows = memo(function Rows({
   let day = dayOf(new Date())
 
   return (
-    <ol ref={listRef} className="relative pt-2 pb-[calc(4rem+var(--safe-bottom,0px))]">
+    <ol ref={listRef} className="relative pt-2">
       {groups.flatMap((group) => {
         const [line] = group.lines
         const itsDay = dayOf(new Date(line.at))
@@ -274,6 +292,10 @@ function DayHeading({ at }: { readonly at: string }) {
         : date.toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric" })}
     </li>
   )
+}
+
+function countLines(groups: readonly LineGroup[]): number {
+  return groups.reduce((count, { lines }) => count + lines.length, 0)
 }
 
 function dayOf(date: Date): string {
