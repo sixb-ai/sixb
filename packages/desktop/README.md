@@ -69,10 +69,14 @@ exposes, which says how to add to it. The window stays on the app and API origin
 ### Updates
 
 A packaged macOS app keeps itself current from the deployment that serves it (`src/shell/updates.ts`):
-Electron's `autoUpdater` reads `/__sixb/desktop/darwin/releases.json` at launch and every 4 hours,
+Electron's `autoUpdater` reads `/__sixb/desktop/darwin/releases.json` at launch and every hour,
 downloads a newer version in the background, and the new version takes over the next time the app
-starts. Nothing shows on screen, and checking stops once a version is downloaded, since another check
-would download it again.
+starts. Checking stops once a version is downloaded, since another check would download it again.
+
+`ReadyUpdate` offers the restart in two places: the page, through `useDesktop().update`, and the app's
+own menu, which works when the page doesn't load or has no row for it. It asks first while a turn runs
+here. The window closes before `quitAndInstall` is called: a page with unsaved changes can call the
+closing off, and Electron would otherwise restart the app whenever the window next closed.
 
 - macOS installs an update only when it's signed by the same Developer ID as the running app, so
   `shell.json` says whether the build was signed, and one that wasn't doesn't try.

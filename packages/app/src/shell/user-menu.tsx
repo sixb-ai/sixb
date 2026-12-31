@@ -24,6 +24,7 @@ import { ARTIFACTS_HREF } from "../pages/routes"
 import { useSections } from "../sections/sections"
 import { type CurrentUser, useCurrentUser, useSignOut } from "../session"
 import { useDesktopDownload } from "./desktop-download"
+import { DesktopUpdateRow } from "./desktop-update"
 
 export interface UserMenuProps {
   /** Extra items, such as `<UserMenu.Item>`, shown below the built-in sections. */
@@ -40,7 +41,8 @@ export interface UserMenuItemProps {
 /**
  * The signed-in person, Artifacts and the built-in sections they may open, the Console and
  * Settings, theme switching, the desktop app once one is released for this computer, and sign-out,
- * at the foot of any sidebar. With sign-in off it is the way into the sections.
+ * at the foot of any sidebar. With sign-in off it is the way into the sections. In a desktop app
+ * with an update to restart into, a row above it says so.
  */
 function UserMenuRoot({ children }: UserMenuProps) {
   const user = useCurrentUser()
@@ -68,6 +70,7 @@ function UserMenuRoot({ children }: UserMenuProps) {
 
   return (
     <SidebarMenu>
+      <DesktopUpdateRow />
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

@@ -6,7 +6,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 - Release the desktop app to your deployment with `sixb desktop release`: a universal macOS app,
   signed and notarized, in a disk image. Your app's user menu offers **Download for Mac**, or a
-  button of your own does with `useDesktopDownload()`, and installed apps update themselves.
+  button of your own does with `useDesktopDownload()`. Installed apps download new versions
+  themselves, and show **Update ready** with a **Restart** button.
   `sixb desktop status` shows what the deployment serves, so a workflow can start a Mac only when
   the version goes up.
 

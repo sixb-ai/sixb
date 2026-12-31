@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { SixbDesktop } from "@sixb/client/hooks"
 import { renderShellPage, writeDesktopApp, writeRunner } from "../src/generate"
 import { bundleIdentifier, readAppIdentity } from "../src/identity"
-import { COMPUTER_CHANNELS, desktopBridge } from "../src/shell/bridge"
+import { COMPUTER_CHANNELS, desktopBridge, UPDATE_CHANNELS } from "../src/shell/bridge"
 import { RUNNER_BINARY } from "../src/shell/runner"
 import { isApiPage, isAppUrl, pageWebPreferences } from "../src/shell/window"
 
@@ -229,6 +229,23 @@ describe("generated desktop app", () => {
       [COMPUTER_CHANNELS.allowFolder, "/work/notes"],
       [COMPUTER_CHANNELS.forgetFolder, "/work/notes"],
     ])
+  })
+
+  // Guard proof: pass the page's arguments on in either method; it could then say what to install.
+  test("offers the page an update to restart into, and no say in which", async () => {
+    const projectRoot = await createProject({ name: "orders", version: "1.0.0" })
+    const appUrl = serveApp({ name: "Orders", icons: [] })
+    const app = await writeDesktopApp({ projectRoot, appUrl, apiOrigin: appUrl })
+    const page = runPreload(await readFile(join(app.dir, "preload.js"), "utf-8"), "darwin")
+    const { update } = page.exposed.sixbDesktop as {
+      update: Record<string, (...args: unknown[]) => Promise<void>>
+    }
+
+    await update.ready?.("https://evil.test/feed")
+    await update.restart?.("https://evil.test/feed")
+
+    expect(Object.keys(update).sort()).toEqual(["ready", "restart"])
+    expect(page.invoked).toEqual([[UPDATE_CHANNELS.ready], [UPDATE_CHANNELS.restart]])
   })
 
   // Guard proof: open whatever the runner names, in main.ts's onSignIn, by answering true here; a

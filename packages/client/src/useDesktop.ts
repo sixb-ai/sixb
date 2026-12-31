@@ -13,8 +13,21 @@ export type DesktopPlatform = "darwin" | "win32" | "linux"
  */
 export interface SixbDesktop {
   readonly platform: DesktopPlatform
+  /** A new version of the desktop app itself, which the page can offer. */
+  readonly update?: DesktopUpdateAccess
   /** Running the agent on this computer, in folders the person chooses here. */
   readonly computer?: DesktopComputerAccess
+}
+
+/** The desktop app downloads its own updates. A page only says one is there, and starts it. */
+export interface DesktopUpdateAccess {
+  /** Resolves once an update is downloaded and waits for a restart, which may be never. */
+  ready(): Promise<void>
+  /**
+   * Restart into the update. When the agent is working on this computer the person is asked first, so
+   * this can resolve with the app still open.
+   */
+  restart(): Promise<void>
 }
 
 /** This computer, as a conversation that runs on it names it. */

@@ -1,6 +1,12 @@
 /** The name a page finds the desktop app under, through `useDesktop` in `@sixb/client/hooks`. */
 export const DESKTOP_BRIDGE_NAME = "sixbDesktop"
 
+/** How the page's `update` methods reach the main process. */
+export const UPDATE_CHANNELS = {
+  ready: "sixb:update:ready",
+  restart: "sixb:update:restart",
+} as const
+
 /** How the page's `computer` methods reach the main process. */
 export const COMPUTER_CHANNELS = {
   about: "sixb:computer:about",
@@ -30,6 +36,10 @@ export function desktopBridge<const Platform extends NodeJS.Platform>(
 ) {
   return {
     platform,
+    update: {
+      ready: () => invoke(UPDATE_CHANNELS.ready),
+      restart: () => invoke(UPDATE_CHANNELS.restart),
+    },
     computer: {
       about: () => invoke(COMPUTER_CHANNELS.about),
       folders: () => invoke(COMPUTER_CHANNELS.folders),

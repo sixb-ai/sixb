@@ -76,6 +76,24 @@ describe("the runner, from the shell's main process", () => {
     expect(await desktop.about()).toEqual({ id: "cmp_1", name: "Ava's Mac" })
   })
 
+  // Guard proof: leave the turns in place when the process exits; the app says the agent is working
+  // for as long as it's open, once the runner has crashed in the middle of one.
+  test("knows whether a turn is running here", async () => {
+    const { desktop, started } = runner()
+    desktop.start()
+    expect(desktop.isWorking()).toBe(false)
+
+    started[0]?.say({ type: "turn.started", folder: "/work", threadId: "t1", runId: "r1" })
+    started[0]?.say({ type: "turn.started", folder: "/notes", threadId: "t2", runId: "r2" })
+    started[0]?.say({ type: "turn.ended", folder: "/work", threadId: "t1", runId: "r1", ran: true })
+    expect(desktop.isWorking()).toBe(true)
+
+    started[0]?.exit(1)
+    await settled()
+    expect(desktop.isWorking()).toBe(false)
+    await desktop.stop()
+  })
+
   // Guard proof: answer about() with null when the runner quits; a message goes to the cloud, whatever
   // folder the person chose, whenever it crashes before naming the computer.
   test("says it failed when the runner quits before naming the computer", async () => {

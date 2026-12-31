@@ -199,6 +199,6 @@
 }
 
 .nl-sidebar-footer {
-  padding: 6px 0 10px;
+  padding: 6px 8px 10px;
   border-top: 1px solid color-mix(in srgb, var(--sidebar-foreground) 7%, transparent);
 }

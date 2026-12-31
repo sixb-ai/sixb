@@ -34,6 +34,10 @@ export const en = {
     signInOff: "Sign-in off",
     theme: "Theme",
     downloadForMac: "Download for Mac",
+    updateReady: "Update ready",
+    restart: "Restart",
+    // The row's name in a collapsed sidebar, where only its icon shows.
+    restartToUpdate: "Restart to update",
     signOut: "Sign out",
   },
   search: {
@@ -134,6 +138,9 @@ export const fr: Translation<AppMessages> = {
     signInOff: "Connexion désactivée",
     theme: "Thème",
     downloadForMac: "Télécharger pour Mac",
+    updateReady: "Mise à jour prête",
+    restart: "Redémarrer",
+    restartToUpdate: "Redémarrer pour mettre à jour",
     signOut: "Se déconnecter",
   },
   search: {

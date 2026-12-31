@@ -87,8 +87,13 @@ deployment in `sixb.deploy.ts`. Releases are made for macOS. Then:
 
 - The user menu shows **Download for Mac** to people on a Mac. They get a disk image named after
   your app, drag the app to Applications, open it, and approve its sign-in in their browser.
-- Installed apps update themselves. A new release downloads in the background, and takes over the
+- Installed apps update themselves. They look for a new release when they start and every hour, and
+  download it in the background. **Update ready** then shows above the user menu, and **Restart to
+  Update** in the app's menu in the macOS menu bar. Until someone clicks, the update waits for the
   next time the app starts.
+
+If the agent is working on that computer, or the page has unsaved changes, the app asks before it
+restarts. A sidebar without `UserMenu` offers the update in the menu bar only.
 
 A release takes its version from `version` in the project's `package.json`, such as `1.2.0`, without
 a suffix like `-beta.1`. To release again, raise it. When the deployment already serves that

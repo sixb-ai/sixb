@@ -12,6 +12,8 @@ import {
   type Event,
   ipcMain,
   type IpcMainInvokeEvent,
+  Menu,
+  MenuItem,
   type MessageBoxOptions,
   nativeTheme,
   net,
@@ -19,10 +21,10 @@ import {
   shell,
 } from "electron"
 import { offerToMoveToApplications } from "./applications"
-import { COMPUTER_CHANNELS } from "./bridge"
+import { COMPUTER_CHANNELS, UPDATE_CHANNELS } from "./bridge"
 import { createNavigationState, isWebUrl, nextNavigationStep, type ShellConfig } from "./navigation"
 import { DesktopRunner, RUNNER_BINARY, runnerEnvironment, startRunnerProcess } from "./runner"
-import { keepUpToDate } from "./updates"
+import { keepUpToDate, ReadyUpdate } from "./updates"
 import {
   hasHiddenTitleBar,
   HIDDEN_TITLE_BAR_CSS,
@@ -95,6 +97,21 @@ function createWindow(): void {
     contents.on("dom-ready", () => void contents.insertCSS(HIDDEN_TITLE_BAR_CSS))
   }
 
+  // A page with unsaved changes holds the window open, and Electron says nothing: closing, quitting
+  // and restarting into an update would seem broken.
+  contents.on("will-prevent-unload", (event) => {
+    const response = dialog.showMessageBoxSync(win, {
+      type: "question",
+      message: "Leave without saving your changes?",
+      buttons: ["Leave", "Stay"],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    // Prevented, the page doesn't get to hold it.
+    if (response === 0) event.preventDefault()
+    else restartingToUpdate = false
+  })
+
   // The loading page stays on screen until the app's first response replaces it. If the app
   // cannot be reached, it comes back saying so.
   contents.on("did-fail-load", (_event, errorCode, _description, _url, isMainFrame) => {
@@ -133,8 +150,56 @@ const runner = existsSync(runnerProgram)
     })
   : null
 
-/** Answer the page's `computer` methods, asking whoever calls for the app's own origin first. */
-function answerComputer(
+const update = new ReadyUpdate({
+  agentIsWorking: () => runner?.isWorking() ?? false,
+  ask: async () => {
+    const options: MessageBoxOptions = {
+      type: "question",
+      message: "The agent is still working on this computer.",
+      detail: "Restarting to update stops it.",
+      buttons: ["Restart", "Not Now"],
+      defaultId: 1,
+      cancelId: 1,
+    }
+    const owner = BrowserWindow.getFocusedWindow()
+    const { response } = owner
+      ? await dialog.showMessageBox(owner, options)
+      : await dialog.showMessageBox(options)
+    return response === 0
+  },
+  install: restartToUpdate,
+})
+
+/** Set while the window closes for an update to take over. */
+let restartingToUpdate = false
+
+/**
+ * Closes the window first, which a page with unsaved changes can call off. `quitAndInstall` closes it
+ * too, but once called off it stays in wait: closing the window an hour later would restart the app.
+ */
+function restartToUpdate(): void {
+  const windows = BrowserWindow.getAllWindows()
+  if (windows.length === 0) return autoUpdater.quitAndInstall()
+  restartingToUpdate = true
+  for (const win of windows) win.close()
+}
+
+/**
+ * In the app's own menu too, below About: a project's page may not offer the update, and one that
+ * fails to load can't.
+ */
+function offerUpdateInMenu(): void {
+  const menu = Menu.getApplicationMenu()
+  menu?.items[0]?.submenu?.insert(
+    1,
+    new MenuItem({ label: "Restart to Update", click: () => void update.restart() })
+  )
+  // macOS shows an item added to a menu once the menu is set again.
+  Menu.setApplicationMenu(menu)
+}
+
+/** Answer one of the bridge's methods, asking whoever calls for the app's own origin first. */
+function answerPage(
   channel: string,
   answer: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 ): void {
@@ -155,9 +220,9 @@ async function namedFolder(value: unknown): Promise<string | null> {
 }
 
 function installComputerAccess(running: DesktopRunner): void {
-  answerComputer(COMPUTER_CHANNELS.about, () => running.about())
-  answerComputer(COMPUTER_CHANNELS.folders, () => running.folders())
-  answerComputer(COMPUTER_CHANNELS.pickFolder, async (event) => {
+  answerPage(COMPUTER_CHANNELS.about, () => running.about())
+  answerPage(COMPUTER_CHANNELS.folders, () => running.folders())
+  answerPage(COMPUTER_CHANNELS.pickFolder, async (event) => {
     const options = {
       title: "Choose a folder",
       message:
@@ -174,7 +239,7 @@ function installComputerAccess(running: DesktopRunner): void {
     if (folder) running.allow(folder)
     return folder
   })
-  answerComputer(COMPUTER_CHANNELS.allowFolder, async (event, value) => {
+  answerPage(COMPUTER_CHANNELS.allowFolder, async (event, value) => {
     const owner = BrowserWindow.fromWebContents(event.sender)
     const ask = (options: MessageBoxOptions) =>
       owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options)
@@ -203,7 +268,7 @@ function installComputerAccess(running: DesktopRunner): void {
     running.allow(folder)
     return true
   })
-  answerComputer(COMPUTER_CHANNELS.forgetFolder, async (_event, value) => {
+  answerPage(COMPUTER_CHANNELS.forgetFolder, async (_event, value) => {
     if (typeof value === "string") running.forget(value)
   })
 }
@@ -237,6 +302,10 @@ void app.whenReady().then(async () => {
       updater: autoUpdater,
       version: app.getVersion(),
       fetch: (url) => net.fetch(url, { cache: "no-store" }),
+      onReady: () => {
+        update.markReady()
+        offerUpdateInMenu()
+      },
     })
   }
 
@@ -247,6 +316,8 @@ void app.whenReady().then(async () => {
     }
   )
 
+  answerPage(UPDATE_CHANNELS.ready, () => update.ready())
+  answerPage(UPDATE_CHANNELS.restart, () => update.restart())
   if (runner) {
     installComputerAccess(runner)
     void runnerEnvironment(runnerDir, process.env).then((env) => {
@@ -254,8 +325,8 @@ void app.whenReady().then(async () => {
       runner.start()
     })
   } else {
-    answerComputer(COMPUTER_CHANNELS.about, () => null)
-    answerComputer(COMPUTER_CHANNELS.folders, () => [])
+    answerPage(COMPUTER_CHANNELS.about, () => null)
+    answerPage(COMPUTER_CHANNELS.folders, () => [])
   }
 
   createWindow()
@@ -276,5 +347,6 @@ app.on("before-quit", (event) => {
 })
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit()
+  if (restartingToUpdate) autoUpdater.quitAndInstall()
+  else if (process.platform !== "darwin") app.quit()
 })

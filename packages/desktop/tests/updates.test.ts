@@ -3,6 +3,7 @@ import type { ShellConfig } from "../src/shell/navigation"
 import {
   isNewerVersion,
   keepUpToDate,
+  ReadyUpdate,
   UPDATE_INTERVAL_MS,
   type Updater,
 } from "../src/shell/updates"
@@ -22,6 +23,7 @@ function runningApp(latest: string | null) {
   const fetched: string[] = []
   const listeners: Record<string, (error?: Error) => void> = {}
   let checks = 0
+  let ready = 0
   const updater: Updater = {
     setFeedURL: (feed) => {
       feeds.push(feed)
@@ -40,11 +42,12 @@ function runningApp(latest: string | null) {
       : Response.json({ currentRelease: latest, releases: [] })
   }
   return {
-    options: { updater, version: "1.2.0", fetch },
+    options: { updater, version: "1.2.0", fetch, onReady: () => ready++ },
     feeds,
     fetched,
     listeners,
     checks: () => checks,
+    ready: () => ready,
   }
 }
 
@@ -58,7 +61,7 @@ afterEach(() => {
 })
 
 describe("updates", () => {
-  test("reads the deployment's feed at launch, then every few hours", async () => {
+  test("reads the deployment's feed at launch, then every hour", async () => {
     jest.useFakeTimers()
     const app = runningApp("1.3.0")
 
@@ -79,7 +82,9 @@ describe("updates", () => {
 
     keepUpToDate(config, app.options)
     await settle()
+    expect(app.ready()).toBe(0)
     app.listeners["update-downloaded"]?.()
+    expect(app.ready()).toBe(1)
     jest.advanceTimersByTime(UPDATE_INTERVAL_MS * 3)
     await settle()
 
@@ -142,5 +147,77 @@ describe("updates", () => {
     }
 
     expect(app.checks()).toBe(1)
+  })
+})
+
+describe("a downloaded update", () => {
+  function downloadedUpdate(agent: { working: boolean; restartAnyway?: boolean }) {
+    let asked = 0
+    let installed = 0
+    const update = new ReadyUpdate({
+      agentIsWorking: () => agent.working,
+      ask: async () => {
+        asked++
+        return agent.restartAnyway ?? false
+      },
+      install: () => {
+        installed++
+      },
+    })
+    return { update, asked: () => asked, installed: () => installed }
+  }
+
+  // Guard check: resolve `ready` from the start, and every page offers an update there isn't.
+  test("is offered to every page waiting for it, once it's there", async () => {
+    const { update } = downloadedUpdate({ working: false })
+    let told = 0
+    void update.ready().then(() => told++)
+    void update.ready().then(() => told++)
+    await settle()
+    expect(told).toBe(0)
+
+    update.markReady()
+    await settle()
+    expect(told).toBe(2)
+    // A page loaded later.
+    await update.ready()
+  })
+
+  // Guard check: drop the `downloaded` check from restart. A page could then quit the app at will.
+  test("restarts the app only once there is one", async () => {
+    const app = downloadedUpdate({ working: false })
+
+    await app.update.restart()
+    expect(app.installed()).toBe(0)
+
+    app.update.markReady()
+    await app.update.restart()
+    expect(app.installed()).toBe(1)
+    expect(app.asked()).toBe(0)
+  })
+
+  // Guard check: drop the `agentIsWorking` check from restart, and the turn stops unasked.
+  test("asks before it stops the agent, and leaves it to finish", async () => {
+    const agent = { working: true, restartAnyway: false }
+    const app = downloadedUpdate(agent)
+    app.update.markReady()
+
+    await app.update.restart()
+    expect(app.asked()).toBe(1)
+    expect(app.installed()).toBe(0)
+
+    agent.restartAnyway = true
+    await app.update.restart()
+    expect(app.installed()).toBe(1)
+  })
+
+  // Guard check: drop the `asking` check. The menu and the page each open the question.
+  test("asks once at a time", async () => {
+    const app = downloadedUpdate({ working: true })
+    app.update.markReady()
+
+    await Promise.all([app.update.restart(), app.update.restart()])
+
+    expect(app.asked()).toBe(1)
   })
 })
