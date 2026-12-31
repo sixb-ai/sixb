@@ -127,6 +127,24 @@ describe("GET /api/logs", () => {
     })
   })
 
+  // Red check: take `transform` off the two routes; Elysia's parser then makes a list or an object
+  // of each text, and they answer 422.
+  test("searches for a text as it was typed, commas and braces included", async () => {
+    await withServer(async ({ baseUrl, sixb }) => {
+      const run = { kind: "sync", id: "s1" } as const
+      const texts = ["Fetched 10 rows, 3 skipped", 'Sent {"a":1}', "Read [1,2]"]
+      for (const text of texts) await seed(sixb, run, text, "info")
+
+      for (const text of texts) {
+        const { lines } = await readLogs(baseUrl, { search: text })
+        expect(lines.map(({ message }) => message)).toEqual([text])
+
+        const day = await fetch(`${baseUrl}/api/logs/day?search=${encodeURIComponent(text)}`)
+        expect(await day.json()).toMatchObject({ counts: [{ lines: 1 }] })
+      }
+    })
+  })
+
   test("counts the last 24 hours by quarter of an hour and level", async () => {
     await withServer(async ({ baseUrl, sixb }) => {
       await seed(sixb, { kind: "sync", id: "s1" }, "page 1", "info")

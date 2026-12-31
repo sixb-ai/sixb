@@ -100,20 +100,20 @@ describe("object search routes", () => {
     await createTestSixb(sixb)
       .objects(Invoice)
       .upsert({
-        properties: { id: "inv-123", name: "July maintenance" },
+        properties: { id: "inv-123", name: "July maintenance, Lyon" },
       })
     const search = (q: string, headers: Record<string, string>) =>
       app.fetch(new Request(`http://localhost/api/objects/search?q=${q}`, { headers }))
 
-    for (const q of ["maintenance", "inv-1"]) {
+    for (const q of ["maintenance", "inv-1", "maintenance, Lyon"]) {
       const response = await search(q, viewer)
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({
         items: [
           {
             ref: { objectTypeId: "Invoice", primaryId: "inv-123" },
-            label: "Invoice: July maintenance (inv-123)",
-            title: "July maintenance",
+            label: "Invoice: July maintenance, Lyon (inv-123)",
+            title: "July maintenance, Lyon",
           },
         ],
       })

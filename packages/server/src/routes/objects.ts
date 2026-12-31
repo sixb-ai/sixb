@@ -40,6 +40,7 @@ import {
   UniquePropertyParamsSchema,
 } from "../schemas/objects"
 import { handleRouteError, parseOptionalInt, toIsoString } from "../utils/http"
+import { queryText } from "../utils/query-text"
 import { noteRequestSubject } from "../utils/request-timing"
 
 // Object files are served to shared sessions, which name their grant in the query.
@@ -378,6 +379,7 @@ export function registerObjectRoutes(app: Elysia, host: SixbHostView) {
         }
       },
       {
+        transform: queryText("q"),
         query: ObjectSearchQuerySchema,
         response: {
           200: ObjectSearchResponseSchema,
