@@ -9,10 +9,15 @@ import {
   type AppendAgentMessageInput,
   type SaveAgentRunStepWork,
 } from "../storage/agents"
+import { RUN_LEASE_MS } from "../storage/run-claim"
 import { agentRunClaimExecutionToken, createAgentRunExecutionToken } from "./ids"
 import { AGENT_INLINE_IMAGE_LIMITS } from "./inline-images"
 import type { AgentMessagePart } from "./message"
-import { AgentExecutionLostError, AgentRunRefusedError } from "./run-fence"
+import {
+  AgentExecutionLostError,
+  AgentRunRefusedError,
+  isTerminalOrExecutionGone,
+} from "./run-fence"
 import { agentRunLeaseLapsed, endInterruptedAgentRun } from "./run-liveness"
 import {
   type AgentRunSession,
@@ -96,7 +101,7 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
       ownMessages(session.run, (messages ?? []) as readonly AppendAgentMessageInput[])
     ),
   assertOwned: (session) => session.assertOwned(),
-  renewLease: (session, [leaseExpiresAt]) => renew(session, capLease(leaseExpiresAt as string)),
+  renewLease: (session, [leaseExpiresAt]) => renew(session, grantedLease(leaseExpiresAt as string)),
   "heldCalls.holdsRun": (session) => session.heldCalls.holdsRun(),
   "heldCalls.pausesAfterStep": (session) => session.heldCalls.pausesAfterStep(),
   "inbox.takeSteers": (session, [input]) =>
@@ -120,13 +125,13 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
       input as Parameters<AgentRunSession["children"]["clearAttempt"]>[0]
     ),
   "children.cancel": (session, [runId]) => session.children.cancel(runId as string),
+  "children.fail": (session, args) =>
+    session.children.fail(...(args as Parameters<AgentRunSession["children"]["fail"]>)),
   "threads.message": (session, [messageId]) => session.threads.message(messageId as string),
   "threads.messages": (session, [input]) =>
     session.threads.messages(input as Parameters<AgentRunSession["threads"]["messages"]>[0]),
   // It only carries live records, as any operation may.
   events: () => null,
-  "children.fail": (session, args) =>
-    session.children.fail(...(args as Parameters<AgentRunSession["children"]["fail"]>)),
   callTool: (session, [call, options], signal) =>
     session.callTool(call as Parameters<AgentRunSession["callTool"]>[0], {
       ...((options ?? {}) as { maxFileBytes?: number; contextDirectory?: string }),
@@ -320,8 +325,25 @@ export async function claimAgentRunForRunner(
         }
       : null
 
-  const again = claimed(input.run)
-  if (again) return again
+  // A claim that went through already, asked again as its answer was lost: its lease starts over, as
+  // it ran while its runner did not hear of it.
+  const holdAgain = async (run: AgentRunRecord): Promise<ClaimedAgentRun | null> => {
+    try {
+      return claimed(
+        await host.storage.agents.runs.confirmExecutionOwnership({
+          projectId: host.projectId,
+          id: run.id,
+          executionToken,
+          leaseExpiresAt: new Date(grantedLease(input.leaseExpiresAt)),
+        })
+      )
+    } catch (error) {
+      if (isTerminalOrExecutionGone(error)) return null
+      throw error
+    }
+  }
+
+  if (claimed(input.run)) return holdAgain(input.run)
   if (input.run.status === "running") {
     const ended =
       agentRunLeaseLapsed(input.run) &&
@@ -337,7 +359,7 @@ export async function claimAgentRunForRunner(
 
   const session = await claimAgentRun(host, {
     run: input.run,
-    leaseExpiresAt: capLease(input.leaseExpiresAt),
+    leaseExpiresAt: grantedLease(input.leaseExpiresAt),
     executionToken,
     ...(input.onComputer ? { onComputer: input.onComputer } : {}),
     ...(input.run.kind === "subagent" ? { cancelWith: [input.run.parentRunId] } : {}),
@@ -358,10 +380,19 @@ export async function claimAgentRunForRunner(
  */
 const MAX_RUNNER_LEASE_MS = 2 * 60_000
 
-function capLease(leaseExpiresAt: string): string {
-  const latest = Date.now() + MAX_RUNNER_LEASE_MS
+/**
+ * The lease a runner gets for the one it asked for: at least a whole one from now, by the server's
+ * clock. A request made again after its connection was lost names a time that nears, or passed, and a
+ * computer's clock may be behind.
+ */
+function grantedLease(leaseExpiresAt: string): string {
+  const now = Date.now()
+  const latest = now + MAX_RUNNER_LEASE_MS
   const requested = new Date(leaseExpiresAt).getTime()
-  return new Date(Number.isFinite(requested) ? Math.min(requested, latest) : latest).toISOString()
+  const granted = Number.isFinite(requested)
+    ? Math.min(Math.max(requested, now + RUN_LEASE_MS), latest)
+    : latest
+  return new Date(granted).toISOString()
 }
 
 /**

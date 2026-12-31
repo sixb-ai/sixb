@@ -23,9 +23,10 @@ import { underFakeTime } from "./helpers/fake-time"
 // operation one request to the server's handler, with no network between them.
 
 const claimOverHttp: ClaimAgentRunSession = async (host, input) => {
+  const lapsed = new Date(input.leaseExpiresAt).getTime() <= Date.now()
   const claimed =
-    input.run.status === "running"
-      ? await takeOver(host, input)
+    input.run.status === "running" || lapsed
+      ? await claimInProcess(host, input)
       : await claimAgentRunForRunner(host, input)
   if (!claimed) return null
   return createHttpAgentRunSession({
@@ -38,10 +39,10 @@ const claimOverHttp: ClaimAgentRunSession = async (host, input) => {
 }
 
 /**
- * A runner over HTTP claims only a queued run, so the suite takes a running one over in process,
- * as the lapsed-run sweep does. The sessions it fences are still reached over HTTP.
+ * A runner over HTTP claims only a queued run, for a minute at least, so the suite takes a running
+ * one over, and leaves one lapsed, in process. The sessions it fences are still reached over HTTP.
  */
-async function takeOver(...args: Parameters<ClaimAgentRunSession>) {
+async function claimInProcess(...args: Parameters<ClaimAgentRunSession>) {
   const [host] = args
   const session = await claimAgentRun(...args)
   if (!session) return null
@@ -166,6 +167,61 @@ describe("a runner whose answers are lost", () => {
     expect((await claim("claim-1"))?.runnerToken).toBe(first.runnerToken)
     expect(await claim("claim-2", first.run as typeof run)).toBeNull()
     expect(await claim("claim-2")).toBeNull()
+  })
+
+  // Guard proof: answer `claimed(input.run)` in place of holdAgain in claimAgentRunForRunner, or
+  // grant the time a runner names in grantedLease; the turn starts with a lease that lapsed.
+  test("holds the run for a whole lease from when the server hears it, however late", async () => {
+    jest.useFakeTimers()
+    const claimedAt = Date.now()
+    const { host, run, storage } = await seedAgentRun()
+    // Named once, as the runner first asked: its computer then lost its network.
+    const leaseExpiresAt = new Date(claimedAt + 60_000).toISOString()
+    const claim = (asRead = run) =>
+      claimAgentRunForRunner(host, { run: asRead, leaseExpiresAt, claimId: "claim-1" })
+    const heldFor = async () => {
+      const held = await storage.agents.runs.getById({ projectId: run.projectId, id: run.id })
+      return (held?.execution?.leaseExpiresAt.getTime() ?? 0) - Date.now()
+    }
+
+    jest.setSystemTime(claimedAt + 62_000)
+    const first = await claim()
+    expect(await heldFor()).toBe(60_000)
+
+    // Heard, but its answer was lost: asked again once the network is back.
+    jest.setSystemTime(claimedAt + 130_000)
+    const again = await claim(first?.run as typeof run)
+    expect(again?.runnerToken).toBe(first?.runnerToken)
+    expect(await heldFor()).toBe(60_000)
+
+    // A renewal from a computer whose clock is behind holds it as long.
+    const session = createHttpAgentRunSession({
+      apiUrl: "http://sixb.test",
+      runnerToken: again?.runnerToken ?? "",
+      run: again?.run as typeof run,
+      fetch: async (request) =>
+        (await serveAgentRunSession(host, request)) ?? new Response(null, { status: 404 }),
+    })
+    jest.setSystemTime(claimedAt + 150_000)
+    await session.renewLease(new Date(claimedAt).toISOString())
+    expect(await heldFor()).toBe(60_000)
+  })
+
+  // Guard proof: return the run as it was read in place of null in holdAgain; its runner works on a
+  // turn that ended.
+  test("does not hold again a run that ended while its answer was lost", async () => {
+    const { host, run, storage } = await seedAgentRun()
+    const claim = (asRead = run) =>
+      claimAgentRunForRunner(host, { run: asRead, leaseExpiresAt: LEASE, claimId: "claim-1" })
+    const first = await claim()
+    await storage.agents.runs.finish({
+      projectId: run.projectId,
+      id: run.id,
+      executionToken: first?.run.execution?.token ?? "",
+      status: "cancelled",
+    })
+
+    expect(await claim(first?.run as typeof run)).toBeNull()
   })
 
   // Guard proof: make callTool repeat as other operations do; the tool runs twice.

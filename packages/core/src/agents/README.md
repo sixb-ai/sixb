@@ -152,9 +152,9 @@ the session refuses a run token, and the rest of the API refuses a runner token.
 claim            POST /api/agent-runs/:runId/claim, as the person who asked for the turn
                  children.claim, with the turn's runner token, for a child of that turn
                  a queued run only: one whose runner stopped ends interrupted, never replayed
-operations       JSON in, JSON out; dates, bytes and maps tagged (run-session-wire.ts)
 children.fail    ends a queued child its runner could not claim, as nothing else would start it
                  and its turn waits for it
+operations       JSON in, JSON out; dates, bytes and maps tagged (run-session-wire.ts)
 models.stream    the provider's events, one JSON line each; the server admits and records the call;
                  an error event crosses as an error; an interrupted call (a lost connection, a
                  response its provider broke off) crosses as one, so the runner's loop asks again
@@ -168,11 +168,13 @@ A connection that is lost loses no run. A request is made again for about a minu
 lease lasts, so every operation is safe to ask twice:
 
 - A claim names itself (`claimId`), and the run's execution token comes from that name: asked again,
-  it answers the run it already holds.
+  it answers the run it already holds, its lease started over.
+- A lease lasts at least a minute from the server's clock, whatever time the runner names: a request
+  that waited out an outage names one that nears or passed.
 - `takeSteers` answers a step the messages it already gave it, and the stream publishes a live record
   once.
-- `callTool` and `artifacts.publish` act, so they are made again only when the connection never
-  opened. Otherwise the agent reads that the call may have gone through, and checks.
+- `callTool` acts, so it is made again only when the connection never opened. Otherwise the agent
+  reads that the call may have gone through, and checks.
 - `models.stream` is a new call each time, admitted and recorded on its own: the lost one may have
   been billed.
 - `finish` asked again after it was recorded answers that the run is no longer its runner's, which a
