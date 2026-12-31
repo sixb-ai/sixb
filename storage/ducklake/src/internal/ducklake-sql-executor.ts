@@ -154,9 +154,9 @@ export class DuckLakeSqlExecutor implements LakeSqlExecutor<"duckdb"> {
           stepLineage === undefined || sourceVersions === undefined
             ? unanalyzedLineage(target, input.producer)
             : resolveStepLineage(stepLineage, [...sourceVersions.values()]),
-        applyChanges: async (runtime, context) => {
+        applyChanges: async (_, context) => {
           const changes = await this.applySqlTransform({
-            runtime,
+            runtime: input.signal ? runtime.interruptedBy(input.signal) : runtime,
             target,
             mode: input.mode,
             sql,

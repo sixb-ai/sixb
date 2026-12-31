@@ -454,6 +454,7 @@ function wrapExclusiveRuntime(
     query: (sql, values) => runtime.query(sql, values),
     withAppender: (tableName, useAppender) => runtime.withAppender(tableName, useAppender),
     discard: () => runtime.discard(),
+    interruptedBy: (signal) => runtime.interruptedBy(signal),
   }
 }
 
@@ -490,6 +491,7 @@ async function captureExclusiveSql<T>(
           withAppender: (tableName, useAppender) =>
             exclusiveRuntime.withAppender(tableName, useAppender),
           discard: () => exclusiveRuntime.discard(),
+          interruptedBy: (signal) => exclusiveRuntime.interruptedBy(signal),
         }),
       session
     )
@@ -544,6 +546,7 @@ async function recordStatements(storage: DuckLakeStorage) {
           },
           withAppender: exclusive.withAppender.bind(exclusive),
           discard: () => exclusive.discard(),
+          interruptedBy: (signal) => exclusive.interruptedBy(signal),
         }),
       session
     )

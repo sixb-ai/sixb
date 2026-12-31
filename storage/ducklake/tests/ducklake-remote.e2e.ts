@@ -4,8 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { change, col, type DatasetDefinition, defineDataset } from "@sixb/core"
-import type { DatasetVersion, DatasetWriteCommitResult } from "@sixb/core/lake-storage"
-import { SQL } from "bun"
+import type {
+  DatasetVersion,
+  DatasetWriteCommitResult,
+  SqlTransformBody,
+} from "@sixb/core/lake-storage"
+import { S3Client, SQL } from "bun"
 import { type DuckDbSecretOptions, DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import type { DuckDbRuntime } from "../src/internal/duckdb-runtime"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
@@ -542,6 +546,59 @@ describe("DuckLakeStorage remote catalogs", () => {
       expect(await collectRows(storage.readRows({ datasetId: dataset.id }))).toEqual([
         { orderId: "ord_1" },
       ])
+    } finally {
+      await storage.close()
+    }
+  })
+
+  test("a transform cancelled once it is on S3 leaves no version and no file", async () => {
+    // Red check: drop `input.beforeCommit?.()` from `execute`; the version and its file stay.
+    const orders = defineDataset(`raw.pg.s3.orders.${randomId()}`, {
+      schema: [col("orderId", "string")],
+    })
+    const copy = defineDataset(`clean.pg.s3.orders.${randomId()}`, {
+      schema: [col("orderId", "string")],
+    })
+    const prefix = `lake/${randomId()}`
+    const storage = new DuckLakeStorage({
+      catalog: postgresCatalog(),
+      dataPath: `s3://${s3Bucket()}/${prefix}`,
+      secrets: [s3Secret()],
+    })
+    const files = () => s3FilesUnder(prefix)
+
+    try {
+      await storage.createDataset(orders)
+      await storage.createDataset(copy)
+      const write = await storage.beginWrite({ dataset: orders, mode: "snapshot" })
+      await write.writeRows(Array.from({ length: 3_000 }, (_, i) => ({ orderId: `ord_${i}` })))
+      await write.commit()
+      const before = await files()
+
+      const sql: SqlTransformBody<"duckdb"> = ({ orders }) => `SELECT orderId FROM ${orders}`
+      const transform = {
+        sources: { orders: { dataset: orders } },
+        target: copy,
+        mode: "snapshot",
+        sql,
+      } as const
+      let uploaded: readonly string[] = []
+      const refused = await storage.sql
+        .execute({
+          ...transform,
+          beforeCommit: async () => {
+            uploaded = await files()
+            throw new Error("run cancelled")
+          },
+        })
+        .catch((error: unknown) => error)
+
+      expect(String(refused)).toContain("run cancelled")
+      expect(uploaded.length).toBeGreaterThan(before.length)
+      expect(await files()).toEqual(before)
+      expect(await storage.getLatestVersion(copy.id)).toBeNull()
+
+      expect((await storage.sql.execute(transform)).rowCount).toBe(3_000)
     } finally {
       await storage.close()
     }
@@ -2119,7 +2176,7 @@ function postgresCatalog(): Extract<DuckLakeStorageOptions["catalog"], { type: "
   }
 }
 
-function s3Secret(): DuckDbSecretOptions {
+function s3Secret() {
   return {
     type: "s3",
     keyId: process.env.SIXB_DUCKLAKE_S3_KEY_ID ?? "sixb",
@@ -2129,11 +2186,24 @@ function s3Secret(): DuckDbSecretOptions {
     urlStyle: "path",
     useSsl: false,
     scope: `s3://${s3Bucket()}`,
-  }
+  } as const satisfies DuckDbSecretOptions
 }
 
 function s3Bucket(): string {
   return process.env.SIXB_DUCKLAKE_S3_BUCKET ?? "sixb-ducklake"
+}
+
+async function s3FilesUnder(prefix: string): Promise<readonly string[]> {
+  const { keyId, secret, region, endpoint } = s3Secret()
+  const client = new S3Client({
+    accessKeyId: keyId,
+    secretAccessKey: secret,
+    region,
+    bucket: s3Bucket(),
+    endpoint: `http://${endpoint}`,
+  })
+  const { contents } = await client.list({ prefix: `${prefix}/` })
+  return (contents ?? []).map((file) => file.key).sort()
 }
 
 function connectionsOf(storage: DuckLakeStorage) {

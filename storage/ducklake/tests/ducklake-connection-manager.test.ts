@@ -583,6 +583,10 @@ class RecordingExclusiveRuntime implements DuckDbExclusiveRuntime {
 
   discard(): void {}
 
+  interruptedBy(): DuckDbExclusiveRuntime {
+    return this
+  }
+
   run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
     return this.runtime.run(sql, values)
   }
@@ -733,6 +737,10 @@ class PausedRefreshExclusiveRuntime implements DuckDbExclusiveRuntime {
   constructor(private readonly runtime: PausedRefreshRuntime) {}
 
   discard(): void {}
+
+  interruptedBy(): DuckDbExclusiveRuntime {
+    return this
+  }
 
   run(sql: string, values?: readonly DuckDBValue[]): Promise<void> {
     void values
