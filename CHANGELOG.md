@@ -8,6 +8,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 - Sixb needs Bun 1.5.0 or later. Run `bun upgrade`, and set `"packageManager": "bun@1.5.0"` in your
   project's `package.json`: a server you deploy to runs the version it names.
+- The Agent image `ghcr.io/sixb-ai/sixb-agent:1.5.0` has Bun 1.5.0. If your agents work in a
+  repository that uses Sixb, move their sandboxes to it before you upgrade Sixb there: `sixb` does
+  not start on the Bun of earlier images.
 
 ### Highlights
 

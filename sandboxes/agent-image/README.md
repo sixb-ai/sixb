@@ -14,7 +14,7 @@ ghcr.io/sixb-ai/sixb-agent:<version>      linux/amd64, linux/arm64
 | Work | Tools |
 | --- | --- |
 | Shell and files | Bash, coreutils, Git, GitHub CLI, ripgrep, jq, curl, zip/unzip, xz, bzip2, 7z, patch, rsync, SQLite |
-| Runtimes | Node 24, Bun 1.4.2, Python 3.11 |
+| Runtimes | Node 24, Bun 1.5.0, Python 3.11 |
 | Python tooling | pip, uv, pytest, ruff |
 | Data and images | pandas, NumPy, PyArrow, matplotlib, Pillow, PyYAML, defusedxml |
 | PDF | ReportLab, pypdf, pdfplumber, Poppler, qpdf |
@@ -194,7 +194,7 @@ JavaScript packages live in `tooling/`, outside the monorepo workspace. Edit
 `tooling/package.json`, then update its lockfile:
 
 ```bash
-docker run --rm -v "$PWD/sandboxes/agent-image/tooling:/tooling" -w /tooling oven/bun:1.4.2 \
+docker run --rm -v "$PWD/sandboxes/agent-image/tooling:/tooling" -w /tooling oven/bun:1.5.0 \
   bun install --lockfile-only
 ```
 
