@@ -32,7 +32,8 @@ export async function configSetsUsers(entry: string): Promise<boolean> {
   const config = Bun.file(entry)
   if (!(await config.exists())) return false
 
-  // Compiled first, which drops the comments and unquotes the key.
+  // Compiled first, which drops the comments. An import that names something `users` sets nothing.
   const transpiler = new Bun.Transpiler({ loader: entry.endsWith("x") ? "tsx" : "ts" })
-  return /[{,]\s*users\s*[:,}]/.test(transpiler.transformSync(await config.text()))
+  const source = transpiler.transformSync(await config.text()).replace(/^import\b[^;]*;/gm, "")
+  return /[{,]\s*(["']?)users\1\s*[:,}]/.test(source)
 }
