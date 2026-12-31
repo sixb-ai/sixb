@@ -248,11 +248,11 @@ describe("the composer's layout", () => {
   // off so the placeholder wraps inside the pill, or a folded box never unfolds once the controls
   // leave room again.
   test("a box too narrow for its placeholder folds to two rows, and unfolds once it fits", () => {
-    let room = 80
+    let room = 180
     const layout = composerLayout(() => room)
 
     try {
-      const view = renderComposer({ placeholder: "Ask anything" })
+      const view = renderComposer({ placeholder: "Ask anything about late orders" })
       const expanded = () =>
         view.input().closest(".sixb-composer-surface")?.hasAttribute("data-expanded")
       expect(expanded()).toBe(true)
@@ -263,7 +263,7 @@ describe("the composer's layout", () => {
 
       // A run ends and its Stop button leaves: only the spacer beside `+` widens.
       type(view.input(), "")
-      room = 180
+      room = 300
       layout.resize()
       expect(expanded()).toBe(false)
     } finally {
