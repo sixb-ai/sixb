@@ -162,4 +162,25 @@ export class InMemoryAuthInvitationStore implements AuthInvitationStore {
     this.state.invitations.set(key, cloneRecord(next))
     return cloneRecord(next)
   }
+
+  async changeEmail(params: {
+    readonly projectId: string
+    readonly from: string
+    readonly to: string
+    readonly changedAt: Date
+  }): Promise<void> {
+    const from = normalizeEmail(params.from)
+    const changedAt = cloneDate(params.changedAt)
+
+    for (const [key, invitation] of this.state.invitations) {
+      if (invitation.projectId !== params.projectId || invitation.email !== from) continue
+
+      this.state.invitations.set(key, {
+        ...invitation,
+        email: normalizeEmail(params.to),
+        ...(invitation.status === "pending" ? { status: "revoked", revokedAt: changedAt } : {}),
+        updatedAt: changedAt,
+      })
+    }
+  }
 }

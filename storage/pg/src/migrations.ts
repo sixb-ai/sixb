@@ -517,6 +517,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("164-artifact-history", artifactHistorySql),
     pgSql("165-pipeline-step-commits", pipelineStepCommitsSql),
     pgSql("166-agent-run-work", agentRunWorkSql),
+    pgSql("167-pending-users", pendingUsersSql),
   ],
 })
 
@@ -643,3 +644,4 @@ import agentRunUploadsSql from "./migrations/163-agent-run-uploads.sql" with { t
 import artifactHistorySql from "./migrations/164-artifact-history.sql" with { type: "text" }
 import pipelineStepCommitsSql from "./migrations/165-pipeline-step-commits.sql" with { type: "text" }
 import agentRunWorkSql from "./migrations/166-agent-run-work.sql" with { type: "text" }
+import pendingUsersSql from "./migrations/167-pending-users.sql" with { type: "text" }

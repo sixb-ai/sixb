@@ -1,6 +1,12 @@
 import type { EventDraft, PropertyChange, UserProfileUpdatedEvent } from "../events/types"
-import type { CompleteSignInResult, InvitationRecord, UserRecord } from "../storage/auth"
-import { toUserProfile, type UserProfile } from "../users/execution"
+import type {
+  CompleteSignInResult,
+  InvitationRecord,
+  UserAttributeValue,
+  UserRecord,
+} from "../storage/auth"
+import { userAttributeValuesEqual } from "../storage/auth/user-profile"
+import type { UserProfile, UserProfileOf } from "../users/profile"
 import type { AuthenticatedUserRequestSession } from "./types"
 
 type ProfileChanges = UserProfileUpdatedEvent["payload"]["changes"]
@@ -11,11 +17,11 @@ type ProfileChanges = UserProfileUpdatedEvent["payload"]["changes"]
  */
 export function signInEvents(
   result: CompleteSignInResult,
-  apiPublicOrigin: string | undefined
+  profileOf: UserProfileOf
 ): readonly EventDraft[] {
-  const user = toUserProfile(result.user, apiPublicOrigin)
+  const user = profileOf(result.user)
 
-  if (result.previousUser === null) {
+  if (!result.previousUser?.joinedAt) {
     return [
       {
         type: "user.joined",
@@ -28,27 +34,34 @@ export function signInEvents(
     ]
   }
 
-  const changes = profileChanges(toUserProfile(result.previousUser, apiPublicOrigin), user)
+  const changes = profileChanges(profileOf(result.previousUser), user)
   if (!hasChanges(changes)) return []
 
   return [{ type: "user.profile.updated", payload: { user, changes } }]
 }
 
-/** A member edited their own profile. Saving the values it already had tells nothing. */
+/**
+ * Someone's profile changed: `caller` edited it, or server code did when there is none. Saving the
+ * values it already had tells nothing.
+ */
 export function profileUpdatedEvents(
-  caller: AuthenticatedUserRequestSession,
   previousUser: UserRecord,
   updatedUser: UserRecord,
-  apiPublicOrigin: string | undefined
+  profileOf: UserProfileOf,
+  caller?: AuthenticatedUserRequestSession
 ): readonly EventDraft[] {
-  const user = toUserProfile(updatedUser, apiPublicOrigin)
-  const changes = profileChanges(toUserProfile(previousUser, apiPublicOrigin), user)
+  const user = profileOf(updatedUser)
+  const changes = profileChanges(profileOf(previousUser), user)
   if (!hasChanges(changes)) return []
 
   return [
     {
       type: "user.profile.updated",
-      payload: { user, changes, requestedBy: requester(caller) },
+      payload: {
+        user,
+        changes,
+        ...(caller === undefined ? {} : { requestedBy: requester(caller) }),
+      },
     },
   ]
 }
@@ -60,7 +73,7 @@ export function profileUpdatedEvents(
 export function statusChangedEvents(
   previousUser: UserRecord,
   user: UserRecord,
-  apiPublicOrigin: string | undefined,
+  profileOf: UserProfileOf,
   caller?: AuthenticatedUserRequestSession
 ): readonly EventDraft[] {
   if (previousUser.status === user.status) return []
@@ -69,7 +82,7 @@ export function statusChangedEvents(
     {
       type: user.status === "suspended" ? "user.suspended" : "user.reactivated",
       payload: {
-        user: toUserProfile(user, apiPublicOrigin),
+        user: profileOf(user),
         ...(caller === undefined ? {} : { requestedBy: requester(caller) }),
       },
     },
@@ -94,31 +107,48 @@ export function invitedEvents(
 }
 
 function profileChanges(before: UserProfile, after: UserProfile): ProfileChanges {
+  const email = fieldChange(before.email, after.email)
   const displayName = fieldChange(before.displayName, after.displayName)
   const avatarUrl = fieldChange(before.avatarUrl, after.avatarUrl)
+  const attributes = attributeChanges(before.attributes, after.attributes)
 
   return {
+    ...(email ? { email } : {}),
     ...(displayName ? { displayName } : {}),
     ...(avatarUrl ? { avatarUrl } : {}),
+    ...(attributes ? { attributes } : {}),
   }
 }
 
-function fieldChange(
-  before: string | undefined,
-  after: string | undefined
-): PropertyChange<string> | undefined {
+function attributeChanges(
+  before: UserProfile["attributes"],
+  after: UserProfile["attributes"]
+): ProfileChanges["attributes"] {
+  const ids = new Set([...Object.keys(before), ...Object.keys(after)])
+  const changes = [...ids].flatMap((id) => {
+    const change = fieldChange(before[id], after[id])
+    return change ? [[id, change] as const] : []
+  })
+
+  return changes.length > 0 ? Object.fromEntries(changes) : undefined
+}
+
+function fieldChange<TValue extends UserAttributeValue>(
+  before: TValue | undefined,
+  after: TValue | undefined
+): PropertyChange<TValue> | undefined {
   if (after === undefined) {
     return before === undefined ? undefined : { operation: "cleared", before, after: null }
   }
 
   if (before === undefined) return { operation: "created", after }
-  if (before === after) return undefined
+  if (userAttributeValuesEqual(before, after)) return undefined
 
   return { operation: "updated", before, after }
 }
 
 function hasChanges(changes: ProfileChanges): boolean {
-  return changes.displayName !== undefined || changes.avatarUrl !== undefined
+  return Object.keys(changes).length > 0
 }
 
 // Only the principal: the session behind it is not part of the event.

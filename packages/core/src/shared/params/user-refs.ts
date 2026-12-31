@@ -4,12 +4,12 @@ import { collectUserRefIds, userReferenceProblem } from "../../ontology/user-ref
 import type { AuthStorage } from "../../storage/auth/types"
 
 /**
- * Reject params that reference a user who does not exist or is not active.
+ * Reject params that reference a user who does not exist or is suspended.
  *
  * Callers run it only when a new run is created: replaying an existing run keeps the params it was
  * accepted with, even if a referenced user was suspended since.
  */
-export async function assertParamUsersActive(input: {
+export async function assertParamUserRefs(input: {
   readonly auth: AuthStorage | undefined
   readonly projectId: string
   readonly schemas: Readonly<Record<string, SchemaOrRef>>

@@ -57,7 +57,7 @@ function ids(page: Awaited<ReturnType<Sixb["users"]["list"]>>): readonly string[
 }
 
 describe("sixb.users", () => {
-  test("lists active members oldest first, with only their profile fields", async () => {
+  test("lists members oldest first, with only their profile fields", async () => {
     const sixb = createTestSixb(await createHost())
 
     const page = await sixb.users.list()
@@ -70,8 +70,15 @@ describe("sixb.users", () => {
           displayName: "Ava Martin",
           avatarUrl: "https://a/ava",
           status: "active",
+          attributes: {},
         },
-        { id: "usr_ben", email: "ben@acme.com", displayName: "Ben Okafor", status: "active" },
+        {
+          id: "usr_ben",
+          email: "ben@acme.com",
+          displayName: "Ben Okafor",
+          status: "active",
+          attributes: {},
+        },
       ],
       hasMore: false,
       total: 2,
@@ -142,6 +149,7 @@ describe("sixb.users", () => {
       id: "usr_cleo",
       email: "cleo@acme.com",
       status: "suspended",
+      attributes: {},
     })
     expect(await sixb.users.get(userRef("usr_missing"))).toBeNull()
   })
@@ -153,6 +161,7 @@ describe("sixb.users", () => {
       id: "usr_cleo",
       email: "cleo@acme.com",
       status: "suspended",
+      attributes: {},
     })
     // Exact, unlike `list({ search })`: part of an address finds no one.
     expect(await sixb.users.get({ email: "cleo@acme" })).toBeNull()
@@ -185,7 +194,7 @@ describe("sixb.users", () => {
       "[Sixb] users.list offset must be a non-negative integer."
     )
     await expect(sixb.users.list({ status: "invited" as "all" })).rejects.toThrow(
-      '[Sixb] users.list status must be "active", "suspended", or "all".'
+      '[Sixb] users.list status must be "pending", "active", "suspended", or "all".'
     )
   })
 

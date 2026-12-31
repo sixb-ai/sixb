@@ -45,7 +45,12 @@ import type { DatasetVersionMarkings } from "../security/dataset-version-marking
 import { createSharesRuntime, type SharesRuntime } from "../shares/execution"
 import { createSyncConnections, visibleSyncConnectionIds } from "../syncs/connections"
 import { createSyncsRuntime, type SyncsRuntime } from "../syncs/execution"
-import { createUsersRuntime, type MemberStatusRuntime, type UsersRuntime } from "../users"
+import {
+  createUsersRuntime,
+  type MembersRuntime,
+  type UserProfileOf,
+  type UsersRuntime,
+} from "../users"
 import { createWorkflowsRuntime, type WorkflowsRuntime } from "../workflows/execution"
 import type { SixbDefinitions } from "./definitions"
 import { shareOntologyMutationRuntime } from "./ontology-mutations"
@@ -103,7 +108,8 @@ export interface SixbDependencies {
   readonly branchesUnavailable: () => BranchesUnavailable | null
   /** A branch production runs: people sign in through production's handover, and no other way. */
   readonly signsInThroughProduction: boolean
-  readonly members: MemberStatusRuntime
+  readonly members: MembersRuntime
+  readonly userProfileOf: UserProfileOf
   readonly blobStorage: BlobStorage
   readonly apiPublicOrigin: () => string | undefined
   readonly lakeStorage: LakeStorage
@@ -263,7 +269,7 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     shares: createSharesRuntime(runtime, execution, dependencies.definitions.shares, {
       signsInThroughProduction: dependencies.signsInThroughProduction,
     }),
-    users: createUsersRuntime(runtime, dependencies.members, dependencies.apiPublicOrigin),
+    users: createUsersRuntime(runtime, dependencies.members, dependencies.userProfileOf),
     branches: createBranchesRuntime(runtime, execution, {
       previewDomain: dependencies.previewDomain,
       unavailable: dependencies.branchesUnavailable,

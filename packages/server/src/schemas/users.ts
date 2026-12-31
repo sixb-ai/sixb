@@ -6,8 +6,8 @@ export const MAX_USERS_SEARCH_LENGTH = 200
 export const MAX_USER_EMAIL_LENGTH = 320
 
 export const ListUsersQuerySchema = z.object({
-  /** Which members to list. Defaults to `active`. */
-  status: z.enum(["active", "suspended", "all"]).optional(),
+  /** Which members to list. Defaults to everyone but suspended members. */
+  status: z.enum(["pending", "active", "suspended", "all"]).optional(),
   /** Part of a display name or email, matched ignoring case. */
   search: z.string().max(MAX_USERS_SEARCH_LENGTH).optional(),
   /** The id of a group the project defines: only its members. */

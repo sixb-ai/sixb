@@ -56,7 +56,7 @@ export function directAccessOf(
 }
 
 /**
- * The entries to share an artifact with, checked: users who are active members of the project,
+ * The entries to share an artifact with, checked: members of the project who are not suspended,
  * other than its owner; groups the project defines; each principal once, as a viewer or an editor.
  */
 export async function checkShareEntries(input: {
@@ -157,8 +157,8 @@ function describe(principal: ArtifactAccessPrincipal): string {
 }
 
 /**
- * Whom an entry names, by id: a user, by id or by email, only while they are an active member of
- * the project.
+ * Whom an entry names, by id: a user, by id or by email, unless they are suspended. Someone who has
+ * not signed in yet finds what was shared with them once they do.
  */
 async function resolvedPrincipal(
   runtime: SixbRuntimeContext,

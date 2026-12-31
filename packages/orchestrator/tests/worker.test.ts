@@ -1011,7 +1011,7 @@ describe("OrchestratorWorker", () => {
       createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
-    const user = { id: "usr_ava", email: "ava@acme.com", status: "active" } as const
+    const user = { id: "usr_ava", email: "ava@acme.com", status: "active", attributes: {} } as const
     await eventRuntime.append({
       events: [
         {

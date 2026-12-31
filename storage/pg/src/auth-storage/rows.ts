@@ -26,7 +26,10 @@ export interface PgAuthUserRow {
   readonly email: string
   readonly display_name: string | null
   readonly avatar_url: string | null
-  readonly status: UserStatus
+  readonly attributes: UserRecord["attributes"] | string
+  /** `active` for a pending user too: `joined_at` tells them apart. */
+  readonly status: Exclude<UserStatus, "pending">
+  readonly joined_at: PgDate | null
   readonly suspension_source: UserSuspensionSource | null
   readonly created_at: PgDate
   readonly updated_at: PgDate
@@ -178,7 +181,9 @@ export function rowToUserRecord(row: PgAuthUserRow): UserRecord {
     email: row.email,
     displayName: row.display_name ?? undefined,
     avatarUrl: row.avatar_url ?? undefined,
-    status: row.status,
+    attributes: parseAttributes(row.attributes),
+    status: row.status === "active" && !row.joined_at ? "pending" : row.status,
+    ...(row.joined_at === null ? {} : { joinedAt: toDate(row.joined_at) }),
     ...(row.suspension_source === null ? {} : { suspensionSource: row.suspension_source }),
     createdAt: toDate(row.created_at),
     updatedAt: toDate(row.updated_at),
@@ -377,6 +382,11 @@ function principalFromColumns(row: {
 
 function invitationCreatorFromRow(row: PgAuthInvitationRow): Principal | undefined {
   return principalFromColumns(row)
+}
+
+function parseAttributes(value: PgAuthUserRow["attributes"]): UserRecord["attributes"] {
+  if (typeof value === "string") return JSON.parse(value) as UserRecord["attributes"]
+  return structuredClone(value)
 }
 
 function parseOptionalRecord(

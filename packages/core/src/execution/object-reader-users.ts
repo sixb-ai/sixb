@@ -1,17 +1,17 @@
 import type { UserExpansionPlan } from "../objects/query/user-expansions"
 import type { OntologyRegistry } from "../ontology"
 import { isUserRef, isUserRefPropertySchema } from "../ontology/user-ref"
-import type {
-  AuthUserStore,
-  ExpandedLinkValue,
-  ObjectRow,
-  ObjectRowUsers,
-  UserRecord,
-} from "../storage"
-import { toUserProfile } from "../users/execution"
+import type { AuthUserStore, ExpandedLinkValue, ObjectRow, ObjectRowUsers } from "../storage"
+import type { UserProfile, UserProfileOf } from "../users/profile"
 
 /** Ids read per storage call: one call for a typical page, bounded for the largest. */
 const LOOKUP_BATCH_SIZE = 500
+
+/** The members expanded user properties resolve against. */
+export interface MemberDirectory {
+  readonly users: AuthUserStore
+  readonly profileOf: UserProfileOf
+}
 
 /** One expanded property of one row, and the member ids its value holds, in stored order. */
 interface UserSlot {
@@ -35,35 +35,25 @@ export async function attachUserProfiles(input: {
   readonly ontology: OntologyRegistry
   readonly projectId: string
   readonly canViewUsers: boolean
-  readonly users: AuthUserStore | undefined
-  /** Where the URLs of uploaded pictures start. */
-  readonly apiPublicOrigin: string | undefined
+  readonly directory: MemberDirectory | undefined
 }): Promise<void> {
   const slots: UserSlot[] = []
   collectSlots(input.rows, input.plan, input.ontology, slots)
 
   if (!input.canViewUsers) return
 
-  const records = await readUsers(input, slots)
+  const profiles = await readProfiles(input, slots)
 
   for (const slot of slots) {
-    slot.users[slot.propertyId] = expandedValue(slot, records, input.apiPublicOrigin)
+    slot.users[slot.propertyId] = expandedValue(slot, profiles)
   }
 }
 
 // An array keeps its members in order and skips ids no member has; a single reference to no
 // member, or an empty one, is `null`.
-function expandedValue(
-  slot: UserSlot,
-  records: ReadonlyMap<string, UserRecord>,
-  apiPublicOrigin: string | undefined
-) {
-  const profiles = slot.ids.flatMap((id) => {
-    const record = records.get(id)
-    return record ? [toUserProfile(record, apiPublicOrigin)] : []
-  })
-
-  return slot.many ? profiles : (profiles[0] ?? null)
+function expandedValue(slot: UserSlot, profiles: ReadonlyMap<string, UserProfile>) {
+  const members = slot.ids.flatMap((id) => profiles.get(id) ?? [])
+  return slot.many ? members : (members[0] ?? null)
 }
 
 function collectSlots(
@@ -96,22 +86,25 @@ function collectSlots(
   }
 }
 
-async function readUsers(
-  input: { readonly projectId: string; readonly users: AuthUserStore | undefined },
+async function readProfiles(
+  {
+    projectId,
+    directory,
+  }: { readonly projectId: string; readonly directory: MemberDirectory | undefined },
   slots: readonly UserSlot[]
-): Promise<ReadonlyMap<string, UserRecord>> {
-  const records = new Map<string, UserRecord>()
+): Promise<ReadonlyMap<string, UserProfile>> {
+  const profiles = new Map<string, UserProfile>()
   const ids = [...new Set(slots.flatMap((slot) => slot.ids))]
-  if (!input.users || ids.length === 0) return records
+  if (!directory || ids.length === 0) return profiles
 
   for (let start = 0; start < ids.length; start += LOOKUP_BATCH_SIZE) {
     const batch = ids.slice(start, start + LOOKUP_BATCH_SIZE)
-    for (const record of await input.users.getByIds({ projectId: input.projectId, ids: batch })) {
-      records.set(record.id, record)
+    for (const record of await directory.users.getByIds({ projectId, ids: batch })) {
+      profiles.set(record.id, directory.profileOf(record))
     }
   }
 
-  return records
+  return profiles
 }
 
 // A single reference, or the references of an array in order. Anything else holds no member.

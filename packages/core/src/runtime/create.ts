@@ -42,6 +42,7 @@ import type { ParamsConfig } from "../shared/params/types"
 import type { ShareDefinition } from "../shares"
 import type { Storage } from "../storage"
 import type { SyncDefinition } from "../syncs"
+import type { UsersOptions } from "../users"
 import type { WorkflowDefinition } from "../workflows"
 import { RuntimeError } from "./errors"
 import { SixbHost } from "./host"
@@ -104,6 +105,8 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   /** Migrations to register in addition to auto-discovered `migrations/` exports. */
   migrations?: readonly MigrationDefinition[]
   auth?: SixbAuthConfig
+  /** What the project knows about its members, such as their job title or their manager. */
+  users?: UsersOptions
   /**
    * Where the project's code lives, such as `{ repository: "acme/operations" }`: production follows
    * its git branches there. It says when a push is not deployed yet, and drops a deleted branch's
@@ -200,6 +203,7 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     migrations: [...(options.migrations ?? []), ...definitions.migrations],
     definitionFolders: { ...definitions.folders, objectTypes: discoveredOntology.folders },
     auth,
+    users: options.users,
     source: options.source,
     // Previews are production's to open, never another branch's.
     previewDomain: branch ? undefined : process.env[PREVIEW_DOMAIN_ENV] || undefined,

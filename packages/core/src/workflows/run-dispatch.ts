@@ -9,7 +9,7 @@ import type { GroupCatalog } from "../ontology/group-ref"
 import type { SixbDefinitions } from "../runtime/definitions"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamGroupsDefined } from "../shared/params/group-refs"
-import { assertParamUsersActive } from "../shared/params/user-refs"
+import { assertParamUserRefs } from "../shared/params/user-refs"
 import type {
   CreateExecutionInput,
   Storage,
@@ -442,7 +442,7 @@ async function assertNewWorkflowRunInput(
   input: DispatchWorkflowRunInput,
   request: PreparedWorkflowRun
 ): Promise<void> {
-  await assertParamUsersActive({
+  await assertParamUserRefs({
     auth: input.storage.auth,
     projectId: input.projectId,
     schemas: input.workflow.input as Readonly<Record<string, SchemaOrRef>>,

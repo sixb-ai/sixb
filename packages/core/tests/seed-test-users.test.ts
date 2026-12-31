@@ -31,8 +31,14 @@ describe("seedTestUsers", () => {
       email: "zoe@acme.com",
       displayName: "Zoe",
       status: "active",
+      attributes: {},
     })
-    expect(ava).toEqual({ id: "usr_ava", email: "ava@acme.com", status: "suspended" })
+    expect(ava).toEqual({
+      id: "usr_ava",
+      email: "ava@acme.com",
+      status: "suspended",
+      attributes: {},
+    })
 
     const task = await sixb.objects(Task).upsert({
       properties: { id: "t1", assignee: userRef("usr_zoe") },

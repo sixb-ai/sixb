@@ -13,8 +13,8 @@ export interface MemberDirectory {
 
 /**
  * Reads the member directory once per run, so every row of the run resolves against the same
- * members. Suspended members match too: the source still names them. `undefined` when the
- * projection maps no users, so other projections never read the directory.
+ * members. Pending and suspended members match too: the source names them all the same. `undefined`
+ * when the projection maps no users, so other projections never read the directory.
  */
 export async function loadMemberDirectory(
   runtime: ProjectionWorkerContext,

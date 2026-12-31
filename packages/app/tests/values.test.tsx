@@ -128,8 +128,14 @@ describe("a recorded value", () => {
       email: "ava@acme.com",
       displayName: "Ava Martin",
       status: "active",
+      attributes: {},
     }
-    const ben: GetUserResponse = { id: "usr_2", email: "ben@acme.com", status: "suspended" }
+    const ben: GetUserResponse = {
+      id: "usr_2",
+      email: "ben@acme.com",
+      status: "suspended",
+      attributes: {},
+    }
     // The member picker's lookup: a member it named names the chip too. Removal proof: give the
     // chip a query of its own and it shows the ids.
     queryClient.setQueryData(userQueryOptions(ava.id).queryKey, ava)

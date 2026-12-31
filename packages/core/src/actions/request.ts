@@ -21,7 +21,7 @@ import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import type { SixbRuntimeContext } from "../runtime/types"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamGroupsDefined } from "../shared/params/group-refs"
-import { assertParamUsersActive } from "../shared/params/user-refs"
+import { assertParamUserRefs } from "../shared/params/user-refs"
 import {
   type ActionRunRecord,
   type ActionRunSimulation,
@@ -137,7 +137,7 @@ export async function requestAction(
       payload,
       assertCanReuse,
       assertNewRun: async () => {
-        await assertParamUsersActive({
+        await assertParamUserRefs({
           auth: runtime.storage.auth,
           projectId,
           schemas: paramSchemas,

@@ -1,4 +1,5 @@
 import type { Principal } from "@sixb/core"
+import type { UserProfileFields } from "@sixb/core/internal/storage"
 import type {
   CompleteAuthSessionInput,
   CreateAuthSessionInput,
@@ -126,6 +127,29 @@ export async function getUserRowByEmail(
   )
 
   return row ?? null
+}
+
+/** Writes every field a profile update or a sign-in may change, for a user the caller holds locked. */
+export async function writeUserProfile(
+  sql: SQLClient,
+  user: UserRecord,
+  profile: UserProfileFields,
+  updatedAt: Date
+): Promise<UserRecord> {
+  const [row] = await sql<PgAuthUserRow[]>`
+    UPDATE auth_users
+    SET email = ${profile.email},
+        display_name = ${profile.displayName ?? null},
+        avatar_url = ${profile.avatarUrl ?? null},
+        attributes = ${JSON.stringify(profile.attributes)}::text::jsonb,
+        joined_at = ${profile.joinedAt ?? null},
+        updated_at = ${updatedAt}
+    WHERE project_id = ${user.projectId}
+      AND id = ${user.id}
+    RETURNING *
+  `
+
+  return rowToUserRecord(row)
 }
 
 export async function requireUserById(

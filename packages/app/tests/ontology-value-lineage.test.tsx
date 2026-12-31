@@ -170,6 +170,7 @@ const alice: GetUserResponse = {
   email: "alice@northline.test",
   displayName: "Alice Martin",
   status: "active",
+  attributes: {},
 }
 
 const values = {

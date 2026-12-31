@@ -161,7 +161,7 @@ describe("evaluateEventSchedule", () => {
   test("builds a member's occurrence context from the selected event", async () => {
     const schedule = defineSchedule("member-joined").on(events.users().joined())
     const runtime = new DomainEventService({ projectId: "test", storage: new InMemoryStorage() })
-    const user = { id: "usr_ava", email: "ava@acme.com", status: "active" } as const
+    const user = { id: "usr_ava", email: "ava@acme.com", status: "active", attributes: {} } as const
     const [joined, suspended] = await runtime.append({
       events: [
         { type: "user.joined", payload: { user, invitationId: "inv_ava" } },

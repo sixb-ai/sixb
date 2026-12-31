@@ -54,7 +54,6 @@ import {
 import type { OntologyRegistry } from "../ontology"
 import type { AppliedMarkings } from "../security/applied-markings"
 import type {
-  AuthUserStore,
   LinkBatchKey,
   ObjectFacetRequest,
   ObjectLinkRow,
@@ -64,12 +63,11 @@ import type {
 } from "../storage"
 import { assertObjectReadOutputWithinLimit, MAX_OBJECT_READ_FACETS } from "../storage"
 import { createCurrentUser, type CurrentUser } from "../users/current-user"
-import { toUserProfile } from "../users/execution"
 import { captureExecutionScope, resolveExecutionScopeAuthorization } from "./authorization"
 import type { Clearance } from "./object-reader-clearance"
 import { ObjectReaderOntology } from "./object-reader-ontology"
 import { ObjectReaderSecurity } from "./object-reader-security"
-import { attachUserProfiles } from "./object-reader-users"
+import { attachUserProfiles, type MemberDirectory } from "./object-reader-users"
 import type { ReaderGroups } from "./reader-groups"
 import type { ExecutionScope } from "./types"
 import { uniqueLookupKey } from "./unique-lookup"
@@ -114,8 +112,7 @@ class AuthorizedObjectReaderImpl {
   readonly #security: ObjectReaderSecurity
   readonly #models: ObjectReaderModels
   readonly #storage: ObjectReadStorage
-  readonly #users: AuthUserStore | undefined
-  readonly #apiPublicOrigin: (() => string | undefined) | undefined
+  readonly #directory: MemberDirectory | undefined
 
   constructor(
     key: typeof readerConstructionKey,
@@ -124,8 +121,7 @@ class AuthorizedObjectReaderImpl {
       readonly security: ObjectReaderSecurity
       readonly models: ObjectReaderModels
       readonly storage: ObjectReadStorage
-      readonly users?: AuthUserStore
-      readonly apiPublicOrigin?: () => string | undefined
+      readonly directory?: MemberDirectory
     }
   ) {
     if (key !== readerConstructionKey) {
@@ -135,8 +131,7 @@ class AuthorizedObjectReaderImpl {
     this.#security = input.security
     this.#models = input.models
     this.#storage = input.storage
-    this.#users = input.users
-    this.#apiPublicOrigin = input.apiPublicOrigin
+    this.#directory = input.directory
   }
 
   static assertBound(reader: AuthorizedObjectReaderImpl, scope: ExecutionScope): void {
@@ -162,10 +157,7 @@ class AuthorizedObjectReaderImpl {
         security,
         models: reader.#models,
         storage: objectStorageForAuthority(security, objects),
-        ...(reader.#users === undefined ? {} : { users: reader.#users }),
-        ...(reader.#apiPublicOrigin === undefined
-          ? {}
-          : { apiPublicOrigin: reader.#apiPublicOrigin }),
+        ...(reader.#directory === undefined ? {} : { directory: reader.#directory }),
       })
 
       Object.freeze(rebound)
@@ -660,16 +652,16 @@ class AuthorizedObjectReaderImpl {
    */
   async requestingUser(): Promise<CurrentUser | null> {
     const requester = this.#security.requestingUser
-    if (!requester || !this.#users) return null
+    if (!requester || !this.#directory) return null
 
     const [record, groups] = await Promise.all([
-      this.#users.getById({ projectId: this.projectId, id: requester.id }),
+      this.#directory.users.getById({ projectId: this.projectId, id: requester.id }),
       this.#security.requestingGroups(),
     ])
     if (!record) return null
 
     return createCurrentUser({
-      ...toUserProfile(record, this.#apiPublicOrigin?.()),
+      ...this.#directory.profileOf(record),
       groupIds: groups.map((group) => group.id),
     })
   }
@@ -771,8 +763,7 @@ class AuthorizedObjectReaderImpl {
       ontology: this.#ontology.registry,
       projectId: this.#security.runtime.projectId,
       canViewUsers: isRuntimeAllowed(this.#security.runtime, { kind: "users.view" }),
-      users: this.#users,
-      apiPublicOrigin: this.#apiPublicOrigin?.(),
+      directory: this.#directory,
     })
   }
 
@@ -877,9 +868,7 @@ export function createAuthorizedObjectReader(input: {
   /** Markings of the dataset versions projections applied; the code's markings alone without. */
   readonly appliedMarkings?: AppliedMarkings
   /** The member directory expanded user properties resolve against. */
-  readonly users?: AuthUserStore
-  /** Where the URLs of the pictures those members uploaded start. */
-  readonly apiPublicOrigin?: () => string | undefined
+  readonly directory?: MemberDirectory
   /** What `currentGroups()` resolves against. */
   readonly groups?: ReaderGroups
 }): AuthorizedObjectReader {
@@ -904,8 +893,7 @@ export function createAuthorizedObjectReader(input: {
       ...(input.rerankingModels === undefined ? {} : { reranking: input.rerankingModels }),
     }),
     storage,
-    ...(input.users === undefined ? {} : { users: input.users }),
-    ...(input.apiPublicOrigin === undefined ? {} : { apiPublicOrigin: input.apiPublicOrigin }),
+    ...(input.directory === undefined ? {} : { directory: input.directory }),
   })
   Object.freeze(reader)
   return reader

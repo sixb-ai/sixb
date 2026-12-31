@@ -48,7 +48,8 @@ export function signInAvatarUrl(value: unknown): string | undefined {
   return typeof value === "string" ? (canonicalAvatarUrl(value.trim()) ?? undefined) : undefined
 }
 
-function normalizeDisplayName(value: string): string | null {
+/** A name a person or an administrator types, or `null` when it is blank. */
+export function normalizeDisplayName(value: string): string | null {
   const name = value.trim()
   if (!name) {
     return null

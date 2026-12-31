@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { AiMoneySchema } from "./ai-accounting"
+import { AuthUserStatusSchema } from "./auth"
 
 const IsoDateSchema = z.string().datetime({ offset: true })
 
@@ -67,7 +68,7 @@ export const AiLimitSubjectOptionsResponseSchema = z.object({
       id: z.string(),
       email: z.string(),
       displayName: z.string().optional(),
-      status: z.enum(["active", "suspended"]),
+      status: AuthUserStatusSchema,
     })
   ),
   serviceAccounts: z.array(

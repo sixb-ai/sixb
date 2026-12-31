@@ -34,6 +34,7 @@ const ava = {
   email: "ava@acme.com",
   displayName: "Ava Martin",
   status: "active" as const,
+  attributes: {},
 }
 const cleo = { id: "usr_cleo", email: "cleo@acme.com", status: "suspended" as const }
 

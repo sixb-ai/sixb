@@ -297,7 +297,9 @@ const commandTree: readonly CommandNode[] = [
     maximumPositionals: Number.POSITIVE_INFINITY,
     passthrough: true,
   }),
-  command("typegen", "Generate ontology types for typed queries", { options: ["entry"] }),
+  command("typegen", "Generate the types of the ontology and user attributes", {
+    options: ["entry"],
+  }),
   command("build", "Build the runtime and the app for production", {
     options: ["entry", "outdir"],
   }),

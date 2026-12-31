@@ -629,6 +629,11 @@ describe("AI accounting routes", () => {
       email: "former@example.com",
       status: "suspended",
     })
+    await storage.auth.users.addPending({
+      id: "usr_pending",
+      projectId,
+      email: "newcomer@example.com",
+    })
     await storage.auth.serviceAccounts.create({
       id: "svc_billing",
       projectId,
@@ -646,7 +651,9 @@ describe("AI accounting routes", () => {
     const manager = aiRoutes(host, aiUsageAuthorization("manage"))
     const response = await manager.handle(new Request("http://localhost/api/ai/limits/subjects"))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({
+    const subjects = (await response.json()) as { users: { id: string }[] }
+    subjects.users.sort((left, right) => left.id.localeCompare(right.id))
+    expect(subjects as unknown).toEqual({
       groups: [{ id: "finance", label: "Finance", description: "Finance team" }],
       users: [
         {
@@ -654,6 +661,11 @@ describe("AI accounting routes", () => {
           email: "finance@example.com",
           displayName: "Finance Operator",
           status: "active",
+        },
+        {
+          id: "usr_pending",
+          email: "newcomer@example.com",
+          status: "pending",
         },
         {
           id: "usr_suspended",

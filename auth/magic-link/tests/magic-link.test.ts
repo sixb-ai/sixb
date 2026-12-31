@@ -262,6 +262,51 @@ describe("magicLink", () => {
     await expect(peek(token, at("2026-05-16T10:03:00.000Z"))).resolves.toBeNull()
   })
 
+  // To see this fail, treat a pending user in `canRequestMagicLink` as an active one: the link is
+  // then sent, though it cannot sign anyone in.
+  test("sends a pending user a link only once invited, and asks for a name the project lacks", async () => {
+    const storage = new InMemoryAuthStorage()
+    const { messages, sendMagicLink } = createSender()
+    const strategy = magicLink({ allowedDomains: ["acme.com"], sendMagicLink })
+    const invite = (email: string) =>
+      storage.invitations.createOrUpdateActive({
+        id: `inv_${email}`,
+        projectId,
+        email,
+        expiresAt: at("2026-05-23T10:00:00.000Z"),
+      })
+    const peekLatest = () => {
+      const link = linkFromLatestMessage(messages)
+      return strategy.peekMagicLink?.({
+        projectId,
+        authStorage: storage,
+        magicLinkId: link.searchParams.get("magicLinkId") ?? "",
+        token: link.searchParams.get("token") ?? "",
+        now: at("2026-05-16T10:01:00.000Z"),
+      })
+    }
+    await storage.users.addPending({ id: "usr_ava", projectId, email: "ava@acme.com" })
+    await storage.users.addPending({
+      id: "usr_ben",
+      projectId,
+      email: "ben@acme.com",
+      displayName: "Ben Okafor",
+    })
+
+    await expect(requestMagicLink({ storage, strategy, email: "ava@acme.com" })).resolves.toEqual({
+      status: "skipped",
+    })
+    expect(messages).toEqual([])
+
+    await invite("ava@acme.com")
+    await requestMagicLink({ storage, strategy, email: "ava@acme.com" })
+    await expect(peekLatest()).resolves.toEqual({ email: "ava@acme.com", firstSignIn: true })
+
+    await invite("ben@acme.com")
+    await requestMagicLink({ storage, strategy, email: "ben@acme.com" })
+    await expect(peekLatest()).resolves.toEqual({ email: "ben@acme.com" })
+  })
+
   // To see this fail, drop `newUserDisplayName` from completeMagicLinkSignIn, or have peek always
   // answer `firstSignIn: true`.
   test("names a new member at their first sign-in, and only then", async () => {

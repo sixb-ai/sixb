@@ -132,6 +132,7 @@ import type { ShareDefinition } from "../shares"
 import type { Storage } from "../storage"
 import type { SyncDefinition } from "../syncs"
 import { createSyncConnections, registerSyncConnections } from "../syncs/connections"
+import type { UsersOptions } from "../users"
 import type { RegisteredWebhook } from "../webhooks"
 import { WebhookRegistry, WebhookValidationError } from "../webhooks"
 import type { WorkflowDefinition } from "../workflows"
@@ -202,6 +203,7 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   /** The folder each definition sits in below its directory. createSixb() discovers them. */
   definitionFolders?: DefinitionFolderIndex
   auth?: SixbAuthConfig
+  users?: UsersOptions
   /** Where the project's code lives, so production can run its git branches. */
   source?: ProjectSource
   /** Where the branches' previews are deployed: createSixb() reads it from `SIXB_PREVIEW_DOMAIN`. */
@@ -332,8 +334,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       projectId: this.projectId,
       storage: this.storage,
       security: definitions.security,
+      userAttributes: definitions.userAttributes,
       config: options.auth,
-      events: this.eventService,
       blobStorage: this.blobStorage,
       apiPublicOrigin: () => getApiPublicOrigin(this),
       branch: this.branch,
@@ -489,8 +491,9 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       embeddingModels,
       rerankingModels,
       appliedMarkings: this.appliedMarkings,
-      users: this.storage.auth?.users,
-      apiPublicOrigin: () => getApiPublicOrigin(this),
+      ...(this.storage.auth === undefined
+        ? {}
+        : { directory: { users: this.storage.auth.users, profileOf: this.auth.profileOf } }),
       groups: new ReaderGroups({
         projectId: this.projectId,
         groups: this.hostContext.groups,
@@ -650,6 +653,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       activity: this.activity,
       connectorService: this.connectorService,
       members: this.auth,
+      userProfileOf: this.auth.profileOf,
       ...(this.connectorService.connectionProcess === undefined
         ? {}
         : { connectorConnections: this.connectorService.connectionProcess }),

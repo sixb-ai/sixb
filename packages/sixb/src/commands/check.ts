@@ -10,6 +10,7 @@ import {
 } from "@sixb/core/internal/storage"
 import { countLostRuns } from "@sixb/core/internal/workers"
 import { workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
+import { closeProject } from "../lib/close-project"
 import { assertDeclaredEnv } from "../lib/env-config"
 import { errorMessage } from "../lib/errors"
 import { checkRuntimeHealth } from "../lib/health"
@@ -19,7 +20,6 @@ import {
   checkRuntimeLakeDefinitions,
   checkRuntimePipelineMarkings,
   readAppliedMarkingNotices,
-  stopSixbProviders,
 } from "../lib/runtime"
 import { markMigrationRunStarted } from "../lib/storage-migration"
 import { generateProjectTypes } from "../lib/typegen"
@@ -69,17 +69,8 @@ export async function runCheck(options: CheckOptions = {}) {
       )
     }
   } finally {
-    // Tear down runtime providers (broker, storage, connectors) so the
-    // process can exit instead of hanging on open connections. Mirrors lake-check.
-    // A provider that cannot reach its server may never finish closing; the report is already
-    // out, so a deploy gated on this command gets its answer instead of waiting forever.
-    if (!(await settlesWithin(stopSixbProviders(sixb), CLOSE_TIMEOUT_MS))) {
-      console.error(`[SixbCLI] Providers did not close within ${CLOSE_TIMEOUT_MS / 1000}s.`)
-      process.exit(process.exitCode ?? 1)
-    }
+    await closeProject(sixb)
   }
-  // A client can report itself closed and still hold the process open — one retrying a server it
-  // never reached does. The report is out and teardown ran, so finish.
   process.exit(process.exitCode ?? 0)
 }
 
@@ -214,8 +205,6 @@ async function checkShapes(
     return { ok: false, message: errorMessage(error), findings: [], narrows: false }
   }
 }
-
-const CLOSE_TIMEOUT_MS = 10_000
 
 function migrationOptions(sixb: LoadedSixbHost) {
   return {
@@ -360,17 +349,5 @@ async function checkMarkings(sixb: LoadedSixbHost, storageOk: boolean): Promise<
     }
   } catch (error) {
     return { ok: false, message: errorMessage(error), warnings: [] }
-  }
-}
-
-async function settlesWithin(work: Promise<void>, timeoutMs: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timedOut = new Promise<false>((resolveTimeout) => {
-    timer = setTimeout(() => resolveTimeout(false), timeoutMs)
-  })
-  try {
-    return await Promise.race([work.then(() => true as const), timedOut])
-  } finally {
-    clearTimeout(timer)
   }
 }

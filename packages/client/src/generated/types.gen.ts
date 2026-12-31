@@ -44,7 +44,17 @@ export type UserProfile = {
   email: string
   displayName?: string
   avatarUrl?: string
-  status: "active" | "suspended"
+  status: "pending" | "active" | "suspended"
+  attributes: {
+    [key: string]:
+      | string
+      | number
+      | boolean
+      | {
+          type: "user"
+          id: string
+        }
+  }
 }
 
 export type ObjectQueryIssue = {
@@ -851,7 +861,7 @@ export type GetAuthSessionResponses = {
         }
         access: {
           /**
-           * Members: a membership policy lets them invite, assign groups or suspend
+           * Members: a membership policy lets them invite, edit, assign groups or suspend
            */
           members: boolean
           /**
@@ -1068,7 +1078,17 @@ export type GetAuthProfileResponses = {
       email: string
       displayName?: string
       avatarUrl?: string
-      status: "active" | "suspended"
+      status: "pending" | "active" | "suspended"
+      attributes: {
+        [key: string]:
+          | string
+          | number
+          | boolean
+          | {
+              type: "user"
+              id: string
+            }
+      }
     }
     managedFields: Array<"displayName" | "avatarUrl">
   }
@@ -1125,7 +1145,17 @@ export type UpdateAuthProfileResponses = {
       email: string
       displayName?: string
       avatarUrl?: string
-      status: "active" | "suspended"
+      status: "pending" | "active" | "suspended"
+      attributes: {
+        [key: string]:
+          | string
+          | number
+          | boolean
+          | {
+              type: "user"
+              id: string
+            }
+      }
     }
     managedFields: Array<"displayName" | "avatarUrl">
   }
@@ -1186,7 +1216,17 @@ export type UploadAuthProfileAvatarResponses = {
       email: string
       displayName?: string
       avatarUrl?: string
-      status: "active" | "suspended"
+      status: "pending" | "active" | "suspended"
+      attributes: {
+        [key: string]:
+          | string
+          | number
+          | boolean
+          | {
+              type: "user"
+              id: string
+            }
+      }
     }
     managedFields: Array<"displayName" | "avatarUrl">
   }
@@ -2129,8 +2169,25 @@ export type GetAuthMembershipOptionsResponses = {
       label?: string
       description?: string
     }>
+    userAttributes: Array<{
+      id: string
+      schema:
+        | "string"
+        | "integer"
+        | "double"
+        | "boolean"
+        | "userRef"
+        | {
+            type: "enum"
+            valueType: "string" | "integer"
+            values: Array<string | number>
+          }
+      label?: string
+      description?: string
+    }>
     capabilities: {
       invite: boolean
+      editProfiles: boolean
       assignGroups: boolean
       suspend: boolean
       serviceAccounts: boolean
@@ -2186,13 +2243,27 @@ export type ListAuthMembersResponses = {
         email: string
         displayName?: string
         avatarUrl?: string
-        status: "active" | "suspended"
+        status: "pending" | "active" | "suspended"
+        attributes: {
+          [key: string]:
+            | string
+            | number
+            | boolean
+            | {
+                type: "user"
+                id: string
+              }
+        }
+        joinedAt?: string
         createdAt: string
         updatedAt: string
       }
       groupIds: Array<string>
       managedGroupIds: Array<string>
+      managedAttributeIds: Array<string>
       capabilities: {
+        editProfile: boolean
+        changeEmail: boolean
         assignGroups: boolean
         suspend: boolean
         reactivate: boolean
@@ -2208,6 +2279,98 @@ export type ListAuthMembersResponses = {
 }
 
 export type ListAuthMembersResponse = ListAuthMembersResponses[keyof ListAuthMembersResponses]
+
+export type UpdateAuthMemberData = {
+  body: {
+    email?: string
+    displayName?: string | null
+    attributes?: {
+      [key: string]:
+        | string
+        | number
+        | boolean
+        | {
+            type: "user"
+            id: string
+          }
+        | null
+    }
+  }
+  path: {
+    userId: string
+  }
+  query?: never
+  url: "/api/auth/members/{userId}"
+}
+
+export type UpdateAuthMemberErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 401
+   */
+  401: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+  /**
+   * Response for status 500
+   */
+  500: {
+    error: string
+  }
+}
+
+export type UpdateAuthMemberError = UpdateAuthMemberErrors[keyof UpdateAuthMemberErrors]
+
+export type UpdateAuthMemberResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    member: {
+      user: {
+        id: string
+        email: string
+        displayName?: string
+        avatarUrl?: string
+        status: "pending" | "active" | "suspended"
+        attributes: {
+          [key: string]:
+            | string
+            | number
+            | boolean
+            | {
+                type: "user"
+                id: string
+              }
+        }
+        joinedAt?: string
+        createdAt: string
+        updatedAt: string
+      }
+      groupIds: Array<string>
+      managedGroupIds: Array<string>
+    }
+  }
+}
+
+export type UpdateAuthMemberResponse = UpdateAuthMemberResponses[keyof UpdateAuthMemberResponses]
 
 export type UpdateAuthMemberGroupsData = {
   body: {
@@ -2267,7 +2430,18 @@ export type UpdateAuthMemberGroupsResponses = {
         email: string
         displayName?: string
         avatarUrl?: string
-        status: "active" | "suspended"
+        status: "pending" | "active" | "suspended"
+        attributes: {
+          [key: string]:
+            | string
+            | number
+            | boolean
+            | {
+                type: "user"
+                id: string
+              }
+        }
+        joinedAt?: string
         createdAt: string
         updatedAt: string
       }
@@ -2329,7 +2503,18 @@ export type SuspendAuthMemberResponses = {
         email: string
         displayName?: string
         avatarUrl?: string
-        status: "active" | "suspended"
+        status: "pending" | "active" | "suspended"
+        attributes: {
+          [key: string]:
+            | string
+            | number
+            | boolean
+            | {
+                type: "user"
+                id: string
+              }
+        }
+        joinedAt?: string
         createdAt: string
         updatedAt: string
       }
@@ -2390,7 +2575,18 @@ export type ReactivateAuthMemberResponses = {
         email: string
         displayName?: string
         avatarUrl?: string
-        status: "active" | "suspended"
+        status: "pending" | "active" | "suspended"
+        attributes: {
+          [key: string]:
+            | string
+            | number
+            | boolean
+            | {
+                type: "user"
+                id: string
+              }
+        }
+        joinedAt?: string
         createdAt: string
         updatedAt: string
       }
@@ -3947,7 +4143,7 @@ export type GetAiLimitSubjectOptionsResponses = {
       id: string
       email: string
       displayName?: string
-      status: "active" | "suspended"
+      status: "pending" | "active" | "suspended"
     }>
     serviceAccounts: Array<{
       id: string
@@ -32667,7 +32863,7 @@ export type ListUsersData = {
   body?: never
   path?: never
   query?: {
-    status?: "active" | "suspended" | "all"
+    status?: "pending" | "active" | "suspended" | "all"
     search?: string
     group?: string
     limit?: number
@@ -32704,7 +32900,17 @@ export type ListUsersResponses = {
       email: string
       displayName?: string
       avatarUrl?: string
-      status: "active" | "suspended"
+      status: "pending" | "active" | "suspended"
+      attributes: {
+        [key: string]:
+          | string
+          | number
+          | boolean
+          | {
+              type: "user"
+              id: string
+            }
+      }
     }>
     hasMore: boolean
     total: number
@@ -32754,7 +32960,17 @@ export type GetUserResponses = {
     email: string
     displayName?: string
     avatarUrl?: string
-    status: "active" | "suspended"
+    status: "pending" | "active" | "suspended"
+    attributes: {
+      [key: string]:
+        | string
+        | number
+        | boolean
+        | {
+            type: "user"
+            id: string
+          }
+    }
   }
 }
 

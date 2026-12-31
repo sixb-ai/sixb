@@ -5,7 +5,15 @@ import type { ListUsersResponse } from "../src/generated/types.gen"
 import { userQueryOptions, usersQueryOptions } from "../src/hooks"
 
 const page: ListUsersResponse = {
-  users: [{ id: "usr_ava", email: "ava@acme.com", displayName: "Ava Martin", status: "active" }],
+  users: [
+    {
+      id: "usr_ava",
+      email: "ava@acme.com",
+      displayName: "Ava Martin",
+      status: "active",
+      attributes: {},
+    },
+  ],
   hasMore: false,
   total: 1,
 }

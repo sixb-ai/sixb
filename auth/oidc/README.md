@@ -145,6 +145,24 @@ group IDs rather than names and is left out for users in more than 200 groups.
 Okta sends a `groups` claim once you configure one for the app. Keycloak needs a role mapper that
 adds roles to the ID token under a claim named `roles`.
 
+## User attributes from your identity provider
+
+`attributes` returns the [user attributes](https://github.com/sixb-ai/sixb/blob/main/docs/auth/members.md#add-what-your-project-knows)
+the provider knows, by attribute ID:
+
+```ts
+export const auth = oidc({
+  // …issuer and client as above
+  attributes: (claims) => ({ jobTitle: claims.job_title, office: claims.office }),
+})
+```
+
+- They are set on every sign-in, and nobody can edit them in Sixb. A claim the provider stops
+  sending leaves the stored value, and `null` clears it.
+- A value that doesn't fit its attribute is ignored with a warning, and the person still signs in.
+- A provider knows no Sixb user, so it can't fill a `ref.user()` attribute such as a manager. Set it
+  in **Settings › Members** or from your code.
+
 ## When someone leaves
 
 Disabling or unassigning someone at the provider stops their next sign-in, but Sixb would not hear

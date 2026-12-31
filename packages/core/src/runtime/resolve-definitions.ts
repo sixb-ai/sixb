@@ -35,6 +35,7 @@ import {
   validateKeyedDatasetWriterTopology,
   validateMergeSyncProjectionSafety,
 } from "../syncs/validation"
+import { createUserAttributeCatalog, type UsersOptions } from "../users"
 import type { WorkflowDefinition } from "../workflows"
 import { validateWorkflowAgentStepGroupReferences, validateWorkflowsAtStartup } from "../workflows"
 import {
@@ -64,6 +65,7 @@ interface DefinitionOptions {
   readonly groups?: readonly GroupDefinition[]
   readonly roles?: readonly RoleDefinition[]
   readonly membershipPolicies?: readonly MembershipPolicyDefinition[]
+  readonly users?: UsersOptions
   readonly definitionFolders?: DefinitionFolderIndex
 }
 
@@ -245,6 +247,7 @@ export function resolveDefinitions(options: DefinitionOptions): ResolvedDefiniti
     projections: projectionRegistry,
     schedules: createDefinitionCatalog(schedulesById),
     security,
+    userAttributes: createUserAttributeCatalog(options.users?.attributes),
     shares: createDefinitionCatalog(sharesById),
     migrations: createDefinitionCatalog(migrationsById),
     syncs: createDefinitionCatalog(syncsById),

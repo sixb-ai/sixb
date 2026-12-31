@@ -325,6 +325,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("148-artifact-history", artifactHistorySql),
     sqliteSql("149-pipeline-step-commits", pipelineStepCommitsSql),
     sqliteSql("150-agent-run-work", agentRunWorkSql),
+    sqliteSql("151-pending-users", pendingUsersSql),
   ],
 })
 
@@ -784,3 +785,4 @@ import agentRunUploadsSql from "./migrations/147-agent-run-uploads.sql" with { t
 import artifactHistorySql from "./migrations/148-artifact-history.sql" with { type: "text" }
 import pipelineStepCommitsSql from "./migrations/149-pipeline-step-commits.sql" with { type: "text" }
 import agentRunWorkSql from "./migrations/150-agent-run-work.sql" with { type: "text" }
+import pendingUsersSql from "./migrations/151-pending-users.sql" with { type: "text" }

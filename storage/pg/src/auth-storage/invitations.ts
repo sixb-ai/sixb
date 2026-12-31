@@ -264,6 +264,23 @@ export class PgAuthInvitationStore implements AuthInvitationStore {
     })
   }
 
+  async changeEmail(params: {
+    readonly projectId: string
+    readonly from: string
+    readonly to: string
+    readonly changedAt: Date
+  }): Promise<void> {
+    await this.sql`
+      UPDATE auth_invitations
+      SET email = ${normalizeEmail(params.to)},
+          revoked_at = CASE WHEN status = 'pending' THEN ${params.changedAt} ELSE revoked_at END,
+          status = CASE WHEN status = 'pending' THEN 'revoked' ELSE status END,
+          updated_at = ${params.changedAt}
+      WHERE project_id = ${params.projectId}
+        AND email = ${normalizeEmail(params.from)}
+    `
+  }
+
   private async validateCreator(
     sql: SQLClient,
     projectId: string,
