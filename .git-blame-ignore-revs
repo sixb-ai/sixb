@@ -1,0 +1,5 @@
+# Commits that only reformat code. GitHub's blame skips them. For yours, run once:
+# git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# chore: format with bun fmt
+d32469723111aa0d7ab06d07b4b1988ca0e4f32d
