@@ -70,7 +70,8 @@ some of its writes.
 With a delivery ID, a retry that arrives while the handler still runs gets `503 Service Unavailable`
 with `Retry-After` and runs nothing, however long the handler takes. The provider tries again, so a
 handler that then fails does not lose the delivery. If the process running it dies, retries run the
-handler again from 60 seconds after that. A provider that does not retry loses that delivery.
+handler again from 60 seconds after that. A provider that does not retry loses that delivery: about
+10 minutes later the Console shows it as failed, and one sent again after that still runs.
 
 ## OAuth accounts
 

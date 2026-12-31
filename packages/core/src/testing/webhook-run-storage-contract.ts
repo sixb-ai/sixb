@@ -241,6 +241,120 @@ export function runWebhookRunStorageContractSuite<
       })
     })
 
+    test("lists the runs whose lease ended by a time, the oldest first", async () => {
+      await withStorage(async (storage) => {
+        const lapsedBy = new Date("2026-06-01T13:00:00.000Z")
+        const start = (id: string, startedAt: string, leaseExpiresAt: Date) =>
+          startTestWebhookRun(storage, {
+            ...runInput(id),
+            startedAt: new Date(startedAt),
+            execution: held(FIRST_TOKEN, leaseExpiresAt),
+          })
+
+        await start("lost-later", "2026-06-01T12:30:00.000Z", lapsedBy)
+        await start("lost-first", "2026-06-01T12:00:00.000Z", new Date("2026-06-01T12:01:00.000Z"))
+        await start("live", "2026-06-01T11:00:00.000Z", new Date(lapsedBy.getTime() + 1))
+        await start("finished", "2026-06-01T11:00:00.000Z", new Date("2026-06-01T11:01:00.000Z"))
+        await storage.webhookRuns.finish({
+          projectId,
+          id: "finished",
+          executionToken: FIRST_TOKEN,
+          status: "succeeded",
+        })
+
+        const list = async (limit: number, project = projectId) => {
+          const runs = await storage.webhookRuns.listLost({ projectId: project, lapsedBy, limit })
+          return runs.map((run) => run.id)
+        }
+        await expect(list(10)).resolves.toEqual(["lost-first", "lost-later"])
+        await expect(list(1)).resolves.toEqual(["lost-first"])
+        await expect(list(10, "another-project")).resolves.toEqual([])
+      })
+    })
+
+    test("fails a lost run, which a retry can still reopen", async () => {
+      await withStorage(async (storage) => {
+        const run = await startTestWebhookRun(storage, {
+          ...runInput("delivery-dead", "provider-dead"),
+          execution: held(FIRST_TOKEN, finishedAt),
+        })
+        const error = {
+          ...retryableFailure,
+          details: { ...retryableFailure.details, runId: run.id },
+        }
+
+        const failed = await storage.webhookRuns.failLost({
+          projectId,
+          id: run.id,
+          lapsedBy: finishedAt,
+          finishedAt,
+          error,
+        })
+        expect(failed).toMatchObject({ id: run.id, status: "failed", finishedAt, error })
+        expect(failed?.execution).toBeUndefined()
+        await expect(storage.webhookRuns.getById({ projectId, id: run.id })).resolves.toEqual(
+          failed
+        )
+
+        // Its process is told, should it come back.
+        await expect(
+          storage.webhookRuns.renewLease({
+            projectId,
+            id: run.id,
+            executionToken: FIRST_TOKEN,
+            leaseExpiresAt: new Date("2100-01-01T00:00:00.000Z"),
+          })
+        ).resolves.toBe(false)
+
+        await expect(
+          storage.webhookRuns.restart({ projectId, id: run.id, execution: held("second") })
+        ).resolves.toMatchObject({ status: "running", execution: { token: "second" } })
+      })
+    })
+
+    test("leaves a run that was renewed or finished since it was listed", async () => {
+      await withStorage(async (storage) => {
+        const fail = (id: string) =>
+          storage.webhookRuns.failLost({
+            projectId,
+            id,
+            lapsedBy: finishedAt,
+            finishedAt,
+            error: retryableFailure,
+          })
+        const start = (id: string) =>
+          startTestWebhookRun(storage, {
+            ...runInput(id),
+            execution: held(FIRST_TOKEN, finishedAt),
+          })
+
+        await start("renewed")
+        await storage.webhookRuns.renewLease({
+          projectId,
+          id: "renewed",
+          executionToken: FIRST_TOKEN,
+          leaseExpiresAt: new Date(finishedAt.getTime() + 1),
+        })
+        await start("finished")
+        await storage.webhookRuns.finish({
+          projectId,
+          id: "finished",
+          executionToken: FIRST_TOKEN,
+          status: "succeeded",
+        })
+
+        await expect(fail("renewed")).resolves.toBeNull()
+        await expect(fail("finished")).resolves.toBeNull()
+        await expect(fail("missing")).resolves.toBeNull()
+        await expect(
+          storage.webhookRuns.getById({ projectId, id: "renewed" })
+        ).resolves.toMatchObject({ status: "running" })
+        await expect(
+          storage.webhookRuns.getById({ projectId, id: "finished" })
+        ).resolves.toMatchObject({ status: "succeeded" })
+      })
+    })
+
     test("persists a validated, detached failure through get and list", async () => {
       await withStorage(async (storage) => {
         const run = await startTestWebhookRun(storage, runInput("failed-run", "failed-key"))

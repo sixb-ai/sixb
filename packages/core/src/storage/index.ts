@@ -1083,9 +1083,11 @@ export type {
 } from "./timeseries"
 export type { Storage, StorageTransaction, StorageTransactionOptions } from "./types"
 export type {
+  FailLostWebhookRunInput,
   FinishWebhookRunInput,
   FinishWebhookRunStatus,
   GetWebhookRunByDeliveryInput,
+  ListLostWebhookRunsInput,
   ListWebhookRunSpansInput,
   ListWebhookRunsInput,
   ListWebhookRunsResult,

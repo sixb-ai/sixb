@@ -1,9 +1,14 @@
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import { assertWebhookRunExecution } from "@sixb/core/internal/webhook-run-storage-provider"
+import {
+  assertWebhookRunExecution,
+  WEBHOOK_RUN_LEASE_MS,
+} from "@sixb/core/internal/webhook-run-storage-provider"
 import type {
   ExecutionStorage,
+  FailLostWebhookRunInput,
   FinishWebhookRunInput,
   GetWebhookRunByDeliveryInput,
+  ListLostWebhookRunsInput,
   ListWebhookRunsInput,
   ListWebhookRunSpansInput,
   ListWebhookRunsResult,
@@ -21,6 +26,9 @@ import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list
 import { queryRunSpans, type RunFilters } from "./run-span-query"
 import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
+
+/** What a run with no lease, started by an older API, is given from its start. */
+const LEASE_INTERVAL = `${WEBHOOK_RUN_LEASE_MS} milliseconds`
 
 export class PgWebhookRunStorage implements WebhookRunStorage {
   constructor(
@@ -149,6 +157,33 @@ export class PgWebhookRunStorage implements WebhookRunStorage {
       `
       return rowToWebhookRunRecord(updated)
     })
+  }
+
+  async listLost(input: ListLostWebhookRunsInput): Promise<readonly WebhookRunRecord[]> {
+    const rows = await this.sql<WebhookRunDatabaseRow[]>`
+      SELECT * FROM webhook_runs
+      WHERE project_id = ${input.projectId} AND status = ${"running"}
+        AND COALESCE(execution_lease_expires_at, started_at + ${LEASE_INTERVAL}::interval)
+          <= ${input.lapsedBy}
+      ORDER BY started_at, id
+      LIMIT ${input.limit}
+    `
+    return rows.map(rowToWebhookRunRecord)
+  }
+
+  async failLost(input: FailLostWebhookRunInput): Promise<WebhookRunRecord | null> {
+    // One statement: a renewal or a retry that commits first makes the condition false.
+    const [row] = await this.sql<WebhookRunDatabaseRow[]>`
+      UPDATE webhook_runs
+      SET status = ${"failed"}, execution_token = ${null}, execution_lease_expires_at = ${null},
+          finished_at = ${input.finishedAt},
+          error = ${serializeSixbFailure(input.error, WEBHOOK_RUN_FAILURE_CODES)}::text::jsonb
+      WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"running"}
+        AND COALESCE(execution_lease_expires_at, started_at + ${LEASE_INTERVAL}::interval)
+          <= ${input.lapsedBy}
+      RETURNING *
+    `
+    return row ? rowToWebhookRunRecord(row) : null
   }
 
   async getById(params: { projectId: string; id: string }): Promise<WebhookRunRecord | null> {

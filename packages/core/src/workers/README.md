@@ -111,7 +111,7 @@ hand-back, attempts.
 | Projection | `RunClaimWorker` | What its source already holds is skipped; telemetry from its checkpoint | `packages/projection-worker` |
 | Agent turn | `AgentWorker` | None: ends `cancelled` with `finishReason: "interrupted"`, since a replay would repeat tools and bill the turn again | `endLapsedAgentRuns` |
 | Workflow agent node | `AgentWorker` | Replayed from its prompt | `packages/agent-worker/src/workflow-node-execution.ts` |
-| Webhook | None | Runs the handler again on the provider's retry, once its own lease lapsed | `canRetryWebhookRun`, `packages/core/src/webhooks/delivery-lease.ts` |
+| Webhook | None | Runs the handler again on the provider's retry, once its own lease lapsed; without one, ends `failed` | `canRetryWebhookRun`, `packages/core/src/webhooks/delivery-lease.ts`, `lost-runs.ts` |
 | Action | None | None: runs inline, and writes its record once, when it ends | |
 
 What stays specific, and why:
@@ -145,8 +145,8 @@ What stays specific, and why:
   blip does not run a live handler twice, and it ends well before most providers retry. A retry
   during the lease gets `503` with `Retry-After`, never `202`: the handler may still fail, and a
   provider stops retrying once it hears "accepted". A provider that never retries loses a delivery
-  the process died on, as it always did. A run an older API started has no lease and is judged from
-  when it started.
+  the process died on: the sweeper records it as `failed`, so it does not show as running for good. A
+  run an older API started has no lease and is judged from when it started.
 
 ### A lake commit and its record
 
@@ -317,6 +317,7 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
 | Projection | never here: a newer dataset version's run supersedes one that stopped getting further (`superseded`, on its claim), and a run stuck for an hour gives up (`failed`) | its claim, however long ago it was queued or its lease lapsed (`neverStale`): a late run only brings its objects to the version it was for, its source may hold part of its version, and a run whose commit landed must not fail |
+| Webhook | its lease ended 10 minutes ago (`LOST_WEBHOOK_RUN_AFTER_MS`). It ends `failed` and retryable, not `cancelled`, as of when its lease ended | the provider's retry, before then and after |
 | Agent turn | never here | the orchestrator's `agent-liveness` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgentLiveness`) |
 
 It asks each store for those runs alone (`listLost`, `listDue`), from the

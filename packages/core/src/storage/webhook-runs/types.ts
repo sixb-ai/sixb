@@ -98,6 +98,22 @@ export type FinishWebhookRunInput = FinishWebhookRunBaseInput &
       }
   )
 
+export interface ListLostWebhookRunsInput {
+  readonly projectId: string
+  /** Lists running runs whose lease ended by then. */
+  readonly lapsedBy: Date
+  readonly limit: number
+}
+
+export interface FailLostWebhookRunInput {
+  readonly projectId: string
+  readonly id: string
+  /** The run fails only if its lease had ended by then, so one still renewed goes on. */
+  readonly lapsedBy: Date
+  readonly finishedAt: Date
+  readonly error: SixbFailure<WebhookRunFailureCode>
+}
+
 export interface GetWebhookRunByDeliveryInput {
   readonly projectId: string
   readonly connectorId: string
@@ -133,11 +149,26 @@ export interface WebhookRunStorage {
   /** Keeps a live handler's run held. False once the token no longer holds a running run. */
   renewLease(input: RenewWebhookRunInput): Promise<boolean>
   finish(input: FinishWebhookRunInput): Promise<WebhookRunRecord>
+  /** Running runs whose process is gone, the oldest first. */
+  listLost(input: ListLostWebhookRunsInput): Promise<readonly WebhookRunRecord[]>
+  /** Fails a run that is still lost. Null when it ended, or is held again. */
+  failLost(input: FailLostWebhookRunInput): Promise<WebhookRunRecord | null>
   getById(params: { projectId: string; id: string }): Promise<WebhookRunRecord | null>
   getByDelivery(input: GetWebhookRunByDeliveryInput): Promise<WebhookRunRecord | null>
   list(input: ListWebhookRunsInput): Promise<ListWebhookRunsResult>
   /** When each of the same runs ran and how it ended, the newest first: enough to draw them. */
   listSpans(input: ListWebhookRunSpansInput): Promise<readonly RunSpan[]>
+}
+
+/** When a running run stops being held, unless its process renews it first. */
+export function webhookRunLeaseEnd(run: Pick<WebhookRunRecord, "execution" | "startedAt">): Date {
+  // A run with no lease was started by an older API, which renews nothing.
+  return run.execution?.leaseExpiresAt ?? new Date(run.startedAt.getTime() + WEBHOOK_RUN_LEASE_MS)
+}
+
+/** Whether a run is still recorded as running though its lease had ended by `lapsedBy`. */
+export function isLostWebhookRun(run: WebhookRunRecord, lapsedBy: Date): boolean {
+  return run.status === "running" && webhookRunLeaseEnd(run).getTime() <= lapsedBy.getTime()
 }
 
 /**
@@ -147,11 +178,6 @@ export interface WebhookRunStorage {
  */
 export function canRetryWebhookRun(run: WebhookRunRecord, now: Date = new Date()): boolean {
   if (run.status === "failed") return run.error?.retryable === true
-  if (run.status !== "running") return false
 
-  // A run with no lease was started by an older API, which renews nothing.
-  const leaseExpiresAt =
-    run.execution?.leaseExpiresAt.getTime() ?? run.startedAt.getTime() + WEBHOOK_RUN_LEASE_MS
-
-  return leaseExpiresAt <= now.getTime()
+  return isLostWebhookRun(run, now)
 }

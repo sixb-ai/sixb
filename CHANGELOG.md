@@ -2,6 +2,14 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Fixes
+
+- A webhook delivery whose server stopped partway through now ends `failed`, about 10 minutes later.
+  Without a retry from its provider it stayed under **Running** in the Console for good. The
+  orchestrator closes the ones you already have when it starts.
+
 ## 2026-12-31 — Sixb 0.2.20
 
 0.2.20 rebuilds the Console around what fails, what runs and why, and runs agents in a process of their
