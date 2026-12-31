@@ -300,6 +300,7 @@ account changes:
 |---|---|
 | The person has no connection in that slot | `connector.not_found` |
 | The connection needs reconnecting | `connector.authorization_required`, until the owner reconnects |
+| The person is suspended, or no longer a member | `connector.authorization_invalid` |
 | Someone else requested the run | An authorization error |
 
 An error thrown in `.writeback()` fails the run with `action.phase_failed` and goes to

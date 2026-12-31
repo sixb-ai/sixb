@@ -1,4 +1,6 @@
+import type { SixbErrorCode } from "@sixb/core"
 import type {
+  ConnectorAccessToken,
   ConnectorConnectionSelector,
   SandboxOAuthConnector,
   SandboxRequestCredential,
@@ -6,17 +8,12 @@ import type {
   SandboxSourceAuthInput,
   SandboxSourceCredentials,
 } from "@sixb/core/sandboxes"
-import { createAppJwtSigner } from "./app-auth"
+import { createAppJwtSigner, registerGitHubApp } from "./app-auth"
 import { type GitHubOAuthClient, githubOAuthClientOf } from "./oauth-client"
+import type { GitHubApp, GitHubAppAuthOptions } from "./types/options"
 
-export interface GitHubAppOptions {
-  readonly appId: string
-  /**
-   * PEM-encoded RSA private key. Newlines escaped as a literal `\n`, as environment variables often
-   * hold it, are accepted. Never supplied to a sandbox or resolver result.
-   */
-  readonly privateKey: string
-}
+/** The options of `githubApp()`, as `@sixb/connector-github/sandbox` names them. */
+export type GitHubAppOptions = GitHubAppAuthOptions
 
 export interface GitHubOAuthSandboxOptions {
   /**
@@ -35,11 +32,18 @@ export interface GitHubOAuthSandboxOptions {
    */
   readonly owner?: "user" | "project"
   /**
-   * Optional fallback used only when `owner` is `"user"` and no user requested the run (such as a
-   * scheduled or event-driven workflow step). Never used when a user requested the run and lacks a
-   * connection, so a person's run never silently commits as a bot.
+   * Optional access, such as `githubApp()`, used when `owner` is `"user"` and no user requested the
+   * run, such as a scheduled or event-driven workflow step.
    */
   readonly fallback?: SandboxSourceAuth
+  /**
+   * What the run of a person without a connected account does: `"fail"` (the default), so nobody's
+   * work silently becomes a bot's, or `"fallback"`, which uses `fallback` for them too. An account
+   * that has to be reconnected, or a suspended member's, always fails. The identity is chosen
+   * when the run's sandbox session starts and kept until it ends, whatever the person connects or
+   * disconnects meanwhile. Only for `owner: "user"`, on a connector whose `owners` include it.
+   */
+  readonly whenNotConnected?: "fail" | "fallback"
 }
 
 const API = "https://api.github.com"
@@ -80,8 +84,12 @@ class HttpStatusError extends Error {
   }
 }
 
-/** GitHub.com Git access through short-lived, repository-scoped installation tokens. */
-export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
+/**
+ * A GitHub App, set up once for everything that acts as it: a `github()` connector (`auth.app`),
+ * and the `auth` of a `source`, the project's or a sandbox's. A repository on github.com is reached
+ * with a short-lived token for it alone.
+ */
+export function githubApp(options: GitHubAppAuthOptions): GitHubApp {
   const signer = createAppJwtSigner(options)
   const jwt = () => signer.signJwt()
 
@@ -101,7 +109,8 @@ export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
     return lookup
   }
 
-  return Object.freeze({
+  const app: GitHubApp = Object.freeze({
+    type: "github-app",
     async authorize({ source, signal }: SandboxSourceAuthInput): Promise<SandboxSourceCredentials> {
       const { owner, repo, path } = repository(source.url)
       const access = parseAccess(source)
@@ -192,6 +201,8 @@ export function githubApp(options: GitHubAppOptions): SandboxSourceAuth {
       }
     },
   })
+  registerGitHubApp(app, options)
+  return app
 }
 
 /**
@@ -204,6 +215,17 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
   const slot = parseSlot(options.slot)
   const ownerMode = parseOwnerMode(options.owner)
   const fallback = parseFallback(options.fallback)
+  const notConnectedFallback = parseWhenNotConnected(options.whenNotConnected, fallback, ownerMode)
+  // Nobody could connect: everyone would work as the fallback, and nothing would say why.
+  if (notConnectedFallback && !connector.owners?.includes("user")) {
+    throw new Error(
+      `[SixbGitHub] whenNotConnected: "fallback" is for people's connections, which connector '${connector.id}' does not allow. Add owners: ["user"] to its definition.`
+    )
+  }
+
+  // Who each person's run works as, by its signal: a renewal changes the token, not the author of
+  // the sandbox's commits.
+  const identities = new WeakMap<AbortSignal, "person" | "fallback">()
 
   return Object.freeze({
     async authorize(input: SandboxSourceAuthInput): Promise<SandboxSourceCredentials> {
@@ -220,15 +242,34 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
         return fallback.authorize(input)
       } else {
         throw new Error(
-          "[SixbGitHub] User GitHub authentication requires a run requested by a user."
+          "[SixbGitHub] githubOAuth() works as the person who requested the run, and no person did. " +
+            "Give it a `fallback`, such as githubApp()."
         )
       }
 
       if (typeof connectionToken !== "function") {
         throw new Error(
-          "[SixbGitHub] Sandbox OAuth requires a host with connector connection support."
+          "[SixbGitHub] githubOAuth() only works in a sandbox's `source`, where connected accounts " +
+            "can be read. Use githubApp() here."
         )
       }
+
+      const began = identities.get(signal)
+      let parentToken: ConnectorAccessToken
+      try {
+        parentToken = await connectionToken(connector, selector)
+      } catch (error) {
+        // A run that began as the fallback stays it, whatever became of the person's account.
+        const usesFallback =
+          began === "fallback" ? isAccountFailure(error) : !began && isNotConnected(error)
+        if (!notConnectedFallback || !usesFallback) throw error
+
+        identities.set(signal, "fallback")
+        return notConnectedFallback.authorize(input)
+      }
+      // They connected their account during the run, whose commits are the fallback's.
+      if (notConnectedFallback && began === "fallback") return notConnectedFallback.authorize(input)
+      identities.set(signal, "person")
 
       // The client that issued the person's token is the only one GitHub lets scope or revoke it.
       const { clientId, authorization: basicAuth } = client
@@ -260,7 +301,6 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
           },
         })
 
-      let parentToken = await connectionToken(connector, selector)
       let grant: unknown
       try {
         grant = await scopeToken(parentToken.accessToken)
@@ -399,6 +439,48 @@ function parseFallback(value: SandboxSourceAuth | undefined): SandboxSourceAuth 
   }
   const authorize = value.authorize.bind(value)
   return Object.freeze({ authorize })
+}
+
+/** The access of a person without a connected account: `fallback`, when the project says so. */
+function parseWhenNotConnected(
+  value: "fail" | "fallback" | undefined,
+  fallback: SandboxSourceAuth | undefined,
+  owner: "user" | "project"
+): SandboxSourceAuth | undefined {
+  if (value === undefined || value === "fail") return undefined
+  if (value !== "fallback") {
+    throw new Error('[SixbGitHub] whenNotConnected must be "fail" or "fallback".')
+  }
+  if (!fallback) {
+    throw new Error('[SixbGitHub] whenNotConnected: "fallback" requires a fallback.')
+  }
+  if (owner === "project") {
+    throw new Error(
+      '[SixbGitHub] whenNotConnected: "fallback" is for people\'s connections, not owner: "project".'
+    )
+  }
+  return fallback
+}
+
+/** The person has no account connected in the slot: they never connected one, or disconnected it. */
+function isNotConnected(error: unknown): boolean {
+  const notFound: SixbErrorCode = "connector.not_found"
+  return record(error) && error.code === notFound
+}
+
+/**
+ * The person's account is what fails, not the person: the host checks that they are not suspended
+ * before it looks at the account. A failure of that check is no `connector.*` error, so it never
+ * counts as one of these.
+ */
+function isAccountFailure(error: unknown): boolean {
+  const suspended: SixbErrorCode = "connector.authorization_invalid"
+  return (
+    record(error) &&
+    typeof error.code === "string" &&
+    error.code.startsWith("connector.") &&
+    error.code !== suspended
+  )
 }
 
 /**

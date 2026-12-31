@@ -582,9 +582,46 @@ describe("personal connections in actions and workflows", () => {
         slot: "default",
       })
 
-    const refused = expectSixbError(await rejectionOf(open("user-a")), "connector.not_found")
+    const refused = expectSixbError(
+      await rejectionOf(open("user-a")),
+      "connector.authorization_invalid"
+    )
     expect(refused.message).toContain("suspended member")
     expect((await open("user-b")).accountId).toBe("account-a")
+  })
+
+  // A sandbox may work as the project's bot for a member without a connection. Removal proof: check
+  // the connection before its owner in `requireReadableConnection`; the first two read as not found.
+  test("a suspended or unknown member, or an unregistered connector, never reads as not connected", async () => {
+    const harness = createHarness({ owners: ["user"] })
+    await suspend(harness, "user-a")
+    const selector = { owner: userOwner("user-a"), slot: "default" }
+
+    expectSixbError(
+      await rejectionOf(harness.service.connectConnection(harness.connector, selector)),
+      "connector.authorization_invalid"
+    )
+
+    // An ID gone stale or mistyped, which restoring a member would not fix.
+    const unknown = expectSixbError(
+      await rejectionOf(
+        harness.service.connectConnection(harness.connector, {
+          owner: { type: "user", id: "user-gone" },
+          slot: "default",
+        })
+      ),
+      "connector.authorization_invalid"
+    )
+    expect(unknown.message).toContain("user 'user-gone': the project has no such member")
+
+    const unregistered = defineConnector("elsewhere", harness.connector.adapter, {
+      owners: ["user"],
+    })
+    const refused = expectSixbError(
+      await rejectionOf(harness.service.connectConnection(unregistered, selector)),
+      "connector.configuration_invalid"
+    )
+    expect(refused.message).toContain("'elsewhere' is not registered in this project")
   })
 
   test("a suspension revokes the person's own grants and nobody else's", async () => {
@@ -663,7 +700,10 @@ describe("personal connections in actions and workflows", () => {
       userId: "user-a",
       suspendedAt: harness.now(),
     })
-    const suspended = expectSixbError(await rejectionOf(adaSource.get()), "connector.not_found")
+    const suspended = expectSixbError(
+      await rejectionOf(adaSource.get()),
+      "connector.authorization_invalid"
+    )
     expect(suspended.message).toContain("suspended member")
   })
 })

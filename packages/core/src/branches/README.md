@@ -41,7 +41,7 @@ sixb serve worker
 | `copy-slots.ts` | One copy made at a time per person in each process, their agents' included |
 | `runtime.ts` | What a branch's runtime is told besides its branch and its copy: its key, its origins, when its data was taken |
 | `handover.ts`, `preview.ts` | Signing in, and the origin a preview is served on |
-| `source.ts` | `createSixb({ source })`: the repository |
+| `source.ts` | `createSixb({ source })`: the repository, and the `auth` that reads a private one |
 | `@sixb/branch-worker` | The worker: the copies, and the look at the branches every minute |
 | `storage/branches` | A row per branch, and per copy: what is wanted of it, and what its worker found |
 | Each provider | What its `branches` does with what it holds: its own README (`@sixb/pg`, `@sixb/ducklake`, the blob storages) |
@@ -137,8 +137,9 @@ to the default branch looks the same, and would lose its data. A branch ends whe
 is deleted, as a merged one usually is, once the remote had it (`remoteCommit` set). It has to be the
 same remote (`remoteUrl`): a project that moves to another repository keeps its branches.
 
-The remote is read with the project's sandbox `auth`, as someone who created one of the branches
-for an OAuth source: the first whose account can. A read that fails is said once in the worker's output, and ends no branch.
+The remote is read with `source.auth`, for the project: no person asks for it, so an auth that acts as
+one (`githubOAuth`) has nobody to act as. It is never the `auth` of a sandbox's source, which is what
+agents may reach. A read that fails is said once in the worker's output, and ends no branch.
 
 ## On a person's computer
 

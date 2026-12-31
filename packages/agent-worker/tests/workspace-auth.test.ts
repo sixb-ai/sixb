@@ -2,6 +2,7 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import type {
   SandboxOAuthConnector,
   SandboxRequestCredential,
+  SandboxSourceAuth,
   SandboxSourceAuthInput,
   SandboxSourceCredentials,
 } from "@sixb/core"
@@ -31,7 +32,7 @@ function grant(token: string, lifetime = 3_600_000) {
 // it is issued, 60 seconds before it expires, when the test moves the clock.
 afterEach(() => jest.useRealTimers())
 
-function fixture(authorize: () => Promise<SandboxSourceCredentials>) {
+function fixture(authorize: SandboxSourceAuth["authorize"]) {
   const controller = new AbortController()
   const updates: (readonly SandboxRequestCredential[])[] = []
   const failures: Error[] = []
@@ -96,11 +97,13 @@ describe("workspace auth lifecycle", () => {
       await originalRevoke()
       renewed()
     }
-    const f = fixture(async (): Promise<SandboxSourceCredentials> =>
-      ++calls === 1
+    const signals = new Set<AbortSignal>()
+    const f = fixture(async ({ signal }): Promise<SandboxSourceCredentials> => {
+      signals.add(signal)
+      return ++calls === 1
         ? { ...old.value, env: { GIT_AUTHOR_NAME: "Integration" } }
         : { ...fresh.value, env: { "INVALID=KEY": "ignored" } }
-    )
+    })
     try {
       await f.start()
       jest.advanceTimersByTime(1_000)
@@ -108,6 +111,8 @@ describe("workspace auth lifecycle", () => {
       expect(f.updates).toEqual([old.value.requests, fresh.value.requests])
       expect(f.failures).toEqual([])
       expect(old.revocations()).toBe(1)
+      // One signal, by which an auth knows the run and keeps its identity.
+      expect([...signals]).toEqual([f.controller.signal])
     } finally {
       await f.auth.close()
     }
@@ -339,7 +344,30 @@ describe("workspace access OAuth token forwarding", () => {
 
     const access = new WorkspaceAccess({
       recipe: {
-        source: { type: "git", url: "https://github.com/acme/repo.git", access: "write" },
+        source: {
+          type: "git",
+          url: "https://github.com/acme/repo.git",
+          access: "write",
+          auth: {
+            async authorize(input) {
+              seenInputs.push({ requestedBy: input.requestedBy })
+              let token = await input.connectionToken!(connector, {
+                owner: { type: "user", id: "usr_ada" },
+                slot: "default",
+              })
+              if (++calls === 1) {
+                token.invalidate()
+                token = await input.connectionToken!(connector, {
+                  owner: { type: "user", id: "usr_ada" },
+                  slot: "default",
+                })
+              }
+              const issued = grant(token.accessToken, calls === 1 ? 61_000 : 3_600_000)
+              if (calls === 2) renewed()
+              return issued.value
+            },
+          },
+        },
       },
       requestedBy: { type: "user", id: "usr_ada" },
       sandboxConnectionTokens: ({ requestedBy, selector }) => {
@@ -359,25 +387,6 @@ describe("workspace access OAuth token forwarding", () => {
             }
           },
         }
-      },
-      auth: {
-        async authorize(input) {
-          seenInputs.push({ requestedBy: input.requestedBy })
-          let token = await input.connectionToken!(connector, {
-            owner: { type: "user", id: "usr_ada" },
-            slot: "default",
-          })
-          if (++calls === 1) {
-            token.invalidate()
-            token = await input.connectionToken!(connector, {
-              owner: { type: "user", id: "usr_ada" },
-              slot: "default",
-            })
-          }
-          const issued = grant(token.accessToken, calls === 1 ? 61_000 : 3_600_000)
-          if (calls === 2) renewed()
-          return issued.value
-        },
       },
       factory: { supportsRequestCredentials: true },
       apiOrigin: "https://api.sixb.test",

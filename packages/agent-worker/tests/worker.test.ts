@@ -2929,24 +2929,27 @@ describe("AgentWorker", () => {
         },
         {
           sandboxConfig: {
-            source: { type: "git", url: "https://example.com/repo.git" },
-            auth: {
-              authorize: async () => {
-                if (++authorizations > 1) throw new Error("private renewal detail")
-                return {
-                  requests: [
-                    {
-                      origin: "https://example.com",
-                      path: "/repo.git/info/refs",
-                      method: "GET",
-                      headers: { Authorization: "test-token" },
+            source: {
+              type: "git",
+              url: "https://example.com/repo.git",
+              auth: {
+                authorize: async () => {
+                  if (++authorizations > 1) throw new Error("private renewal detail")
+                  return {
+                    requests: [
+                      {
+                        origin: "https://example.com",
+                        path: "/repo.git/info/refs",
+                        method: "GET",
+                        headers: { Authorization: "test-token" },
+                      },
+                    ],
+                    expiresAt: new Date(Date.now() + 61_000),
+                    revoke: async () => {
+                      revocations++
                     },
-                  ],
-                  expiresAt: new Date(Date.now() + 61_000),
-                  revoke: async () => {
-                    revocations++
-                  },
-                }
+                  }
+                },
               },
             },
           },
@@ -3011,10 +3014,13 @@ describe("AgentWorker", () => {
       },
       {
         sandboxConfig: {
-          source: { type: "git", url: "https://example.com/repo.git" },
-          auth: {
-            authorize: async () => {
-              throw new Error("[Integration] Grant the missing permission.")
+          source: {
+            type: "git",
+            url: "https://example.com/repo.git",
+            auth: {
+              authorize: async () => {
+                throw new Error("[Integration] Grant the missing permission.")
+              },
             },
           },
         },
@@ -3323,6 +3329,10 @@ describe("AgentWorker", () => {
           // Regression proof: omit persistence from workspace creation; the first run must fail.
           if (!options?.persistence) throw new Error("No ephemeral fallback")
           expect(this).toBe(factory)
+          // The provider learns what to clone, never how to get in.
+          expect(options.environment?.source).toEqual(
+            withSource ? { type: "git", url: sourceUrl } : undefined
+          )
           creates++
           policies.push(options.network)
           names.push(options.persistence.name)
@@ -3367,11 +3377,10 @@ describe("AgentWorker", () => {
       const host = buildSixb(model, new InMemoryBroker(), factory, {
         sandboxConfig: {
           params: {},
-          auth,
           resolve: async () => {
             resolutions++
             return {
-              ...(withSource ? { source: { type: "git" as const, url: sourceUrl } } : {}),
+              ...(withSource ? { source: { type: "git" as const, url: sourceUrl, auth } } : {}),
               setup: ["setup-once"],
               network: {
                 mode: "restricted",
@@ -3523,6 +3532,25 @@ describe("AgentWorker", () => {
           ])
         },
       })
+      const auth: SandboxSourceAuth = {
+        authorize: async () => {
+          issued++
+          return {
+            requests: [
+              {
+                origin: "https://example.com",
+                path: "/repo.git/info/refs",
+                method: "GET",
+                headers: { Authorization: `token-${issued}` },
+              },
+            ],
+            expiresAt: new Date(Date.now() + 3_600_000),
+            revoke: async () => {
+              revoked++
+            },
+          }
+        },
+      }
       const host = buildSixb(
         model,
         new InMemoryBroker(),
@@ -3554,31 +3582,12 @@ describe("AgentWorker", () => {
         },
         {
           sandboxConfig: {
-            auth: {
-              authorize: async () => {
-                issued++
-                return {
-                  requests: [
-                    {
-                      origin: "https://example.com",
-                      path: "/repo.git/info/refs",
-                      method: "GET",
-                      headers: { Authorization: `token-${issued}` },
-                    },
-                  ],
-                  expiresAt: new Date(Date.now() + 3_600_000),
-                  revoke: async () => {
-                    revoked++
-                  },
-                }
-              },
-            },
             params: {},
             resolve: () => {
               resolutions++
               return {
                 ...(withSource
-                  ? { source: { type: "git" as const, url: "https://example.com/repo.git" } }
+                  ? { source: { type: "git" as const, url: "https://example.com/repo.git", auth } }
                   : {}),
                 setup: ["prepare-environment"],
               }
@@ -3714,6 +3723,22 @@ describe("AgentWorker", () => {
           return runCommand(command, args, options)
         }
       }
+      const auth: SandboxSourceAuth = {
+        authorize: async () => ({
+          requests: [
+            {
+              origin: "https://example.com",
+              path: "/repository.git/info/refs",
+              method: "GET" as const,
+              headers: { Authorization: "private" },
+            },
+          ],
+          expiresAt: new Date(Date.now() + 3_600_000),
+          revoke: async () => {
+            throw new Error("provider secret must not escape")
+          },
+        }),
+      }
       const host = buildSixb(
         answerModel(),
         new InMemoryBroker(),
@@ -3728,28 +3753,12 @@ describe("AgentWorker", () => {
         {
           sandboxConfig: {
             params: {},
-            ...(failure === "credential-revocation"
-              ? {
-                  auth: {
-                    authorize: async () => ({
-                      requests: [
-                        {
-                          origin: "https://example.com",
-                          path: "/repository.git/info/refs",
-                          method: "GET" as const,
-                          headers: { Authorization: "private" },
-                        },
-                      ],
-                      expiresAt: new Date(Date.now() + 3_600_000),
-                      revoke: async () => {
-                        throw new Error("provider secret must not escape")
-                      },
-                    }),
-                  },
-                }
-              : {}),
             resolve: () => ({
-              source: { type: "git", url: "https://example.com/repository.git" },
+              source: {
+                type: "git",
+                url: "https://example.com/repository.git",
+                ...(failure === "credential-revocation" ? { auth } : {}),
+              },
             }),
           },
         }
@@ -4102,11 +4111,14 @@ describe("AgentWorker", () => {
       },
       {
         sandboxConfig: {
-          source: { type: "git", url: "https://github.com/acme/repo.git" },
-          auth: {
-            authorize: async () => {
-              authorizations++
-              throw new Error("private authorization detail")
+          source: {
+            type: "git",
+            url: "https://github.com/acme/repo.git",
+            auth: {
+              authorize: async () => {
+                authorizations++
+                throw new Error("private authorization detail")
+              },
             },
           },
         },
@@ -4188,23 +4200,26 @@ describe("AgentWorker", () => {
       },
       {
         sandboxConfig: {
-          source: { type: "git", url: "https://example.com/repository.git" },
-          env: { GUEST_SHARED: "recipe" },
-          auth: {
-            authorize: async () => ({
-              requests: [
-                {
-                  origin: "https://example.com",
-                  path: "/repository.git/info/refs",
-                  method: "GET",
-                  headers: { Authorization: "workspace-secret" },
-                },
-              ],
-              env: { GIT_AUTHOR_NAME: "Integration", GUEST_SHARED: "auth" },
-              expiresAt: new Date(Date.now() + 3_600_000),
-              revoke: async () => {},
-            }),
+          source: {
+            type: "git",
+            url: "https://example.com/repository.git",
+            auth: {
+              authorize: async () => ({
+                requests: [
+                  {
+                    origin: "https://example.com",
+                    path: "/repository.git/info/refs",
+                    method: "GET",
+                    headers: { Authorization: "workspace-secret" },
+                  },
+                ],
+                env: { GIT_AUTHOR_NAME: "Integration", GUEST_SHARED: "auth" },
+                expiresAt: new Date(Date.now() + 3_600_000),
+                revoke: async () => {},
+              }),
+            },
           },
+          env: { GUEST_SHARED: "recipe" },
         },
       }
     )
@@ -4551,23 +4566,26 @@ describe("AgentWorker", () => {
       },
       {
         sandboxConfig: {
-          source: { type: "git", url: "https://example.com/repository.git" },
-          auth: {
-            authorize: async () => ({
-              requests: [
-                {
-                  origin: "https://example.com",
-                  path: "/repository.git/info/refs",
-                  method: "GET",
-                  headers: { Authorization: "workspace-secret" },
+          source: {
+            type: "git",
+            url: "https://example.com/repository.git",
+            auth: {
+              authorize: async () => ({
+                requests: [
+                  {
+                    origin: "https://example.com",
+                    path: "/repository.git/info/refs",
+                    method: "GET",
+                    headers: { Authorization: "workspace-secret" },
+                  },
+                ],
+                env: { "GIT=AUTHOR": "Integration" },
+                expiresAt: new Date(Date.now() + 3_600_000),
+                revoke: async () => {
+                  revocations++
                 },
-              ],
-              env: { "GIT=AUTHOR": "Integration" },
-              expiresAt: new Date(Date.now() + 3_600_000),
-              revoke: async () => {
-                revocations++
-              },
-            }),
+              }),
+            },
           },
         },
       }
@@ -4654,26 +4672,29 @@ describe("AgentWorker", () => {
         },
         {
           sandboxConfig: {
-            source: { type: "git", url: `${repository}/repository.git` },
-            ...(network ? { network } : {}),
-            auth: {
-              authorize: async () => {
-                const token = `token-${++issued}`
-                return {
-                  requests: [
-                    {
-                      origin: repository,
-                      path: "/repository.git/info/refs",
-                      method: "GET" as const,
-                    },
-                    { origin: graphql, path: "/graphql", method: "POST" as const },
-                  ].map((target) => ({ ...target, headers: { Authorization: token } })),
-                  // The first grant is renewed one second after issuance.
-                  expiresAt: new Date(Date.now() + (issued === 1 ? 61_000 : 3_600_000)),
-                  revoke: async () => {},
-                }
+            source: {
+              type: "git",
+              url: `${repository}/repository.git`,
+              auth: {
+                authorize: async () => {
+                  const token = `token-${++issued}`
+                  return {
+                    requests: [
+                      {
+                        origin: repository,
+                        path: "/repository.git/info/refs",
+                        method: "GET" as const,
+                      },
+                      { origin: graphql, path: "/graphql", method: "POST" as const },
+                    ].map((target) => ({ ...target, headers: { Authorization: token } })),
+                    // The first grant is renewed one second after issuance.
+                    expiresAt: new Date(Date.now() + (issued === 1 ? 61_000 : 3_600_000)),
+                    revoke: async () => {},
+                  }
+                },
               },
             },
+            ...(network ? { network } : {}),
           },
         }
       )
@@ -7536,7 +7557,7 @@ describe("AgentWorker", () => {
     const atTerminalWrite: string[][] = []
     const { auth, accesses } = stepSourceAuth(events)
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY, access: "write" }, auth },
+      { source: { type: "git", url: STEP_REPOSITORY, access: "write", auth } },
       events
     )
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
@@ -7562,6 +7583,12 @@ describe("AgentWorker", () => {
       ).toEqual(["issue", "inject", "clear", "revoke", "destroy"])
 
       expect(step.createOptions[0]?.env).toEqual({ GIT_AUTHOR_NAME: "Step agent" })
+      // The provider learns what to clone, never how to get in.
+      expect(step.createOptions[0]?.environment?.source).toEqual({
+        type: "git",
+        url: STEP_REPOSITORY,
+        access: "write",
+      })
       expect(step.createOptions[0]?.requestCredentials).toEqual([
         expect.objectContaining({ origin: new URL(TEST_AGENT_API_BASE_URL).origin }),
         expect.objectContaining({ headers: { Authorization: "step-secret" } }),
@@ -7585,7 +7612,7 @@ describe("AgentWorker", () => {
       const events: string[] = []
       const { auth } = stepSourceAuth(events, { firstLifetimeMs: 61_000, failRenewal: true })
       const step = new StepSandboxFactory(
-        { source: { type: "git", url: STEP_REPOSITORY }, auth },
+        { source: { type: "git", url: STEP_REPOSITORY, auth } },
         events
       )
 
@@ -7634,7 +7661,7 @@ describe("AgentWorker", () => {
     const events: string[] = []
     const { auth } = stepSourceAuth(events, { failRevocation: true })
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY }, auth },
+      { source: { type: "git", url: STEP_REPOSITORY, auth } },
       events
     )
     const errors = spyOn(console, "error").mockImplementation(() => {})
@@ -7666,7 +7693,7 @@ describe("AgentWorker", () => {
     // A grant expiring within the renewal margin is refused after it was issued.
     const { auth } = stepSourceAuth(events, { firstLifetimeMs: 1_000, failRevocation: true })
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY }, auth },
+      { source: { type: "git", url: STEP_REPOSITORY, auth } },
       events
     )
     const errors = spyOn(console, "error").mockImplementation(() => {})
@@ -7705,7 +7732,7 @@ describe("AgentWorker", () => {
     const atTerminalWrite: string[][] = []
     const { auth } = stepSourceAuth(events)
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY }, setup: ["bun install"], auth },
+      { source: { type: "git", url: STEP_REPOSITORY, auth }, setup: ["bun install"] },
       events,
       { failingCommand: "bun install" }
     )
@@ -7743,7 +7770,7 @@ describe("AgentWorker", () => {
     const atTerminalWrite: string[][] = []
     const { auth } = stepSourceAuth(events, { revokeDelayMs: 200 })
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY }, auth },
+      { source: { type: "git", url: STEP_REPOSITORY, auth } },
       events,
       { beforeClone: gate.wait }
     )
@@ -7785,7 +7812,7 @@ describe("AgentWorker", () => {
     const atTerminalWrite: string[][] = []
     const { auth } = stepSourceAuth(events)
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY, access: "write" }, auth },
+      { source: { type: "git", url: STEP_REPOSITORY, access: "write", auth } },
       events
     )
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
@@ -7825,7 +7852,7 @@ describe("AgentWorker", () => {
     const events: string[] = []
     const { auth } = stepSourceAuth(events)
     const step = new StepSandboxFactory(
-      { source: { type: "git", url: STEP_REPOSITORY }, auth },
+      { source: { type: "git", url: STEP_REPOSITORY, auth } },
       events,
       { beforeClone: gate.wait }
     )

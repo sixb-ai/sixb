@@ -1,3 +1,4 @@
+import type { SandboxSourceAuth } from "@sixb/core/sandboxes"
 import type { GitHubEventHandler } from "./webhook"
 
 export interface GitHubAppAuthOptions {
@@ -8,9 +9,17 @@ export interface GitHubAppAuthOptions {
   /**
    * Numeric GitHub App installation ID used for every API call. Omit it to serve every account
    * the App is installed on: each request then uses the installation of the repository or
-   * organization it addresses.
+   * organization it addresses. Only the connector uses it: a repository's access finds its own.
    */
   readonly installationId?: string | number
+}
+
+/**
+ * A GitHub App, from `githubApp()`: one for the connector's `auth.app`, and the `auth` of the
+ * project's `source` and of a sandbox's. It shows none of its credentials.
+ */
+export interface GitHubApp extends SandboxSourceAuth {
+  readonly type: "github-app"
 }
 
 export interface GitHubOAuthOptions {
@@ -34,7 +43,11 @@ export interface GitHubOAuthOptions {
 
 export type GitHubStaticAuthOptions =
   | { readonly token: string; readonly app?: never; readonly oauth?: never }
-  | { readonly app: GitHubAppAuthOptions; readonly token?: never; readonly oauth?: never }
+  | {
+      readonly app: GitHubApp | GitHubAppAuthOptions
+      readonly token?: never
+      readonly oauth?: never
+    }
 
 export interface GitHubOAuthAuthOptions {
   readonly oauth: GitHubOAuthOptions
@@ -75,7 +88,8 @@ export type GitHubConnectorOptions = GitHubCommonOptions &
 /** A GitHub connector authenticated as a GitHub App. */
 export interface GitHubAppConnectorOptions extends GitHubCommonOptions {
   readonly auth: {
-    readonly app: GitHubAppAuthOptions
+    /** What `githubApp()` returned, or an App only this connector uses. */
+    readonly app: GitHubApp | GitHubAppAuthOptions
     readonly token?: never
     readonly oauth?: never
   }

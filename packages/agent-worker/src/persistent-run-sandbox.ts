@@ -99,11 +99,9 @@ async function resolveRecipe(input: PersistentRunSandboxInput): Promise<SandboxE
   if (!definition || !thread.sandboxParams) {
     throw sandboxError("requires a configured recipe and persistent sandbox provider.")
   }
-  return structuredClone(
-    await waitForAbort(
-      bounded(definition.resolve({ params: thread.sandboxParams, sixb: context.sixb })),
-      signal
-    )
+  return waitForAbort(
+    bounded(definition.resolve({ params: thread.sandboxParams, sixb: context.sixb })),
+    signal
   )
 }
 
@@ -125,10 +123,9 @@ class PersistentSandboxSession {
     private readonly recipe: SandboxEnvironment,
     private readonly resume: NonNullable<SandboxFactory["resume"]>
   ) {
-    const { context, definition, thread, signal, onAuthFailure } = input
+    const { context, thread, signal, onAuthFailure } = input
     this.access = new WorkspaceAccess({
       recipe,
-      auth: definition?.auth,
       ...(context.sixb.execution.requestedBy === undefined
         ? {}
         : { requestedBy: context.sixb.execution.requestedBy }),
@@ -256,7 +253,7 @@ class PersistentSandboxSession {
       ...this.access.sessionOptions,
       requestCredentials: this.access.requestCredentials,
       signal: this.input.signal,
-      environment: { source: this.recipe.source, setup: this.recipe.setup },
+      environment: { source: this.access.source, setup: this.recipe.setup },
       persistence: { name: this.name },
     })
   }

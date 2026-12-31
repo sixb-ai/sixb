@@ -248,6 +248,10 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
           ...selector,
         })
     )
+    // Like syncs, never open a suspended person's connection, even while its revocation is unfinished.
+    // Said before a missing one, and not as `connector.not_found`: code that then works as someone
+    // else must not for a person who lost their access.
+    await this.assertActiveOwner(definition, selector.owner)
     if (!connection) {
       throw createConnectorCodedError(
         "connector.not_found",
@@ -256,15 +260,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
           : `Connector '${definition.id}' has no connection for project slot '${selector.slot}'.`
       )
     }
-    // Like syncs, never open a suspended person's connection, even while its revocation is unfinished.
-    const [readable] = await this.withoutSuspendedOwners([connection])
-    if (!readable) {
-      throw createConnectorCodedError(
-        "connector.not_found",
-        `Connector '${definition.id}' does not open the connections of a suspended member.`
-      )
-    }
-    return readable
+    return connection
   }
 
   /** Snapshot the connected records that one trusted primitive execution may consume. */
@@ -758,8 +754,14 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
   private assertOAuthRegistered(
     definition: ConnectorDefinition
   ): asserts definition is ConnectorDefinition<string, OAuthConnectorAdapter> {
-    const registered = this.requireOAuthDefinition(definition.id)
-    if (registered !== definition) {
+    // Not `connector.not_found`, which says that a person has no connection.
+    if (!this.definitionsById.has(definition.id)) {
+      throw createConnectorCodedError(
+        "connector.configuration_invalid",
+        `Connector '${definition.id}' is not registered in this project; export it from a file in \`connectors/\`.`
+      )
+    }
+    if (this.requireOAuthDefinition(definition.id) !== definition) {
       throw createConnectorCodedError(
         "connector.configuration_invalid",
         `Connector '${definition.id}' is not the registered definition instance.`
@@ -788,6 +790,23 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
   }
 
   // A suspended person's connections are never read, even while their revocation is unfinished.
+  private async assertActiveOwner(
+    definition: ConnectorDefinition,
+    owner: ConnectorConnectionSelector["owner"]
+  ): Promise<void> {
+    if (owner.type === "project" || !this.users) return
+
+    const [user] = await this.users.getByIds({ projectId: this.projectId, ids: [owner.id] })
+    if (user?.status === "active") return
+
+    throw createConnectorCodedError(
+      "connector.authorization_invalid",
+      user
+        ? `Connector '${definition.id}' does not open the connections of a ${user.status} member.`
+        : `Connector '${definition.id}' opens no connection for user '${owner.id}': the project has no such member.`
+    )
+  }
+
   private async withoutSuspendedOwners(
     connections: readonly ConnectorConnectionRecord[]
   ): Promise<readonly ConnectorConnectionRecord[]> {

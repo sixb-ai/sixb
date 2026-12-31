@@ -1,10 +1,32 @@
 import { createPrivateKey, type KeyObject, sign } from "node:crypto"
 import { requireInProduction } from "@sixb/core"
-import type { GitHubAppAuthOptions } from "./types/options"
+import type { GitHubApp, GitHubAppAuthOptions } from "./types/options"
 
 const GITHUB_API_VERSION = "2022-11-28"
 const REQUEST_TIMEOUT_MS = 30_000
 const REFRESH_SKEW_MS = 60_000
+
+/**
+ * Each `githubApp()`'s credentials, for the connector that is given one. Kept here rather than on
+ * the object, which project code may log or serialize.
+ */
+const appCredentials = new WeakMap<GitHubApp, GitHubAppAuthOptions>()
+
+export function registerGitHubApp(app: GitHubApp, options: GitHubAppAuthOptions): void {
+  appCredentials.set(app, { ...options })
+}
+
+export function githubAppOptionsOf(app: GitHubApp | GitHubAppAuthOptions): GitHubAppAuthOptions {
+  if (!("authorize" in app)) return app
+
+  const options = appCredentials.get(app)
+  if (!options) {
+    throw new Error(
+      "[SixbGitHub] auth.app must be what githubApp() returned, or the App's appId and privateKey."
+    )
+  }
+  return options
+}
 
 export interface AppJwtSigner {
   readonly appId: string
@@ -13,17 +35,18 @@ export interface AppJwtSigner {
   signJwt(): string
 }
 
-export function createAppJwtSigner(options: {
-  readonly appId: string
-  readonly privateKey: string
-}): AppJwtSigner {
+export function createAppJwtSigner(options: GitHubAppAuthOptions): AppJwtSigner {
   // Malformed credentials fail here; absent ones fail on use, so a project loads without them.
   const configuredId = isAbsent(options.appId) ? undefined : parseAppId(options.appId)
   const configuredKey = isAbsent(options.privateKey)
     ? undefined
     : parseAppPrivateKey(options.privateKey)
 
-  requireInProduction("SixbGitHub", { appId: options.appId, privateKey: options.privateKey })
+  requireInProduction(
+    "SixbGitHub",
+    { appId: options.appId, privateKey: options.privateKey },
+    { installationId: options.installationId }
+  )
 
   const credentials = () => ({
     appId: configuredId ?? parseAppId(options.appId),
@@ -241,7 +264,6 @@ export function createAppInstallations(
   apiBaseUrl: URL
 ): AppInstallations {
   const signer = createAppJwtSigner(options)
-  requireInProduction("SixbGitHub", {}, { installationId: options.installationId })
   const configured = isAbsent(options.installationId)
     ? undefined
     : parseInstallationId(options.installationId)

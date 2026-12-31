@@ -2,6 +2,58 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Breaking changes
+
+- A sandbox's `auth` is now part of its `source`, beside the repository it gives access to. What it
+  grants is the same ([Repository authentication](docs/sandboxes/overview.md#repository-authentication)):
+
+  ```diff
+   new VercelSandboxFactory({
+  -  source: { type: "git", url, access: "write" },
+  -  auth: app,
+  +  source: { type: "git", url, access: "write", auth: app },
+   })
+  ```
+
+  With `resolve`, return it in the `source`: each repository can have its own. Sixb refuses to start
+  while `auth` is in the old place.
+- Code that calls `resume()` on a Vercel or boxd factory with `resolve` passes `requestCredentials`,
+  as with a static source that has an `auth`: `[]` when the repository needs none. Agents already do.
+
+### Highlights
+
+- `source` in `sixb.config.ts` takes the `auth` that reads the project's private repository
+  ([Branches](docs/deployment/branches.md#set-it-up)):
+
+  ```ts
+  source: { repository: "acme/shop", auth: githubApp({ appId, privateKey }) }
+  ```
+
+  It works in a project without a sandbox, and never uses the GitHub account of someone who created a
+  branch.
+- Deleting a git branch deletes its copies when `source` is a private GitHub repository. GitHub
+  refused every read of one ("Duplicate header"), so they stayed: a person's until it went unused for
+  7 days, a deployed preview's until the preview was taken down.
+- `githubApp()` sets a GitHub App up once: pass it to a connector's `auth.app`, and as the `auth` of
+  the project's `source` and of a sandbox's. Import it, and `githubOAuth()`, from `@sixb/connector-github`. The
+  `@sixb/connector-github/sandbox` import keeps working.
+- `githubOAuth({ whenNotConnected: "fallback" })` lets members who have not connected GitHub work as
+  the App's bot. By default their run still fails.
+
+### Upgrade notes
+
+- If `source` in `sixb.config.ts` names a private repository, add `auth` to it: the sandbox's `auth`
+  no longer reads it. Until you do, branches still run, but the copies of a deleted git branch stay: a
+  person's until it goes unused for 7 days, a deployed preview's until you take the preview down. The
+  Console also doesn't say when a preview is behind.
+- Opening the connection of a suspended member, or of someone who is not one, fails with
+  `connector.authorization_invalid` instead of `connector.not_found`, so code that turns to another
+  account for a person who has none doesn't do it for them. It says so whether or not they had
+  connected one. A connector the project doesn't register fails with
+  `connector.configuration_invalid`.
+
 ## 2026-12-31 — Sixb 0.2.20
 
 0.2.20 rebuilds the Console around what fails, what runs and why, and runs agents in a process of their

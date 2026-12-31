@@ -98,7 +98,7 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 
 ## A sandbox's source access
 
-A sandbox factory's `auth` grants its source on a branch as in production, except what comes from
+The `auth` of a sandbox's source grants on a branch what it does in production, except what comes from
 a connection. That is on purpose: an agent on a branch pushes its work like any other. Keeping a
 push off the default branch is the project's job, with GitHub's branch protection or rulesets, as
 it is in production.

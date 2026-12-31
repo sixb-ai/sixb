@@ -55,10 +55,19 @@ Branches need production's providers to branch their data:
 
 ```ts
 // sixb.config.ts
+import { githubApp } from "@sixb/connector-github"
+
 export default createSixb({
   storage: new PostgresStorage({ connectionString: process.env.DATABASE_URL }),
   lakeStorage: new DuckLakeStorage({ catalog, dataPath }),
-  source: { repository: "acme/shop" }, // optional: or any URL git clones
+  // Optional: the project's repository, as `owner/name` on GitHub or any URL git clones.
+  source: {
+    repository: "acme/shop",
+    auth: githubApp({
+      appId: process.env.GITHUB_APP_ID!,
+      privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+    }),
+  },
   // …
 })
 ```
@@ -68,7 +77,13 @@ export default createSixb({
 | `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each copy's login. Managed admin users such as `doadmin` may. A database made before PostgreSQL 15 also needs `REVOKE CREATE ON SCHEMA public FROM PUBLIC`, once |
 | `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold. A PostgreSQL catalog must be on the same server as the project's database: a copy has one login for both |
 | A direct connection to the database | A pooler bound to one user (DigitalOcean's pools) refuses the copy's login |
-| `source` (optional) | Production reads the repository every minute: a branch deleted there is deleted here, and the Console says when a push isn't deployed. A private one takes the sandbox factory's `auth`, such as `githubApp(...)` |
+| `source` (optional) | Production reads the repository every minute: a branch deleted there is deleted here, and the Console says when a push isn't deployed. A private one takes an `auth` |
+
+`source.auth` lets production read a private repository, and nothing more:
+[create a GitHub App](../sandboxes/overview.md#repository-authentication) with Contents: Read, and
+install it on the repository. Agents never get this access: theirs is the `auth` in their
+[sandbox's own `source`](../sandboxes/overview.md#repository-authentication). The two can be the same
+App.
 
 `sixb serve worker` then makes the copies, beside production's other work.
 

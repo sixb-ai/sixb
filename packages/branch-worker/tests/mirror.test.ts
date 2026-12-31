@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { rename } from "node:fs/promises"
 import {
   InMemoryBlobStorage,
   InMemoryBroker,
@@ -6,7 +7,11 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
-import type { SandboxSourceAuthInput } from "@sixb/core/sandboxes"
+import type {
+  SandboxFactory,
+  SandboxSourceAuth,
+  SandboxSourceAuthInput,
+} from "@sixb/core/sandboxes"
 import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import { BranchMirror, gitCredentialEnv } from "../src/mirror"
 import { gitRepository } from "./helpers/git"
@@ -22,8 +27,12 @@ afterEach(async () => {
 
 async function setup(
   options: {
-    /** Hears of each credential asked for, and throws to refuse one. */
+    /** The source's `auth`: what it is asked, and it throws to refuse. */
     readonly authorized?: (input: SandboxSourceAuthInput) => void
+    /** A credential it gave was let go. */
+    readonly revoked?: () => void
+    /** The agents' sandboxes, whose access is their own. */
+    readonly sandboxes?: SandboxFactory
     /** The repository production names, when not the one on disk. */
     readonly source?: string
   } = {}
@@ -32,39 +41,22 @@ async function setup(
   cleanups.push(() => repository.remove())
 
   const storage = new InMemoryStorage()
+  const { authorized } = options
   const host = new SixbHost({
     id: projectId,
     ontology: [],
-    source: { repository: options.source ?? repository.path },
-    ...(options.authorized
-      ? {
-          sandboxes: {
-            supportsRequestCredentials: true,
-            configuration: {
-              auth: {
-                authorize: async (input: SandboxSourceAuthInput) => {
-                  options.authorized?.(input)
-                  return {
-                    requests: [],
-                    expiresAt: new Date(Date.now() + 60 * 60_000),
-                    revoke: async () => {},
-                  }
-                },
-              },
-            },
-            create: async () => {
-              throw new Error("No sandbox here.")
-            },
-          },
-        }
-      : {}),
+    source: {
+      repository: options.source ?? repository.path,
+      ...(authorized ? { auth: sourceAuth(authorized, options.revoked) } : {}),
+    },
+    ...(options.sandboxes ? { sandboxes: options.sandboxes } : {}),
     storage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
   const branches = storage.hostedBranches
-  const mirror = new BranchMirror(host, branches)
+  const mirror = new BranchMirror(host, host.source!, branches)
   cleanups.push(() => mirror.close())
   const check = () => mirror.check(new AbortController().signal)
   const row = (name: string) => branches.get({ projectId, name })
@@ -122,10 +114,7 @@ describe("the read of the remote", () => {
 
     const moved = await gitRepository()
     cleanups.push(() => moved.remove())
-    const mirror = new BranchMirror(
-      Object.create(host, { source: { value: { repository: moved.path } } }),
-      branches
-    )
+    const mirror = new BranchMirror(host, { repository: moved.path }, branches)
     const checkMoved = () => mirror.check(new AbortController().signal)
     await checkMoved()
     expect((await copy())?.wanted).toBe("kept")
@@ -184,67 +173,85 @@ describe("the read of the remote", () => {
     expect(said.mock.calls).toEqual([
       [
         expect.stringMatching(
-          /^\[SixbBranchWorker\] Could not read the branches of \/no\/such\/repository\.git, so none ends with its remote branch: git ls-remote failed: .+\. A private repository needs the sandbox factory's `auth`, such as `githubApp\(\.\.\.\)`\.$/s
+          /^\[SixbBranchWorker\] Could not read the branches of \/no\/such\/repository\.git, so none ends with its remote branch: git ls-remote failed: .+\. A private repository needs an HTTPS URL and `source\.auth`, such as `githubApp\(\.\.\.\)`\.$/s
         ),
       ],
     ])
     expect((await copy())?.wanted).toBe("kept")
   })
 
-  // An OAuth source reads with the connection it names, as an agent's workspace does: without the
-  // resolver, or without a person to read as, `githubOAuth` failed every read. Guard check: drop
-  // `connectionToken` from `authorizeSourceRead` (`source-auth.ts`), or `requestedBy` from the
-  // mirror's `authorize`.
-  test("reads as a branch's creator, through the connections an OAuth source names", async () => {
-    const inputs: SandboxSourceAuthInput[] = []
-    const { repository, check, open } = await setup({ authorized: (input) => inputs.push(input) })
-    await repository.branch("feature/a")
+  // `githubApp()` takes HTTPS URLs only: naming it alone sends an SSH remote's owner to a second
+  // failure. Nothing here reaches a network: the auth refuses first, or nothing listens on port 1.
+  test.each([
+    ["git@git.example.com:acme/shop.git", "an", "needs an HTTPS URL and `source.auth`"],
+    ["https://127.0.0.1:1/acme/shop.git", "no", "needs `source.auth`"],
+    ["https://127.0.0.1:1/acme/shop.git", "an", "its remote branch: Refused."],
+  ])("says what a private repository at %s with %s auth needs", async (source, auth, said) => {
+    const refuse = () => {
+      throw new Error("[Auth] Refused.")
+    }
+    const { check, open } = await setup({
+      source,
+      ...(auth === "an" ? { authorized: refuse } : {}),
+    })
     await open("feature/a")
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(async () => errors.mockRestore())
 
     await check()
 
-    expect(inputs).toHaveLength(1)
-    expect(typeof inputs[0]?.connectionToken).toBe("function")
-    expect(inputs[0]?.requestedBy).toEqual({ type: "user", id: "usr_ada" })
+    const message: string = errors.mock.calls[0]![0]
+    expect(message).toContain(said)
+    expect(message.includes("A private repository")).toBe(!said.endsWith("Refused."))
   })
 
-  // A service account connects no account of its own: `githubOAuth` has none to read with. Guard
-  // check: drop the types from `rank` in `readersOf`.
-  test("reads as a person rather than as the service account that deploys previews", async () => {
+  // The project's own access, whoever made the branches: nobody asks for this read. Guard check:
+  // pass `requestedBy` in the mirror's `authorize`.
+  test("asks the source's auth to read the repository, for no person", async () => {
     const inputs: SandboxSourceAuthInput[] = []
-    const { repository, check, open } = await setup({
+    const { repository, check, row, open } = await setup({
       authorized: (input) => inputs.push(input),
     })
     await repository.branch("feature/a")
-    await repository.branch("feature/b")
-    await open("feature/a", { type: "serviceAccount", id: "svc_ci" })
-    await open("feature/b")
+    await open("feature/a")
 
     await check()
 
-    expect(inputs[0]?.requestedBy).toEqual({ type: "user", id: "usr_ada" })
+    expect(inputs).toEqual([
+      {
+        source: { type: "git", url: repository.path, access: "read" },
+        signal: expect.any(AbortSignal),
+      },
+    ])
+    expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
   })
 
-  // One person's account must not keep everyone's branches from ending. Guard check: read as the
-  // first of `readersOf` alone in `headsFor`.
-  test("reads as someone else when a creator's account no longer can", async () => {
-    const askedAs: string[] = []
+  // What agents may reach is theirs. Guard check: read with the `auth` of the source that
+  // `host.sandboxDefinition` resolves, in the mirror's `authorize`.
+  test("never asks the agents' sandbox auth", async () => {
+    let asked = 0
     const { repository, check, row, open } = await setup({
-      authorized: ({ requestedBy }) => {
-        askedAs.push(requestedBy!.id)
-        if (requestedBy!.id === "usr_ada") throw new Error("Ada disconnected GitHub.")
+      sandboxes: {
+        supportsRequestCredentials: true,
+        configuration: {
+          source: {
+            type: "git",
+            url: "https://github.com/acme/shop.git",
+            auth: sourceAuth(() => (asked += 1)),
+          },
+        },
+        create: async () => {
+          throw new Error("No sandbox here.")
+        },
       },
     })
-    await repository.branch("feature/b")
+    await repository.branch("feature/a")
     await open("feature/a")
-    await open("feature/b", { type: "user", id: "usr_bo" })
 
     await check()
-    expect((await row("feature/b"))?.remoteCommit).toBe(await repository.head("feature/b"))
 
-    // The one who could is asked first from then on.
-    await check()
-    expect(askedAs).toEqual(["usr_ada", "usr_bo"])
+    expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
+    expect(asked).toBe(0)
   })
 
   // Guard check: authorize on every check in `authorize`.
@@ -259,24 +266,106 @@ describe("the read of the remote", () => {
 
     expect(authorized).toBe(1)
   })
-})
 
-test("hands each source credential to git for its origin, through its environment", () => {
-  expect(
-    gitCredentialEnv([
-      {
-        origin: "https://github.com",
-        path: { prefix: "/acme/shop" },
-        method: ["GET", "POST"],
-        headers: { Authorization: "Basic dG9rZW4=" },
-      },
-    ])
-  ).toEqual({
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
-    GIT_CONFIG_VALUE_0: "Authorization: Basic dG9rZW4=",
+  // An App installed again, or a revoked token: the credential is dead long before its expiry.
+  // Guard check: drop the `catch` from `remoteHeads` (`mirror.ts`).
+  test("asks for another source credential after a read that failed", async () => {
+    let authorized = 0
+    let revoked = 0
+    const { repository, check, row, open } = await setup({
+      authorized: () => (authorized += 1),
+      revoked: () => (revoked += 1),
+    })
+    await repository.branch("feature/a")
+    await open("feature/a")
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(async () => errors.mockRestore())
+
+    await rename(repository.path, `${repository.path}.away`)
+    await check()
+    await rename(`${repository.path}.away`, repository.path)
+    expect([authorized, revoked]).toEqual([1, 1])
+
+    await check()
+    expect([authorized, revoked]).toEqual([2, 1])
+    expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
   })
 })
+
+describe("the credential git reads with", () => {
+  const Authorization = "Basic dG9rZW4="
+  const vault = {
+    origin: "https://api.vault.example",
+    path: { prefix: "/" },
+    method: "GET",
+    headers: { Authorization: "Bearer other" },
+  } as const
+  const fetchRequests = (origin: string, repository: string) =>
+    [
+      { origin, path: `${repository}/info/refs`, method: "GET", headers: { Authorization } },
+      { origin, path: `${repository}/git-upload-pack`, method: "POST", headers: { Authorization } },
+    ] as const
+  const header = (origin: string) => ({
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: ${Authorization}`,
+  })
+
+  // `githubApp()` names a read's two requests apart, and an auth may carry other services'
+  // credentials. Guard check: hand git every credential in `gitCredentialEnv`: GitHub answers 400,
+  // "Duplicate header".
+  test("is the repository's, once, and no other", () => {
+    const requests = [vault, ...fetchRequests("https://github.com", "/acme/shop.git")]
+
+    expect(gitCredentialEnv("https://github.com/acme/shop.git", requests)).toEqual(
+      header("https://github.com")
+    )
+  })
+
+  // Guard check: compare the URL's text with the origin in `gitCredentialEnv`.
+  test.each([
+    ["https://acme@git.example.com/acme/shop"],
+    ["https://GIT.example.com/acme/shop/"],
+    ["https://git.example.com:443/acme/shop"],
+  ])("is found for %s", (url) => {
+    const requests = fetchRequests("https://git.example.com", "/acme/shop")
+
+    expect(gitCredentialEnv(url, requests)).toEqual(header("https://git.example.com"))
+  })
+
+  // Guard check: take the origin's first credential in `gitCredentialEnv`.
+  test("is the one for the repository's path, not the API's on the same host", () => {
+    const origin = "https://git.example.com"
+    const api = { ...vault, origin, path: { prefix: "/api/v4/" } }
+
+    expect(
+      gitCredentialEnv(`${origin}/acme/shop.git`, [api, ...fetchRequests(origin, "/acme/shop.git")])
+    ).toEqual(header(origin))
+  })
+
+  test("is refused when the auth gave none for the repository, and unneeded on this machine", () => {
+    expect(() => gitCredentialEnv("https://git.example.com/acme/shop.git", [vault])).toThrow(
+      "`source.auth` gave no credential for GET https://git.example.com/acme/shop.git/info/refs"
+    )
+    expect(gitCredentialEnv("/srv/git/shop.git", [vault])).toEqual({})
+  })
+})
+
+function sourceAuth(
+  authorized: (input: SandboxSourceAuthInput) => void,
+  revoked: () => void = () => {}
+): SandboxSourceAuth {
+  return {
+    async authorize(input) {
+      authorized(input)
+      return {
+        requests: [],
+        expiresAt: new Date(Date.now() + 60 * 60_000),
+        revoke: async () => revoked(),
+      }
+    },
+  }
+}
 
 const AT = new Date("2026-11-24T12:00:00.000Z")
 

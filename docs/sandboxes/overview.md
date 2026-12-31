@@ -94,7 +94,7 @@ checkout on every run, destroyed when the run ends. See
 [Work in a repository](../workflows/overview.md#work-in-a-repository).
 
 For bound conversations and steps with their own `sandbox`, Sixb always allows what the agent
-needs: the Sixb API, the source origin and the origins `auth` issues credentials for. Omitting
+needs: the Sixb API, the source origin and the origins its `auth` issues credentials for. Omitting
 `network` allows those and the CDNs an artifact may load its scripts and fonts from
 (`cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `unpkg.com`, `fonts.googleapis.com`,
 `fonts.gstatic.com`), so the agent checks a deck or a video as the app shows it; a sandbox without
@@ -121,19 +121,30 @@ For private GitHub repositories, authenticate with a GitHub App:
 4. Generate a private key and put its contents in an environment variable. Newlines escaped as
    `\n` are accepted.
 
-Then configure host-side authentication on the Vercel factory:
+Then give the `source` its `auth`:
 
 ```ts
-import { githubApp } from "@sixb/connector-github/sandbox"
+import { githubApp } from "@sixb/connector-github"
 import { VercelSandboxFactory } from "@sixb/sandboxes-vercel"
 
 const factory = new VercelSandboxFactory({
-  source: { type: "git", url: "https://github.com/acme/app.git" },
-  auth: githubApp({
-    appId: process.env.GITHUB_APP_ID!,
-    privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
-  }),
+  source: {
+    type: "git",
+    url: "https://github.com/acme/app.git",
+    auth: githubApp({
+      appId: process.env.GITHUB_APP_ID!,
+      privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+    }),
+  },
 })
+```
+
+With `resolve`, return it in the `source` too. Each repository can have its own:
+
+```ts
+resolve: ({ params }) => ({
+  source: { type: "git", url: repositoryUrl(params), auth: app },
+}),
 ```
 
 Access defaults to read; set `source.access: "write"` to also push and use the GitHub API for that
@@ -154,12 +165,12 @@ requests or delete branches. Protect the default branch with branch protection o
 example by requiring a reviewed pull request, so that the agent's work reaches it only through
 review.
 
-Public repositories can omit `auth`. Managed credentials are not written into guest files: use
+Public repositories need no `auth`. Managed credentials are not written into guest files: use
 `git` and GitHub API clients such as `gh` normally. Commits are attributed to the App's bot
 account. `GH_TOKEN` and `GITHUB_TOKEN` in the sandbox hold a placeholder, because these clients
 require a token; the real token never enters the sandbox.
-Write access needs `auth`. `createSixb` fails at startup when a factory's static `source` asks
-for write access without it. A source returned by `resolve` is checked the same way when each run
+Write access needs `auth`. `createSixb` fails at startup when a static `source` asks for write
+access without it. A source returned by `resolve` is checked the same way when each run
 starts.
 Sixb refreshes access for each run and revokes it during normal cleanup. A worker crash cannot
 guarantee immediate revocation.
@@ -169,29 +180,50 @@ guarantee immediate revocation.
 To attribute commits, pushes, and pull requests to the member running the conversation instead of
 the App's bot account, register a personal GitHub OAuth connector with your GitHub App's client ID
 and secret (see [Let people connect their own accounts](../connectors/authentication.md#let-people-connect-their-own-accounts))
-and pass `githubOAuth` as `auth`:
+and pass `githubOAuth` as the source's `auth`:
 
 ```ts
-import { githubApp, githubOAuth } from "@sixb/connector-github/sandbox"
+import { githubApp, githubOAuth } from "@sixb/connector-github"
 import { VercelSandboxFactory } from "@sixb/sandboxes-vercel"
 import { githubConnector } from "./connectors/github"
 
 const factory = new VercelSandboxFactory({
-  auth: githubOAuth({
-    connector: githubConnector,
-    // Optional: used only for automated runs not started by a user
-    fallback: githubApp({
-      appId: process.env.GITHUB_APP_ID!,
-      privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+  source: {
+    type: "git",
+    url: "https://github.com/acme/app.git",
+    access: "write",
+    auth: githubOAuth({
+      connector: githubConnector,
+      // Optional: used only for automated runs not started by a user
+      fallback: githubApp({
+        appId: process.env.GITHUB_APP_ID!,
+        privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+      }),
     }),
-  }),
-  // ...static source or params + resolve
+  },
 })
 ```
 
 Each run narrows the user's OAuth token to that single repository and requested `read` or `write`
 permissions, sets their Git author and committer identity, and revokes only the scoped token when
 the run ends.
+
+A member who has not connected GitHub can't run the agent in the repository: their work never
+silently becomes the bot's. To let them work as the App's bot instead, add
+`whenNotConnected: "fallback"`:
+
+| The run was requested by | `"fail"` (default) | `"fallback"` |
+|---|---|---|
+| A member who connected GitHub | Works as them | Works as them |
+| A member who has not | Fails | Works as the bot |
+| A member whose account has to be reconnected | Fails | Fails, so they know to reconnect |
+| No member, such as a schedule | Works as the bot | Works as the bot |
+
+This needs a connector that people can connect: one with `"user"` in its `owners`.
+
+Sixb chooses the identity when the agent's sandbox session starts, and keeps it until the session
+ends. If the member disconnects GitHub meanwhile, the run fails when Sixb next refreshes its access.
+A workflow step that starts again after its worker stopped chooses again.
 
 Write access also lets the agent attach files to issues and pull requests: uploads to
 `uploads.github.com` carry the same scoped token, so a screenshot taken in the sandbox lands in a

@@ -25,7 +25,7 @@ data. The public guide is
 | A copy whose job was lost | Gets another |
 | A copy unused for its time (`COPY_UNUSED_MS`), or of someone who lost the grant | Is dropped. A deployed preview's stays until the preview is taken down |
 | A branch without a copy | Its row goes |
-| The remote, with a `source` | One `git ls-remote` for every branch: a new head reaches the row's `remoteCommit`; a branch the remote had and has no more has its copies dropped. Nothing is fetched. It reads as the first of the branches' creators whose account can. A read that fails changes nothing, and is said once |
+| The remote, with a `source` | One `git ls-remote` for every branch: a new head reaches the row's `remoteCommit`; a branch the remote had and has no more has its copies dropped. Nothing is fetched. A private repository is read with `source.auth`. A read that fails changes nothing, and is said once |
 
 Several workers can run: a copy's job is one worker's at a time, and what a look finds is written
 over the revision it read, so a copy someone moved on meanwhile stays.

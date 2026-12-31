@@ -1,6 +1,7 @@
 import { isPlainRecord } from "../json"
 import { assertBranchName } from "../provider-branches"
 import { RuntimeError } from "../runtime/errors"
+import { captureSourceAuth, type SandboxSourceAuth } from "../sandboxes/auth"
 
 /** Where the project's own code lives, so production follows its git branches. */
 export interface ProjectSource {
@@ -9,25 +10,45 @@ export interface ProjectSource {
    * `https://git.example.com/acme/operations.git` or a path on this machine.
    */
   readonly repository: string
+  /**
+   * How Sixb reads a private repository, such as `githubApp(...)` from `@sixb/connector-github`.
+   * Sixb asks for read access, for itself: no person requests it. Agents don't get it: a sandbox's
+   * own `source` has its own.
+   */
+  readonly auth?: SandboxSourceAuth
 }
 
 const GITHUB_REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
 
 /** A frozen copy, or a clear error naming what to fix. */
 export function captureProjectSource(source: unknown): ProjectSource {
-  if (!isPlainRecord(source) || Object.keys(source).some((key) => key !== "repository")) {
+  if (
+    !isPlainRecord(source) ||
+    Object.keys(source).some((key) => key !== "repository" && key !== "auth")
+  ) {
     throw new RuntimeError(
-      '[Sixb] source takes the project\'s repository alone, such as `{ repository: "acme/operations" }`.'
+      '[Sixb] source takes the project\'s `repository`, such as "acme/operations", and the `auth` that reads a private one.'
     )
   }
 
-  const { repository } = source
+  const { repository, auth } = source
   if (typeof repository !== "string" || repository.trim() === "") {
     throw new RuntimeError(
       "[Sixb] source.repository must name the project's git repository, such as `acme/operations`."
     )
   }
-  return Object.freeze({ repository })
+  if (auth === undefined) return Object.freeze({ repository })
+
+  return Object.freeze({
+    repository,
+    auth: captureSourceAuth(
+      auth,
+      () =>
+        new RuntimeError(
+          "[Sixb] source.auth must have an `authorize` function, such as what `githubApp(...)` returns."
+        )
+    ),
+  })
 }
 
 /** The URL git reads the source at. */

@@ -51,6 +51,29 @@ export const githubAppConnector = defineConnector(
 )
 ```
 
+### One GitHub App for the whole project
+
+`githubApp()` sets the App up once for everything that acts as it. Its credentials don't show on
+the object, so logging it leaks nothing:
+
+```ts
+// lib/github-app.ts
+import { githubApp } from "@sixb/connector-github"
+
+export const app = githubApp({
+  appId: process.env.GITHUB_APP_ID!,
+  privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+})
+```
+
+| Pass it to | What acts as the App |
+| ---------- | -------------------- |
+| `github({ auth: { app } })` | The connector's API calls |
+| `createSixb({ source: { repository, auth: app } })` | Sixb, reading [the project's repository](../../docs/deployment/branches.md#set-it-up) |
+| A sandbox's `source: { ..., auth: app }`, or `githubOAuth({ fallback: app })` | [Agents](#sandbox-access), working in a repository |
+
+Each is set on its own: none gets the App because another has it.
+
 ### A GitHub App on several accounts
 
 Leave out `installationId` when the App is installed on more than one account, such as your
@@ -122,7 +145,7 @@ export const githubConnector = defineConnector(
 | Option          | Description                                                              |
 | --------------- | ------------------------------------------------------------------------ |
 | `token`         | Static GitHub token (or pass `auth: { token }`).                         |
-| `auth.app`      | GitHub App credentials (`appId`, `privateKey`, and an optional `installationId`). |
+| `auth.app`      | What `githubApp()` returned, or its options: `appId`, `privateKey`, and an optional `installationId`. |
 | `auth.oauth`    | OAuth client credentials (`clientId`, `clientSecret`, optional `webBaseUrl`, `scopes`, `pkce`). |
 | `baseUrl`       | API base URL for GitHub Enterprise Cloud or Server.                      |
 | `webhookSecret` | Secret used to verify inbound webhooks. See [Webhooks](#webhooks).       |
@@ -142,22 +165,22 @@ user's organization access.
 
 ## Sandbox access
 
-`@sixb/connector-github/sandbox` provides two `auth` helpers for sandbox factories (see [repository authentication](../../docs/sandboxes/overview.md#repository-authentication)):
+Two helpers make the `auth` of a sandbox's `source` (see [repository authentication](../../docs/sandboxes/overview.md#repository-authentication)):
 
 - `githubApp({ appId, privateKey })`: mints repository-scoped App installation tokens and attributes commits to the App's bot account.
-- `githubOAuth({ connector, slot?, owner?, fallback? })`: mints repository-scoped user tokens from the requester's GitHub App OAuth connection, with the connector's own client ID and secret, and attributes commits and pull requests to that user. With write access it can also attach files to issues and pull requests, which GitHub refuses an App installation token for.
+- `githubOAuth({ connector, slot?, owner?, fallback?, whenNotConnected? })`: mints repository-scoped user tokens from the requester's GitHub App OAuth connection, with the connector's own client ID and secret, and attributes commits and pull requests to that user. With write access it can also attach files to issues and pull requests, which GitHub refuses an App installation token for.
 
 ```ts
-import { githubApp, githubOAuth } from "@sixb/connector-github/sandbox"
+import { githubOAuth } from "@sixb/connector-github"
 import { githubConnector } from "./connectors/github"
+import { app } from "./lib/github-app"
 
 const auth = githubOAuth({
   connector: githubConnector,
-  // Optional: used only when no user requested the run (such as a scheduled workflow step)
-  fallback: githubApp({
-    appId: process.env.GITHUB_APP_ID!,
-    privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
-  }),
+  // Optional: used when no user requested the run (such as a scheduled workflow step)
+  fallback: app,
+  // Optional: use it for members who have not connected GitHub too. By default their run fails.
+  whenNotConnected: "fallback",
 })
 ```
 

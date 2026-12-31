@@ -6,7 +6,6 @@ import type {
   SandboxFactory,
   SandboxNetworkPolicy,
   SandboxRequestCredential,
-  SandboxSourceAuth,
 } from "@sixb/core"
 import type { AgentRunnerContext } from "./types"
 import { WorkspaceAccess } from "./workspace-access"
@@ -48,8 +47,6 @@ interface EphemeralWorkspaceInput {
   readonly factory: SandboxFactory
   /** The static source, setup, env and network to prepare the workspace from. */
   readonly recipe: SandboxEnvironment
-  /** The factory's source authentication: it issues the source's credentials host-side. */
-  readonly auth?: SandboxSourceAuth
   readonly requestedBy?: AuthorizablePrincipal
   /** Fences each provider action on the run's ownership. */
   readonly assertOwner: () => Promise<void>
@@ -111,7 +108,6 @@ class EphemeralWorkspace implements RunSandbox {
 
     this.access = new WorkspaceAccess({
       recipe: workspace.recipe,
-      auth: workspace.auth,
       ...(workspace.requestedBy === undefined ? {} : { requestedBy: workspace.requestedBy }),
       ...(input.context.sandboxConnectionTokens === undefined
         ? {}
@@ -182,7 +178,7 @@ class EphemeralWorkspace implements RunSandbox {
       ...this.access.sessionOptions,
       requestCredentials: this.access.requestCredentials,
       signal: this.signal,
-      environment: { source: recipe.source, setup: recipe.setup },
+      environment: { source: this.access.source, setup: recipe.setup },
     })
   }
 

@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { generateKeyPairSync, verify } from "node:crypto"
+import { inspect } from "node:util"
+import { defineConnector } from "@sixb/core"
 import { installationTarget } from "../src/app-auth"
 import { github } from "../src/github"
+import { githubApp, githubOAuth } from "../src/sandbox"
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 1024 })
 const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
@@ -284,5 +287,36 @@ describe("installationTarget", () => {
     )
     expect(installationTarget("/user/repos", ghes)).toBeUndefined()
     expect(installationTarget("/repos/acme", ghes)).toBeUndefined()
+  })
+})
+
+describe("a shared githubApp()", () => {
+  test("gives the connector its App and its installation, and shows neither credential", async () => {
+    // Regression proof: drop registerGitHubApp from githubApp(); the connector refuses the App.
+    // Register the options without installationId; the read looks an installation up.
+    const fake = fakeGitHub({ client: 77 })
+    const app = githubApp({ appId: "123", privateKey: pem, installationId: 42 })
+    const gh = await github({ auth: { app } }).connect(CONTEXT)
+
+    expect(await servedBy(gh.repo({ owner: "client", repo: "app" }).get())).toMatch(
+      /^Bearer ghs_42_/
+    )
+    expect(fake.calls.some((call) => call.path.endsWith("/installation"))).toBe(false)
+
+    const shown = inspect(app, { depth: null, showHidden: true }) + JSON.stringify(app)
+    expect(shown).toContain("github-app")
+    expect(shown).not.toContain("PRIVATE KEY")
+    expect(shown).not.toContain("123")
+  })
+
+  test("is the only repository access a connector takes", () => {
+    const accounts = defineConnector(
+      "accounts",
+      github({ auth: { oauth: { clientId: "Iv1.client123", clientSecret: "secret" } } })
+    )
+    const person = githubOAuth({ connector: accounts })
+
+    // @ts-expect-error: a person's access is no App.
+    expect(() => github({ auth: { app: person } })).toThrow("must be what githubApp() returned")
   })
 })

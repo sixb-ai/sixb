@@ -19,6 +19,7 @@ import {
   type AppInstallationTokenSource,
   AppInstallationUnavailableError,
   createAppInstallations,
+  githubAppOptionsOf,
   type InstallationTokenHandle,
 } from "./app-auth"
 import { createGitHubClient } from "./client"
@@ -95,7 +96,7 @@ export function github(
   }
 
   if (options.auth && "app" in options.auth && options.auth.app !== undefined) {
-    const installations = createAppInstallations(options.auth.app, apiBaseUrl)
+    const installations = createAppInstallations(githubAppOptionsOf(options.auth.app), apiBaseUrl)
     const adapter: GitHubAppConnector = {
       type: "github",
       webhooks,

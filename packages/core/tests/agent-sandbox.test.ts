@@ -51,7 +51,7 @@ const recipe = (): SandboxConfig => ({
 })
 
 describe("Agent sandbox binding", () => {
-  test("captures source authentication without invoking it or exposing it in the recipe", async () => {
+  test("captures a source's auth without invoking it", async () => {
     let calls = 0
     const auth = {
       authorize: async () => {
@@ -60,22 +60,56 @@ describe("Agent sandbox binding", () => {
       },
     }
     const { host, sixb } = setup({
-      auth,
-      source: { type: "git", url: "https://github.com/acme/app" },
+      source: { type: "git", url: "https://github.com/acme/app", auth },
     })
-    const captured = host.sandboxDefinition!.auth!
     auth.authorize = async () => {
       throw new Error("mutated")
     }
-    expect(await host.sandboxDefinition!.resolve({ params: {}, sixb })).not.toHaveProperty("auth")
+    const { source } = await host.sandboxDefinition!.resolve({ params: {}, sixb })
     expect(calls).toBe(0)
     await expect(
-      captured.authorize({
+      source!.auth!.authorize({
         source: { type: "git", url: "https://github.com/acme/app" },
         signal: new AbortController().signal,
       })
     ).rejects.toThrow("not invoked by configuration")
     expect(calls).toBe(1)
+  })
+
+  // Each repository can have its own access. Guard check: `structuredClone` the source whole in
+  // `captureEnvironment`, which refuses a function.
+  test("takes the auth of the source a thread's params resolve to", async () => {
+    const auths = {
+      shop: { authorize: async () => Promise.reject(new Error("shop")) },
+      site: { authorize: async () => Promise.reject(new Error("site")) },
+    }
+    const { host, sixb } = setup({
+      params: { repository: param("string") },
+      resolve: ({ params }) => ({
+        source: {
+          type: "git",
+          url: `https://github.com/acme/${params.repository}`,
+          auth: auths[params.repository as keyof typeof auths],
+        },
+      }),
+    } as SandboxConfig)
+
+    for (const repository of ["shop", "site"]) {
+      const { source } = await host.sandboxDefinition!.resolve({ params: { repository }, sixb })
+      const { auth, ...rest } = source!
+      await expect(
+        auth!.authorize({ source: rest, signal: new AbortController().signal })
+      ).rejects.toThrow(repository)
+    }
+  })
+
+  test("refuses an auth that authorizes nothing", () => {
+    for (const auth of [null, {}, "token"]) {
+      const source = { type: "git", url: "https://github.com/acme/app", auth }
+      expect(() => setup({ source } as unknown as SandboxConfig)).toThrow(
+        "[Sixb] A sandbox source's `auth` must have an `authorize` function"
+      )
+    }
   })
 
   test("captures a static environment and keeps it out of discovery and thread history", async () => {
@@ -132,8 +166,12 @@ describe("Agent sandbox binding", () => {
   test.each<SandboxConfig | undefined>([
     undefined,
     {
-      source: { type: "git", url: "https://github.com/acme/app", access: "write" },
-      auth: { authorize: forbidden },
+      source: {
+        type: "git",
+        url: "https://github.com/acme/app",
+        access: "write",
+        auth: { authorize: forbidden },
+      },
     },
   ])("rejects a provider without request credentials at startup: %j", (configuration) => {
     // Regression proof: remove the sandboxCredentialIssue check from SixbHost; the host is
@@ -154,7 +192,7 @@ describe("Agent sandbox binding", () => {
     }
 
     expect(() => setup(write)).toThrow(
-      '[Sixb] Sandbox write access needs source auth: add auth to the sandbox factory or use access "read".'
+      '[Sixb] Sandbox write access needs `auth` in the source, such as `githubApp(...)`. Add it or use access "read".'
     )
     expect(() =>
       setup({ source: { type: "git", url: "https://github.com/acme/app", access: "read" } })

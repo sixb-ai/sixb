@@ -75,24 +75,28 @@ function fixture() {
 }
 
 test("source authentication cannot be silently skipped by direct creation", () => {
-  const source = { type: "git" as const, url: "https://example.com/app.git" }
-  const config = {
-    source,
-    network: { mode: "all" as const },
+  const repository = { type: "git" as const, url: "https://example.com/app.git" }
+  const source = {
+    ...repository,
     auth: {
       authorize: async () => {
         throw new Error("must not obtain authority")
       },
     },
   }
+  const config = { source, network: { mode: "all" as const } }
   expect(() => sandboxCreationEnvironment(config, {})).toThrow("execution-prepared")
   expect(() => sandboxCreationEnvironment(config, { environment: { source } })).toThrow(
+    "execution-prepared"
+  )
+  // As an execution passes it. Removal proof: look only at `environment.source.auth`.
+  expect(() => sandboxCreationEnvironment(config, { environment: { source: repository } })).toThrow(
     "execution-prepared"
   )
   expect(sandboxCreationEnvironment(config, { environment: {} })).toEqual({})
   expect(() =>
     sandboxCreationEnvironment(
-      { source: { ...source, access: "write" }, network: { mode: "all" } },
+      { source: { ...repository, access: "write" }, network: { mode: "all" } },
       {}
     )
   ).toThrow("execution-prepared")
@@ -107,7 +111,7 @@ test("source authentication cannot be silently skipped by direct creation", () =
         },
       ],
     })
-  ).toEqual({ source })
+  ).toMatchObject({ source: repository })
 })
 
 test("initializes a Git project once in its own directory, and a source-free one in place", async () => {
