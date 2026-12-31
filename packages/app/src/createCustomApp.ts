@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:pa
 import { pathToFileURL } from "node:url"
 import {
   buildApp,
+  buildAppDevStylesheet,
   type BuildAppResult,
   buildAuthExperience,
   buildSharedAppDev,
@@ -261,7 +262,9 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     return outputPath
   }
 
-  async function prepareGeneratedApp(): Promise<{
+  async function prepareGeneratedApp(
+    buildDevStylesheet?: (paths: readonly string[]) => Promise<string | undefined>
+  ): Promise<{
     htmlPath: string
     mainPath: string
     manifestPath: string
@@ -279,6 +282,13 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
     const builtInRoutes = builtInPagesEnabled ? builtInRoutesFor(routes) : []
     const stylesheets = await prepareStylesheets(builtInRoutes)
+    const stylesheetPaths = [
+      ...stylesheets.frameworkStylesheetPaths,
+      ...(stylesheets.stylesheetPath ? [stylesheets.stylesheetPath] : []),
+    ]
+    const stylesheetHref = buildDevStylesheet
+      ? await buildDevStylesheet(stylesheetPaths)
+      : undefined
     await generateRouteManifest(routes, generatedDir, {
       builtInRoutes,
       layouts: discovery.layouts,
@@ -290,6 +300,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
       publicDir,
       frameworkStylesheetPaths: stylesheets.frameworkStylesheetPaths,
       stylesheetPath: stylesheets.stylesheetPath,
+      ...(stylesheetHref ? { stylesheetHref } : {}),
       sections: builtInPagesEnabled,
       projectPages: routes.length > 0,
     })
@@ -353,7 +364,33 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     const frameOrigins = readAppFrameOrigins(process.env)
     const withRuntime = (html: string) =>
       injectRuntimeConfig(html, { apiBaseUrl, authEnabled, publicEnv })
-    const { htmlPath, manifestPath, sharedHtmlPath, sharedMainPath } = await prepareGeneratedApp()
+    let appDevAssetRoutes: BunServeRoutes = {}
+    let devStylesheetVersion = 0
+    const buildDevStylesheet = async (paths: readonly string[]) => {
+      if (paths.length === 0) return undefined
+
+      const entryPath = join(generatedDir, "app-dev-styles.css")
+      await writeFileIfChanged(
+        entryPath,
+        paths
+          .map(
+            (path) => `@import ${JSON.stringify(relative(generatedDir, path).replace(/\\/g, "/"))};`
+          )
+          .join("\n")
+      )
+
+      const outdir = join(generatedDir, "__sixb", "dev-assets", String(devStylesheetVersion++))
+      const result = await buildAppDevStylesheet({ entryPath, outdir })
+      appDevAssetRoutes = {
+        ...appDevAssetRoutes,
+        ...createGeneratedAssetRoutes(generatedDir, result.assetPaths),
+      }
+
+      return `/${relative(generatedDir, result.stylesheetPath).split("\\").join("/")}`
+    }
+
+    const { htmlPath, manifestPath, sharedHtmlPath, sharedMainPath } =
+      await prepareGeneratedApp(buildDevStylesheet)
     await prepareAuthExperience()
     let htmlImportVersion = 0
     let htmlBundle = await importHtmlBundle(htmlPath, htmlImportVersion)
@@ -380,6 +417,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
     const buildRoutes = (): BunServeRoutes => ({
       ...publicRoutes,
+      ...appDevAssetRoutes,
       ...sharedAssetRoutes,
       "/__sixb/dev-reload.js": getHeadRoute(devReloadResponse),
       [`${frameworkAssetsRoute}/*`]: getHeadRoute((request) =>
@@ -450,7 +488,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     const enqueueRebuild = () => {
       rebuildChain = rebuildChain
         .then(async () => {
-          const { htmlPath: nextHtmlPath } = await prepareGeneratedApp()
+          const { htmlPath: nextHtmlPath } = await prepareGeneratedApp(buildDevStylesheet)
           await prepareAuthExperience()
           htmlImportVersion++
           htmlBundle = await importHtmlBundle(nextHtmlPath, htmlImportVersion)

@@ -867,17 +867,21 @@ describe("createCustomApp.dev", () => {
     await writeFile(appCssPath, "body { margin: 0; }\n")
     await writeFile(frameworkCssPath, "body { color: black; }\n")
 
-    const { runtimePath } = await generateAppEntry(tempRoot, generatedDir, {
+    const { mainPath, sharedMainPath } = await generateAppEntry(tempRoot, generatedDir, {
       stylesheetPath: appCssPath,
       frameworkStylesheetPaths: [frameworkCssPath],
     })
-    const runtime = await readFile(runtimePath, "utf-8")
+    const main = await readFile(mainPath, "utf-8")
+    const sharedMain = await readFile(sharedMainPath, "utf-8")
 
-    expect(runtime.indexOf('import "./framework.css"')).toBeGreaterThan(-1)
-    expect(runtime.indexOf('import "../../app/globals.css"')).toBeGreaterThan(-1)
-    expect(runtime.indexOf('import "./framework.css"')).toBeLessThan(
-      runtime.indexOf('import "../../app/globals.css"')
-    )
+    for (const source of [main, sharedMain]) {
+      const entry = source.replace(/\\+/g, "/")
+      expect(entry.indexOf('import "./framework.css"')).toBeGreaterThan(-1)
+      expect(entry.indexOf('import "../../app/globals.css"')).toBeGreaterThan(-1)
+      expect(entry.indexOf('import "./framework.css"')).toBeLessThan(
+        entry.indexOf('import "../../app/globals.css"')
+      )
+    }
   })
 
   test("leaves generated entry files untouched when content is unchanged", async () => {

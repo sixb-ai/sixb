@@ -458,6 +458,8 @@ export async function generateAppEntry(
     stylesheetPath?: string | null
     /** Framework-owned stylesheets imported before the app stylesheet. */
     frameworkStylesheetPaths?: readonly string[]
+    /** A stylesheet URL to link from the HTML instead of importing into the browser entry. */
+    stylesheetHref?: string
     /** The built-in section pages are routed, so the app draws their navigation. */
     sections?: boolean
     /** The project has pages of its own in `app/`. */
@@ -497,6 +499,7 @@ export async function generateAppEntry(
   const globalsCssImport = stylesheetPaths
     .map((path) => `import ${JSON.stringify(relativeTo(generatedDir, path))}`)
     .join("\n")
+  const mainStylesheetImport = options.stylesheetHref ? "" : globalsCssImport
   const sections = options.sections ?? false
   // The namespace import reads the optional `toolViews` export without naming it, so a layout that
   // leaves it out still bundles without a missing-export warning.
@@ -585,7 +588,6 @@ import {
   usePageTitle,
 } from "@sixb/app/pages"
 ${sectionsImport}${toolViewsImport}import { activityRoutePaths, routePaths, routes } from "./routes"
-${globalsCssImport}
 ${layoutImport}
 
 interface CustomAppHotData {
@@ -1184,6 +1186,7 @@ function ApiUnavailableView({ apiBaseUrl }: { readonly apiBaseUrl: string }) {
   requireSixbBrowserAuthSession,
   startSixbActivityCapture,
 } from "@sixb/client/browser"
+${mainStylesheetImport}
 import { renderApiUnavailable, renderBranchSignedOut, startApp } from "./app-runtime"
 
 const runtimeConfig = readSixbBrowserRuntimeConfig()
@@ -1267,6 +1270,7 @@ import {
   type SixbSharedBrowserClientController,
   startSixbActivityCapture,
 } from "@sixb/client/browser"
+${globalsCssImport}
 
 /**
  * What the address bar names: a link's secret, opened now, or the grant of a link already open,
@@ -1508,6 +1512,7 @@ function renderSharedFallback(
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    ${options.stylesheetHref ? `<link rel="stylesheet" href="${options.stylesheetHref}" />` : ""}
 ${metadataHead}
     ${runtimeConfigScript}
     <style>

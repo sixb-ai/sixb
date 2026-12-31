@@ -42,6 +42,63 @@ export interface BuildSharedAppDevResult {
   readonly html: string
 }
 
+export interface BuildAppDevStylesheetResult {
+  readonly assetPaths: readonly string[]
+  readonly stylesheetPath: string
+}
+
+/**
+ * Builds the app's development stylesheet outside Bun's HTML import pipeline, which cannot use
+ * the public-root URL plugin. The development server serves these outputs as regular static files.
+ */
+export async function buildAppDevStylesheet(options: {
+  readonly entryPath: string
+  readonly outdir: string
+}): Promise<BuildAppDevStylesheetResult> {
+  await rm(options.outdir, { recursive: true, force: true })
+  await mkdir(options.outdir, { recursive: true })
+
+  let result: Bun.BuildOutput
+  try {
+    result = await Bun.build({
+      entrypoints: [options.entryPath],
+      outdir: options.outdir,
+      target: "browser",
+      conditions: ["bun"],
+      publicPath: "/",
+      minify: false,
+      naming: {
+        entry: "app.css",
+        asset: "asset-[name]-[hash].[ext]",
+      },
+      plugins: [publicRootUrlPlugin],
+      throw: false,
+      development: true,
+    })
+  } catch (error) {
+    await rm(options.outdir, { recursive: true, force: true })
+    throw error
+  }
+
+  if (!result.success) {
+    await rm(options.outdir, { recursive: true, force: true })
+    throw new Error(
+      `[SixbCustomApp] Failed to build the development stylesheet: ${result.logs.map(String).join("\n")}`
+    )
+  }
+
+  const stylesheet = result.outputs.find((output) => output.type.startsWith("text/css"))
+  if (!stylesheet) {
+    await rm(options.outdir, { recursive: true, force: true })
+    throw new Error("[SixbCustomApp] The development stylesheet build produced no CSS entry.")
+  }
+
+  return {
+    assetPaths: result.outputs.map((output) => output.path),
+    stylesheetPath: stylesheet.path,
+  }
+}
+
 export interface BuildAuthExperienceOptions {
   /** Generated HTML shell containing the auth bootstrap placeholder. */
   entryPath: string
@@ -332,7 +389,7 @@ export async function buildAuthExperience(
 export async function prepareAppHtmlBundleEntry(entryPath: string): Promise<string> {
   const html = await readFile(entryPath, "utf-8")
   const bundleHtml = html.replace(
-    /(<link\s+rel=["'](?:manifest|icon|apple-touch-icon)["']\s+href=["'])(\/[^"']*)(["'][^>]*>)/g,
+    /(<link\s+rel=["'](?:manifest|icon|apple-touch-icon|stylesheet)["']\s+href=["'])(\/[^"']*)(["'][^>]*>)/g,
     `$1${STATIC_ASSET_ORIGIN}$2$3`
   )
   const entryName = basename(entryPath, ".html")
