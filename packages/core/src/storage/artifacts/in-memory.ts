@@ -188,11 +188,10 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     assertBase(stored, input.baseRevision)
 
     const { turnRunId } = input
-    const point = restorePointBeforeWrite(
-      latestOf(stored),
-      input,
-      turnRunId !== undefined && stored.turnWrites.has(turnRunId)
-    )
+    const point = restorePointBeforeWrite(latestOf(stored), input, {
+      turnWrote: turnRunId !== undefined && stored.turnWrites.has(turnRunId),
+      lastPointAt: stored.restorePoints[0]?.createdAt,
+    })
     const kept = point ? withRestorePoint(stored, point) : stored
 
     const next = turnWrote(

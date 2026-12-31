@@ -1,21 +1,13 @@
 import * as Y from "yjs"
 import type { BlobStorage, FileRef } from "../../blob-storage/types"
 import type { ArtifactDocument, ArtifactFile, ArtifactRecord } from "../../storage/artifacts/types"
-import type { ArtifactKind } from "../kinds"
+import { type ArtifactKind, keepsDocument } from "../kinds"
 import { createArtifactDocument, documentFiles, holdPage, mergeIntoDocument } from "./document"
 import { readLiveFiles } from "./files"
 
 // An artifact's document as storage keeps it: its whole Yjs state in one blob, replaced by every
 // write. Everyone who loads it, a server holding it live or a write merging into it, continues
 // the same history, so their changes merge as Yjs merges concurrent edits.
-
-/**
- * Whether an artifact is edited live, and so keeps its content as a document: a canvas, a
- * document, Markdown or designed, which people edit in place, and a video, cut on its timeline.
- */
-export function keepsDocument(kind: ArtifactKind): boolean {
-  return kind === "canvas" || kind === "document" || kind === "video"
-}
 
 /**
  * The artifact's document, holding `files`, its latest version's.

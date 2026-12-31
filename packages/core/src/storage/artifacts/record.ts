@@ -1,7 +1,8 @@
-import { isArtifactKind } from "../../artifacts/kinds"
+import { isArtifactKind, keepsDocument } from "../../artifacts/kinds"
 import {
   ARTIFACT_COMMENT_LIMITS,
   ARTIFACT_EDITS_PAUSE_MS,
+  ARTIFACT_EDITS_STRETCH_MS,
   ARTIFACT_STATE_LIMITS,
 } from "../../artifacts/limits"
 import type { ArtifactOutline } from "../../artifacts/outline"
@@ -152,24 +153,40 @@ export type KeptRestorePoint = Pick<
 
 /**
  * The restore point a write keeps of the latest version it replaces, if any. An Agent turn's first
- * write always keeps one, so the turn can be undone. Any other write starts a stretch of edits when
- * the Agent wrote last, or when nobody wrote for a while, and keeps one then: the edits that follow
- * keep none. A frozen version is not replaced, so an edit past one has nothing to keep.
+ * write always keeps one, so the turn can be undone. Any other write keeps one when it starts a
+ * stretch of edits, and those that follow keep none. A stretch starts:
+ *
+ * - when the Agent wrote last;
+ * - when nobody wrote for a while;
+ * - when the last one has gone on for long, so a day of work leaves more than its start;
+ * - when someone else wrote last, for a kind saved whole: what they wrote is replaced, not merged.
+ *
+ * A frozen version is not replaced, so an edit past one has nothing to keep.
  */
 export function restorePointBeforeWrite(
   latest: ArtifactVersionRecord,
-  write: Pick<PublishArtifactVersionInput, "restorePoint" | "turnRunId" | "version">,
-  turnWrote: boolean
+  write: Pick<PublishArtifactVersionInput, "kind" | "restorePoint" | "turnRunId" | "version">,
+  history: {
+    /** Whether the write's turn wrote to the artifact before. */
+    readonly turnWrote: boolean
+    /** When its newest restore point was kept, whatever for. */
+    readonly lastPointAt?: Date | undefined
+  }
 ): KeptRestorePoint | null {
-  const createdAt = write.version.updatedAt
+  const { updatedAt: createdAt, author } = write.version
   const { turnRunId } = write
   if (turnRunId !== undefined) {
-    return turnWrote ? null : { reason: "turn", turnRunId, createdAt }
+    return history.turnWrote ? null : { reason: "turn", turnRunId, createdAt }
   }
-
   if (write.restorePoint === false || latest.frozenAt) return null
-  const quietMs = createdAt.getTime() - latest.updatedAt.getTime()
-  const starts = latest.origin !== undefined || quietMs >= ARTIFACT_EDITS_PAUSE_MS
+
+  // A version just opened starts from the frozen one, which its history holds.
+  const since = Math.max(latest.createdAt.getTime(), history.lastPointAt?.getTime() ?? 0)
+  const starts =
+    latest.origin !== undefined ||
+    createdAt.getTime() - latest.updatedAt.getTime() >= ARTIFACT_EDITS_PAUSE_MS ||
+    createdAt.getTime() - since >= ARTIFACT_EDITS_STRETCH_MS ||
+    (!keepsDocument(write.kind) && !principalsEqual(latest.author, author))
   return starts ? { reason: "edit", createdAt } : null
 }
 

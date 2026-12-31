@@ -4,10 +4,10 @@ import { ArtifactStorageError } from "../../storage/artifacts/errors"
 import { turnUndoable } from "../../storage/artifacts/record"
 import type { ArtifactFile, ArtifactStorage } from "../../storage/artifacts/types"
 import { ArtifactRequestError } from "../errors"
-import type { ArtifactKind } from "../kinds"
+import { type ArtifactKind, keepsDocument } from "../kinds"
 import { documentFiles, type LiveFiles, mergeIntoDocument } from "../live/document"
 import { readLiveFiles, sameArtifactFiles, storeLiveFiles } from "../live/files"
-import { keepsDocument, loadArtifactDocument, storeArtifactDocument } from "../live/state"
+import { loadArtifactDocument, storeArtifactDocument } from "../live/state"
 
 // A canvas, or a designed document, is edited by many at once, and keeps its content as a Yjs
 // document (see ../live/state.ts). Every write to one is made into that document: a live editor's
