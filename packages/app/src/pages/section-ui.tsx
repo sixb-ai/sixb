@@ -690,6 +690,9 @@ export function ToolbarTabs<TTab extends string>({
   )
 }
 
+/** The id of a field's hint, for the input's `aria-describedby`. */
+export const fieldHintId = (inputId: string) => `${inputId}-hint`
+
 /** A form field: label, control, optional hint. */
 export function Field({
   label,
@@ -712,7 +715,14 @@ export function Field({
         <span className="text-[0.8125rem] font-medium">{label}</span>
       )}
       {children}
-      {hint ? <p className="text-xs leading-4 text-muted-foreground">{hint}</p> : null}
+      {hint ? (
+        <p
+          id={htmlFor ? fieldHintId(htmlFor) : undefined}
+          className="text-xs leading-4 text-muted-foreground"
+        >
+          {hint}
+        </p>
+      ) : null}
     </div>
   )
 }
