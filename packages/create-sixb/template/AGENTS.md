@@ -77,6 +77,10 @@ definitions.
 - **Schedules** — `defineSchedule(id).cron(expr, { timezone })`, attached to a sync/pipeline/workflow
   via `.when(...)`.
 - **Workflows** — `defineWorkflow(id).input(...).then(step)`.
+- **Members** — reference one with `ref.user()`, never a copy in an object type. What the project
+  knows about them (job title, manager) goes in `createSixb({ users: { attributes } })`: read it
+  with `(await sixb.users.get(ref))?.attributes`. `sixb.users.add({ email })` names someone before
+  they sign in.
 - **Apps & client** — use query option builders and mutations from `@sixb/client/hooks`, then pass
   those options to TanStack Query for typed reads and writes.
 

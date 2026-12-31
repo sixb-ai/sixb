@@ -81,15 +81,27 @@ async function get(app: ReturnType<typeof routes>, path: string) {
 }
 
 describe("GET /api/users", () => {
-  test("lists active members and filters by status and search", async () => {
+  test("lists members and filters by status and search", async () => {
     const app = routes(await createHost(), member({ users: true }))
 
     expect(await get(app, "/api/users")).toEqual({
       status: 200,
       body: {
         users: [
-          { id: "usr_ava", email: "ava@acme.com", displayName: "Ava Martin", status: "active" },
-          { id: "usr_ben", email: "ben@acme.com", displayName: "Ben Okafor", status: "active" },
+          {
+            id: "usr_ava",
+            email: "ava@acme.com",
+            displayName: "Ava Martin",
+            status: "active",
+            attributes: {},
+          },
+          {
+            id: "usr_ben",
+            email: "ben@acme.com",
+            displayName: "Ben Okafor",
+            status: "active",
+            attributes: {},
+          },
         ],
         hasMore: false,
         total: 2,
@@ -98,7 +110,7 @@ describe("GET /api/users", () => {
 
     const suspended = await get(app, "/api/users?status=suspended")
     expect(suspended.body.users).toEqual([
-      { id: "usr_cleo", email: "cleo@acme.com", status: "suspended" },
+      { id: "usr_cleo", email: "cleo@acme.com", status: "suspended", attributes: {} },
     ])
 
     const page = await get(app, "/api/users?status=all&search=acme&limit=1&offset=1")
@@ -150,7 +162,7 @@ describe("GET /api/users?email=", () => {
     expect(await get(app, "/api/users?email=Cleo%40ACME.com")).toEqual({
       status: 200,
       body: {
-        users: [{ id: "usr_cleo", email: "cleo@acme.com", status: "suspended" }],
+        users: [{ id: "usr_cleo", email: "cleo@acme.com", status: "suspended", attributes: {} }],
         hasMore: false,
         total: 1,
       },
@@ -212,7 +224,7 @@ describe("GET /api/users/:userId", () => {
 
     expect(await get(app, "/api/users/usr_cleo")).toEqual({
       status: 200,
-      body: { id: "usr_cleo", email: "cleo@acme.com", status: "suspended" },
+      body: { id: "usr_cleo", email: "cleo@acme.com", status: "suspended", attributes: {} },
     })
     expect(await get(app, "/api/users/usr_missing")).toEqual({
       status: 404,

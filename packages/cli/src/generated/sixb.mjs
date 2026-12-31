@@ -1578,7 +1578,7 @@ var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb dev                            Run the project locally, restarting as you edit
   sixb dev --branch [name]            Run it on your own copy of production's data
   sixb check                          Validate project configuration and health
-  sixb typegen                        Generate ontology types for typed queries
+  sixb typegen                        Generate the types of the ontology and user attributes
   sixb build                          Build the runtime and the app for production
   sixb run <script>                   Run a script against the project, here or in production
   sixb env init|pull|set|status       Keep the project's environment variables in one place
@@ -1720,8 +1720,8 @@ direction, an expansion's limit, and users. Sort by relevance after text or vect
 {"kind":"relevance"}. Wrap the outermost node in project to return only the properties you need.
 
 An expand's users, or an expansion's, lists user-reference properties: each row then carries the
-members' profiles under users (id, email, displayName, avatarUrl, status). Without access to the
-member directory, users is empty.
+members' profiles under users (id, email, displayName, avatarUrl, status, attributes). Without
+access to the member directory, users is empty.
 
 Traversal and expansion directions are outgoing or incoming. For incoming relationships, the link
 is declared on the child/source type; add sourceObjectTypeId when needed to disambiguate it.
@@ -1838,17 +1838,19 @@ several steps; name a child workflow's step through its own, such as \`remind.se
   sixb users groups
 
 Options:
-  --status active|suspended|all       Defaults to active
+  --status pending|active|suspended|all
+                                      Defaults to pending and active
   --group <group-id>                  Only the members of this group
   --limit <1-${CLI_LIMITS.users.maximum}>                     Defaults to ${CLI_LIMITS.users.default}
   --offset <n>                        Non-negative; defaults to 0
 
 \`users search\` matches part of a display name or email, ignoring case; \`users get\` takes an
 exact email, ignoring case, and finds suspended members too. Each member is
-{"id","email","displayName","avatarUrl","status"}; a user parameter takes
-{"type":"user","id":"<id>"}. \`users groups\` lists the groups the project defines, as
-{"id","label","description"}; a group parameter takes {"type":"group","id":"<id>"}. Reading members
-and groups requires can.view(project.users).`,
+{"id","email","displayName","avatarUrl","status","attributes"}: a pending one was added but has not
+signed in yet, and attributes hold what the project knows about them, such as a job title or a
+manager. A user parameter takes {"type":"user","id":"<id>"}, pending members included. \`users
+groups\` lists the groups the project defines, as {"id","label","description"}; a group parameter
+takes {"type":"group","id":"<id>"}. Reading members and groups requires can.view(project.users).`,
   artifacts: `Usage:
   sixb artifacts publish <folder|file> --kind <kind> --title <title>
   sixb artifacts publish <folder> [--title <title>]
@@ -8001,7 +8003,7 @@ function shellWord(value) {
 }
 
 // src/commands/users.ts
-var USER_STATUSES = ["active", "suspended", "all"];
+var USER_STATUSES = ["pending", "active", "suspended", "all"];
 var LIST_FLAGS = {
   "--status": "string",
   "--group": "string",
@@ -8047,8 +8049,8 @@ async function users(api, args) {
 function listQuery(options) {
   const limit = integerInRange("--limit", options["--limit"] ?? String(CLI_LIMITS.users.default), 1, CLI_LIMITS.users.maximum);
   return {
-    status: enumValue("--status", options["--status"] ?? "active", USER_STATUSES),
     limit: String(limit),
+    ...options["--status"] === undefined ? {} : { status: enumValue("--status", options["--status"], USER_STATUSES) },
     ...options["--group"] === undefined ? {} : { group: options["--group"] },
     ...options["--offset"] === undefined ? {} : { offset: String(nonNegativeInteger("--offset", options["--offset"])) }
   };

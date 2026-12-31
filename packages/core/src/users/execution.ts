@@ -1,3 +1,4 @@
+import { MAX_EMAIL_LENGTH } from "../auth/member-changes"
 import { assertAuthorized, assertPrivileged } from "../authorization"
 import { compareStrings } from "../json"
 import { type GroupRef, groupRef, groupReferenceProblem } from "../ontology/group-ref"
@@ -5,24 +6,15 @@ import { isUserRef, type UserRef } from "../ontology/user-ref"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { GroupReference } from "../security/types"
 import type { UserRecord, UserStatus } from "../storage"
-import { avatarUrlOf } from "./avatar"
+import type { UserAttributesInput } from "./attributes"
+import type { UserProfile, UserProfileOf } from "./profile"
 
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
 const MAX_SEARCH_LENGTH = 200
-const MAX_EMAIL_LENGTH = 320
-
-/** A member as the directory shows them. Read from auth storage, never from what a writer stored. */
-export interface UserProfile {
-  readonly id: string
-  readonly email: string
-  readonly displayName?: string
-  readonly avatarUrl?: string
-  readonly status: UserStatus
-}
 
 export interface ListUsersInput {
-  /** Which members to list. Defaults to `"active"`. */
+  /** Which members to list. Defaults to everyone but suspended members, pending ones included. */
   readonly status?: UserStatus | "all"
   /**
    * Keep members whose display name or email contains this text, ignoring case. At most 200
@@ -34,6 +26,23 @@ export interface ListUsersInput {
   /** From 1 to 200. Defaults to 50. */
   readonly limit?: number
   readonly offset?: number
+}
+
+/** Someone to add to the project before they sign in. */
+export interface AddUserInput {
+  readonly email: string
+  readonly displayName?: string
+  readonly attributes?: UserAttributesInput
+}
+
+/** What to change on a member. Omitted fields stay unchanged, and `null` clears one. */
+export interface UpdateUserInput {
+  /** Another one only until they sign in: from then on, their email is their own. */
+  readonly email?: string
+  /** Another one only until they sign in: from then on, they or their identity provider set it. */
+  readonly displayName?: string | null
+  /** The values to set, by attribute id. */
+  readonly attributes?: UserAttributesInput
 }
 
 /** The member `users.get` reads: by user reference, or by email, matched exactly but ignoring case. */
@@ -59,6 +68,23 @@ export interface UsersRuntime {
   /** The member's profile, suspended or not, or `null` when no member has this id or email. */
   get(user: UserLookup): Promise<UserProfile | null>
   list(input?: ListUsersInput): Promise<UsersPage>
+  /**
+   * Adds someone who has not signed in yet, so they can be assigned work and looked up right away.
+   * They are `pending` until their first sign-in, which keeps the same member and the same id. It
+   * gives them no access: they still need an invitation, or an identity provider that lets them in.
+   *
+   * The email of a member returns that member as they are, so adding someone twice is harmless.
+   * Only trusted code, such as actions and workflows, may call it.
+   */
+  add(user: AddUserInput): Promise<UserProfile>
+  /**
+   * Sets a member's attributes, and until they sign in for the first time, their name and email.
+   * An omitted field stays unchanged, and `null` clears one. Correcting an email revokes the
+   * invitation sent to the old address. An attribute the identity provider sets is refused, because
+   * the next sign-in would overwrite it. Only trusted code, such as actions and workflows, may call
+   * it.
+   */
+  update(user: UserLookup, changes: UpdateUserInput): Promise<UserProfile>
   /** Every group the project defines in `security/groups/`, in the order of their ids. */
   listGroups(): Promise<readonly UserGroup[]>
   /**
@@ -70,23 +96,25 @@ export interface UsersRuntime {
   suspend(user: UserLookup): Promise<UserProfile>
   /**
    * Reactivates a member, whoever suspended them. Their sessions stay ended, so they sign in
-   * again. Only trusted code, such as actions and workflows, may call it.
+   * again; one who never signed in is pending again. Only trusted code, such as actions and
+   * workflows, may call it.
    */
   reactivate(user: UserLookup): Promise<UserProfile>
 }
 
-/** What `suspend` and `reactivate` change, from the project's auth. */
-export interface MemberStatusRuntime {
+/** The writes the project's auth makes for `users`. */
+export interface MembersRuntime {
+  addUser(input: AddUserInput): Promise<UserRecord>
+  updateUser(userId: string, changes: UpdateUserInput): Promise<UserRecord>
   suspendUser(userId: string): Promise<UserRecord>
   reactivateUser(userId: string): Promise<UserRecord>
 }
 
 export function createUsersRuntime(
   runtime: SixbRuntimeContext,
-  members: MemberStatusRuntime,
-  apiPublicOrigin: () => string | undefined
+  members: MembersRuntime,
+  profileOf: UserProfileOf
 ): UsersRuntime {
-  const profileOf = (record: UserRecord) => toUserProfile(record, apiPublicOrigin())
   const assertReadable = () => assertAuthorized(runtime, { kind: "users.view" })
 
   const requireMember = async (operation: string, user: UserLookup): Promise<UserRecord> => {
@@ -164,6 +192,16 @@ export function createUsersRuntime(
         .sort((left, right) => compareStrings(left.id, right.id))
     },
 
+    add: async (user) => {
+      assertPrivileged(runtime, "users.add")
+      return profileOf(await members.addUser(user))
+    },
+
+    update: async (user, changes) => {
+      const member = await requireMember("update", user)
+      return profileOf(await members.updateUser(member.id, changes))
+    },
+
     suspend: async (user) => {
       const member = await requireMember("suspend", user)
       return profileOf(await members.suspendUser(member.id))
@@ -171,27 +209,9 @@ export function createUsersRuntime(
 
     reactivate: async (user) => {
       const member = await requireMember("reactivate", user)
-      if (member.status === "active") return profileOf(member)
+      if (member.status !== "suspended") return profileOf(member)
       return profileOf(await members.reactivateUser(member.id))
     },
-  }
-}
-
-/**
- * Only the fields the directory shows: no project id, no timestamps. An uploaded picture's URL
- * starts with `apiPublicOrigin`.
- */
-export function toUserProfile(
-  record: UserRecord,
-  apiPublicOrigin: string | undefined
-): UserProfile {
-  const avatarUrl = avatarUrlOf(record, apiPublicOrigin)
-  return {
-    id: record.id,
-    email: record.email,
-    ...(record.displayName === undefined ? {} : { displayName: record.displayName }),
-    ...(avatarUrl === undefined ? {} : { avatarUrl }),
-    status: record.status,
   }
 }
 
@@ -217,11 +237,23 @@ function isEmailLookup(value: unknown): value is { readonly email: string } {
   return keys.length === 1 && keys[0] === "email" && typeof Reflect.get(value, "email") === "string"
 }
 
-function statusFilter(status: ListUsersInput["status"] = "active") {
-  if (status === "all") return {}
-  if (status === "active" || status === "suspended") return { statuses: [status] }
-
-  throw new Error(`[Sixb] users.list status must be "active", "suspended", or "all".`)
+function statusFilter(status: ListUsersInput["status"]): {
+  readonly statuses?: readonly UserStatus[]
+} {
+  switch (status) {
+    case undefined:
+      return { statuses: ["pending", "active"] }
+    case "all":
+      return {}
+    case "pending":
+    case "active":
+    case "suspended":
+      return { statuses: [status] }
+    default:
+      throw new Error(
+        `[Sixb] users.list status must be "pending", "active", "suspended", or "all".`
+      )
+  }
 }
 
 function listSearch(search: string | undefined): string | undefined {

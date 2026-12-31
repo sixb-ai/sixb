@@ -3,10 +3,13 @@ import type {
   AuthStorage,
   AuthStorageErrorCode,
   CompleteAuthSessionInput,
+  CompleteMagicLinkSignInInput,
   CompleteSignInResult,
   ListAuthUsersInput,
   UpdateAuthUserResult,
+  UserAttributeChanges,
   UserRecord,
+  UserStatus,
 } from "../storage/auth"
 import { AuthStorageError } from "../storage/auth"
 
@@ -123,6 +126,55 @@ async function completeOidcSignInForAva(
   })
 }
 
+// Someone the project added, who has not signed in yet.
+function addPendingAva(storage: AuthStorage, id = "usr_ava"): Promise<UserRecord> {
+  return storage.users.addPending({
+    id,
+    projectId,
+    email: "Ava@Acme.com",
+    displayName: "Ava Stone",
+    attributes: { jobTitle: "Estimator", manager: { type: "user", id: "usr_boss" } },
+    createdAt: at("2026-05-14T10:00:00.000Z"),
+  })
+}
+
+async function inviteAva(storage: AuthStorage): Promise<void> {
+  await storage.invitations.createOrUpdateActive({
+    id: "inv_ava",
+    projectId,
+    email: "ava@acme.com",
+    groupIds: ["finance"],
+    createdAt: at("2026-05-14T10:00:00.000Z"),
+    expiresAt: at("2026-05-21T10:00:00.000Z"),
+  })
+}
+
+async function signInAvaByLink(
+  storage: AuthStorage,
+  input: Partial<CompleteMagicLinkSignInInput> = {}
+): Promise<CompleteSignInResult> {
+  const magicLinkId = input.magicLinkId ?? "ml_ava"
+  await storage.magicLinks.create({
+    id: magicLinkId,
+    projectId,
+    strategyId: "magic-link",
+    email: "ava@acme.com",
+    tokenHash: `${magicLinkId}-hash`,
+    createdAt: at("2026-05-14T10:00:00.000Z"),
+    expiresAt: at("2026-05-14T10:17:00.000Z"),
+  })
+
+  return storage.completeMagicLinkSignIn({
+    projectId,
+    magicLinkId,
+    tokenHash: `${magicLinkId}-hash`,
+    completedAt: at("2026-05-14T10:03:00.000Z"),
+    newUserId: "usr_unused",
+    session: sessionInput(`ses_${magicLinkId}`),
+    ...input,
+  })
+}
+
 // Signs Ava in through the "okta" provider with the profile it sends.
 async function signInWithOidcProfile(
   storage: AuthStorage,
@@ -131,6 +183,7 @@ async function signInWithOidcProfile(
     readonly completedAt: string
     readonly displayName?: string
     readonly avatarUrl?: string
+    readonly attributes?: UserAttributeChanges
   }
 ): Promise<CompleteSignInResult> {
   await storage.oidcAuthorizationAttempts.create({
@@ -153,6 +206,7 @@ async function signInWithOidcProfile(
     email: "ava@acme.com",
     displayName: input.displayName,
     avatarUrl: input.avatarUrl,
+    attributes: input.attributes,
     newUserId: "usr_unused",
     session: sessionInput(`ses_${input.attemptId}`),
   })
@@ -599,6 +653,134 @@ export function runAuthStorageContractSuite<TStorage extends AuthStorage>(
       })
     })
 
+    test("adds a pending user once, however many times and at once", async () => {
+      await withStorage(async (storage) => {
+        // To see this fail on PostgreSQL, drop the advisory lock in `addPending`
+        // (`storage/pg/src/auth-storage/users.ts`): the losers then fail as duplicates.
+        const [ava, ...others] = await Promise.all(
+          Array.from({ length: 8 }, (_, index) => addPendingAva(storage, `usr_${index}`))
+        )
+
+        for (const other of others) expect(other).toEqual(ava)
+        expect(ava).toMatchObject({
+          email: "ava@acme.com",
+          displayName: "Ava Stone",
+          attributes: { jobTitle: "Estimator", manager: { type: "user", id: "usr_boss" } },
+          status: "pending",
+        })
+        expect(ava).not.toHaveProperty("joinedAt")
+
+        // A user the project already has is returned as they are, whatever their status.
+        const ben = await createUser(storage, {
+          id: "usr_ben",
+          email: "ben@acme.com",
+          status: "suspended",
+        })
+        await expect(
+          storage.users.addPending({ id: "usr_other", projectId, email: "BEN@acme.com" })
+        ).resolves.toEqual(ben)
+      })
+    })
+
+    test("lists pending users apart from active ones", async () => {
+      await withStorage(async (storage) => {
+        await addPendingAva(storage)
+        await createUser(storage, { id: "usr_ben", email: "ben@acme.com" })
+        await createUser(storage, { id: "usr_cleo", email: "cleo@acme.com", status: "suspended" })
+        const ids = async (statuses?: readonly UserStatus[]) => {
+          const page = await storage.users.list({ projectId, statuses, order: "asc" })
+          expect(page.total).toBe(page.users.length)
+          return page.users.map((user) => user.id)
+        }
+
+        expect(await ids(["pending"])).toEqual(["usr_ava"])
+        expect(await ids(["active"])).toEqual(["usr_ben"])
+        expect(await ids(["pending", "active"])).toEqual(["usr_ava", "usr_ben"])
+        expect(await ids(["suspended"])).toEqual(["usr_cleo"])
+        expect(await ids()).toEqual(["usr_ava", "usr_ben", "usr_cleo"])
+      })
+    })
+
+    // To see this fail, make every reactivation leave the user `active`: Ava could then sign in
+    // without the invitation nobody sent.
+    test("reactivating a user who never signed in makes them pending again", async () => {
+      await withStorage(async (storage) => {
+        await addPendingAva(storage)
+        const update = (status: "active" | "suspended", joinedAt?: Date) =>
+          storage.users.updateStatus({ projectId, id: "usr_ava", status, joinedAt })
+
+        expect((await update("suspended")).user.status).toBe("suspended")
+        expect((await update("active")).user.status).toBe("pending")
+
+        await storage.suspendUserAndRevokeSessions({
+          projectId,
+          userId: "usr_ava",
+          suspendedAt: at("2026-05-14T10:01:00.000Z"),
+        })
+        expect((await update("active")).user.status).toBe("pending")
+
+        // Someone let in elsewhere counts as having signed in, the first time only.
+        const joinedAt = at("2026-05-14T10:02:00.000Z")
+        expect((await update("active", joinedAt)).user).toMatchObject({
+          status: "active",
+          joinedAt,
+        })
+        expect((await update("active", at("2026-05-15T10:00:00.000Z"))).user.joinedAt).toEqual(
+          joinedAt
+        )
+      })
+    })
+
+    test("changes the attributes given, clears those set to null, and keeps the others", async () => {
+      await withStorage(async (storage) => {
+        const ava = await addPendingAva(storage)
+
+        const { user, previousUser } = await storage.users.updateProfile({
+          projectId,
+          id: "usr_ava",
+          attributes: { jobTitle: "Lead estimator", manager: null, remote: true },
+          updatedAt: at("2026-05-14T10:01:00.000Z"),
+        })
+
+        expect(previousUser).toEqual(ava)
+        expect(user).toEqual({
+          ...ava,
+          attributes: { jobTitle: "Lead estimator", remote: true },
+          updatedAt: at("2026-05-14T10:01:00.000Z"),
+        })
+        await expect(storage.users.getById({ projectId, id: "usr_ava" })).resolves.toEqual(user)
+
+        const unchanged = await storage.users.updateProfile({
+          projectId,
+          id: "usr_ava",
+          attributes: { remote: true, manager: null },
+        })
+        expect(unchanged).toEqual({ user, previousUser: user })
+      })
+    })
+
+    test("changes an email to one no other user has", async () => {
+      await withStorage(async (storage) => {
+        await addPendingAva(storage)
+        await createUser(storage, { id: "usr_ben", email: "ben@acme.com" })
+
+        const { user } = await storage.users.updateProfile({
+          projectId,
+          id: "usr_ava",
+          email: "Ava.Stone@Acme.com",
+        })
+        expect(user.email).toBe("ava.stone@acme.com")
+        await expect(
+          storage.users.getByEmail({ projectId, email: "ava@acme.com" })
+        ).resolves.toBeNull()
+
+        await expectAuthError(
+          storage.users.updateProfile({ projectId, id: "usr_ava", email: "ben@acme.com" }),
+          "duplicate_user"
+        )
+      })
+    })
+
     test("keeps multiple concurrent sessions per user and never extends expiry on touch", async () => {
       await withStorage(async (storage) => {
         await createUser(storage)
@@ -1036,6 +1218,51 @@ export function runAuthStorageContractSuite<TStorage extends AuthStorage>(
             now: at("2026-05-14T10:04:00.000Z"),
           })
         ).resolves.toBeNull()
+      })
+    })
+
+    test("moves someone's invitations to their corrected email, and revokes the pending one", async () => {
+      await withStorage(async (storage) => {
+        const invite = (id: string, email: string) =>
+          storage.invitations.createOrUpdateActive({
+            id,
+            projectId,
+            email,
+            groupIds: ["finance"],
+            createdAt: at("2026-05-14T10:00:00.000Z"),
+            expiresAt: at("2026-05-21T10:00:00.000Z"),
+          })
+        const changedAt = at("2026-05-14T11:00:00.000Z")
+        await invite("inv_old", "avva@acme.com")
+        const accepted = await storage.invitations.accept({
+          projectId,
+          id: "inv_old",
+          acceptedAt: at("2026-05-14T10:30:00.000Z"),
+        })
+        const pending = await invite("inv_new", "avva@acme.com")
+        const other = await invite("inv_ben", "ben@acme.com")
+
+        await storage.invitations.changeEmail({
+          projectId,
+          from: " Avva@Acme.com ",
+          to: "Ava@Acme.com",
+          changedAt,
+        })
+
+        const get = (id: string) => storage.invitations.getById({ projectId, id })
+        expect(await get("inv_old")).toEqual({
+          ...accepted,
+          email: "ava@acme.com",
+          updatedAt: changedAt,
+        })
+        expect(await get("inv_new")).toEqual({
+          ...pending,
+          email: "ava@acme.com",
+          status: "revoked",
+          revokedAt: changedAt,
+          updatedAt: changedAt,
+        })
+        expect(await get("inv_ben")).toEqual(other)
       })
     })
 
@@ -1986,6 +2213,96 @@ export function runAuthStorageContractSuite<TStorage extends AuthStorage>(
           }),
           "invalid_magic_link"
         )
+      })
+    })
+
+    // To see this fail, let `completeMagicLinkSignIn` or `completeOidcSignIn` refuse only a user who
+    // does not exist: adding someone would then let them in.
+    test("a pending user signs in only with an invitation, as someone new does", async () => {
+      await withStorage(async (storage) => {
+        await addPendingAva(storage)
+
+        await expectAuthError(signInAvaByLink(storage), "user_creation_not_allowed")
+        await expectAuthError(
+          signInWithOidcProfile(storage, {
+            attemptId: "oidc_refused",
+            completedAt: "2026-05-14T10:01:00.000Z",
+          }),
+          "user_creation_not_allowed"
+        )
+        await expect(storage.users.getById({ projectId, id: "usr_ava" })).resolves.toMatchObject({
+          status: "pending",
+        })
+      })
+    })
+
+    test("a pending user joins as the same user, by link", async () => {
+      await withStorage(async (storage) => {
+        const ava = await addPendingAva(storage)
+        await inviteAva(storage)
+
+        const joined = await signInAvaByLink(storage, { newUserDisplayName: "Someone else" })
+
+        // The name the project gave them stays.
+        expect(joined.user).toEqual({
+          ...ava,
+          status: "active",
+          joinedAt: at("2026-05-14T10:03:00.000Z"),
+          updatedAt: at("2026-05-14T10:03:00.000Z"),
+        })
+        expect(joined.previousUser).toEqual(ava)
+        expect(joined.invitation).toMatchObject({ id: "inv_ava", status: "accepted" })
+        expect(joined.groupMemberships.map((membership) => membership.groupId)).toEqual(["finance"])
+
+        // The next sign-in needs no invitation and changes nothing.
+        const again = await signInAvaByLink(storage, { magicLinkId: "ml_again" })
+        expect(again.user).toEqual(joined.user)
+        expect(again.previousUser).toEqual(joined.user)
+      })
+    })
+
+    test("a pending user without a name takes the one they give at their first sign-in", async () => {
+      await withStorage(async (storage) => {
+        await storage.users.addPending({ id: "usr_ava", projectId, email: "ava@acme.com" })
+        await inviteAva(storage)
+
+        const { user } = await signInAvaByLink(storage, { newUserDisplayName: "Ava Stone" })
+
+        expect(user).toMatchObject({ id: "usr_ava", displayName: "Ava Stone", status: "active" })
+      })
+    })
+
+    test("OIDC sets the attributes the provider sends, on new and known users", async () => {
+      await withStorage(async (storage) => {
+        await addPendingAva(storage)
+        await inviteAva(storage)
+
+        const joined = await signInWithOidcProfile(storage, {
+          attemptId: "oidc_1",
+          completedAt: "2026-05-14T10:01:00.000Z",
+          displayName: "Ava King",
+          attributes: { jobTitle: "Director", office: "Lyon" },
+        })
+        expect(joined.user).toMatchObject({
+          id: "usr_ava",
+          status: "active",
+          displayName: "Ava King",
+          attributes: {
+            jobTitle: "Director",
+            office: "Lyon",
+            manager: { type: "user", id: "usr_boss" },
+          },
+        })
+
+        const cleared = await signInWithOidcProfile(storage, {
+          attemptId: "oidc_2",
+          completedAt: "2026-05-14T10:02:00.000Z",
+          attributes: { office: null },
+        })
+        expect(cleared.user.attributes).toEqual({
+          jobTitle: "Director",
+          manager: { type: "user", id: "usr_boss" },
+        })
       })
     })
 

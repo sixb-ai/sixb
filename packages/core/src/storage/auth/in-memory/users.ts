@@ -1,6 +1,7 @@
 import { paginate } from "../../pagination"
 import { AuthStorageError } from "../errors"
 import type {
+  AddPendingAuthUserInput,
   AuthUserStore,
   CreateAuthUserInput,
   ListAuthUsersInput,
@@ -10,9 +11,11 @@ import type {
   UpdateAuthUserStatusInput,
   UserRecord,
 } from "../types"
+import { changedUserProfile } from "../user-profile"
 import type { AuthStorageState } from "./shared"
 import {
   assertNonEmpty,
+  cloneDate,
   cloneOptionalRecord,
   cloneRecord,
   compareByCreatedAt,
@@ -48,24 +51,28 @@ export class InMemoryAuthUserStore implements AuthUserStore {
     }
 
     const createdAt = dateOrNow(input.createdAt)
-    const user = withUserStatus(
-      {
-        id,
-        projectId,
-        email,
-        displayName: input.displayName,
-        avatarUrl: input.avatarUrl,
-        status: "active",
-        createdAt,
-        updatedAt: createdAt,
-      },
-      input.status ?? "active",
-      "manual",
-      input.updatedAt ?? createdAt
-    )
+    const status = input.status ?? "active"
+    const user: UserRecord = {
+      id,
+      projectId,
+      email,
+      displayName: input.displayName,
+      avatarUrl: input.avatarUrl,
+      attributes: input.attributes ?? {},
+      status,
+      ...(status === "pending" ? {} : { joinedAt: createdAt }),
+      ...(status === "suspended" ? { suspensionSource: "manual" } : {}),
+      createdAt,
+      updatedAt: input.updatedAt ? new Date(input.updatedAt) : createdAt,
+    }
 
     this.state.users.set(key, cloneRecord(user))
     return cloneRecord(user)
+  }
+
+  async addPending(input: AddPendingAuthUserInput): Promise<UserRecord> {
+    const existing = getUserByEmail(this.state, input.projectId, input.email)
+    return existing ? cloneRecord(existing) : this.create({ ...input, status: "pending" })
   }
 
   async getById(params: {
@@ -104,18 +111,23 @@ export class InMemoryAuthUserStore implements AuthUserStore {
       )
     }
 
-    const displayName = profileValue(input.displayName, existing.displayName)
-    const avatarUrl = profileValue(input.avatarUrl, existing.avatarUrl)
-    if (displayName === existing.displayName && avatarUrl === existing.avatarUrl) {
+    const email = input.email === undefined ? undefined : normalizeEmail(input.email)
+    const profile = changedUserProfile(existing, { ...input, email })
+    if (!profile) {
       return { user: cloneRecord(existing), previousUser: cloneRecord(existing) }
     }
 
-    const next: UserRecord = {
-      ...existing,
-      displayName,
-      avatarUrl,
-      updatedAt: dateOrNow(input.updatedAt),
+    if (
+      profile.email !== existing.email &&
+      getUserByEmail(this.state, input.projectId, profile.email)
+    ) {
+      throw new AuthStorageError(
+        "duplicate_user",
+        `[Sixb] User email '${profile.email}' already exists for project '${input.projectId}'.`
+      )
     }
+
+    const next: UserRecord = { ...existing, ...profile, updatedAt: dateOrNow(input.updatedAt) }
     this.state.users.set(key, cloneRecord(next))
     return { user: cloneRecord(next), previousUser: cloneRecord(existing) }
   }
@@ -131,7 +143,9 @@ export class InMemoryAuthUserStore implements AuthUserStore {
       )
     }
 
-    const next = withUserStatus(existing, input.status, "manual", dateOrNow(input.updatedAt))
+    const joinedAt = existing.joinedAt ?? input.joinedAt
+    const user = { ...existing, ...(joinedAt ? { joinedAt: cloneDate(joinedAt) } : {}) }
+    const next = withUserStatus(user, input.status, "manual", dateOrNow(input.updatedAt))
     this.state.users.set(key, cloneRecord(next))
     return { user: cloneRecord(next), previousUser: cloneRecord(existing) }
   }
@@ -164,14 +178,6 @@ export class InMemoryAuthUserStore implements AuthUserStore {
       total: page.total,
     }
   }
-}
-
-// Omitted keeps the current value, and `null` clears it.
-function profileValue(
-  value: string | null | undefined,
-  current: string | undefined
-): string | undefined {
-  return value === undefined ? current : (value ?? undefined)
 }
 
 function userMatches(user: UserRecord, search: string): boolean {

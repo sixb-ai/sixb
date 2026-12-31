@@ -79,7 +79,13 @@ function profileOf(
   managedFields: GetAuthProfileResponse["managedFields"] = []
 ): GetAuthProfileResponse {
   return {
-    profile: { id: "user-1", email: "morgan@example.com", displayName, status: "active" },
+    profile: {
+      id: "user-1",
+      email: "morgan@example.com",
+      displayName,
+      status: "active",
+      attributes: {},
+    },
     managedFields,
   }
 }

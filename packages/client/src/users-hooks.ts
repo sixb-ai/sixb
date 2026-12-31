@@ -1,10 +1,10 @@
-import type { GroupRef, GroupReference, UserRef } from "@sixb/core"
+import type { GroupRef, GroupReference, UserProfile, UserRef } from "@sixb/core"
 import { queryOptions, useQuery, type UseQueryResult } from "@tanstack/react-query"
 import { useSixbProviderClient } from "./client-provider"
 import { listUsersQueryKey } from "./generated/@tanstack/react-query.gen"
 import type { Client } from "./generated/client"
 import { getUser, listUsers } from "./generated/sdk.gen"
-import type { GetUserResponse, ListUsersData, ListUsersResponse } from "./generated/types.gen"
+import type { ListUsersData, ListUsersResponse } from "./generated/types.gen"
 import type { QueryHookExtras } from "./query-hooks"
 
 export type UseUsersOptions = Omit<NonNullable<ListUsersData["query"]>, "group"> &
@@ -20,6 +20,9 @@ export type UseUserOptions = QueryHookExtras & {
   readonly client?: Client
 }
 
+/** A page of the member directory, its attributes typed as the project declares them. */
+export type ListUsersPage = Omit<ListUsersResponse, "users"> & { users: UserProfile[] }
+
 /** Query options for one page of the member directory, for prefetching or `useQuery`. */
 export function usersQueryOptions(options: UseUsersOptions = {}) {
   const { client, status, search, group, limit, offset, ...extras } = options
@@ -33,7 +36,7 @@ export function usersQueryOptions(options: UseUsersOptions = {}) {
     offset,
   }
 
-  return queryOptions<ListUsersResponse, Error>({
+  return queryOptions<ListUsersPage, Error>({
     ...extras,
     queryKey: listUsersQueryKey({ query }),
     queryFn: async ({ signal }) => {
@@ -58,7 +61,7 @@ export function userQueryOptions(user: UserLookupInput, options: UseUserOptions 
   const { client, ...extras } = options
   const path = { userId: typeof user === "string" ? user : user.id }
 
-  return queryOptions<GetUserResponse | null, Error>({
+  return queryOptions<UserProfile | null, Error>({
     ...extras,
     // Not the generated `getUserQueryKey`: `getUserOptions` caches only members, never `null`.
     queryKey: [{ _id: "user", path }] as const,
@@ -85,7 +88,7 @@ function userByEmailQueryOptions(email: string, options: UseUserOptions) {
   // The server ignores case, so the cache does too.
   const query = { email: email.trim().toLowerCase() }
 
-  return queryOptions<GetUserResponse | null, Error>({
+  return queryOptions<UserProfile | null, Error>({
     ...extras,
     queryKey: [{ _id: "user", query }] as const,
     queryFn: async ({ signal }) => {
@@ -105,10 +108,10 @@ function userByEmailQueryOptions(email: string, options: UseUserOptions) {
 }
 
 /**
- * One page of the project's member directory, active members by default. Pass `status: "all"`
- * to include suspended members. Reading it requires `can.view(project.users)`.
+ * One page of the project's member directory, pending members included. Pass `status: "all"` to
+ * include suspended members too. Reading it requires `can.view(project.users)`.
  */
-export function useUsers(options: UseUsersOptions = {}): UseQueryResult<ListUsersResponse, Error> {
+export function useUsers(options: UseUsersOptions = {}): UseQueryResult<ListUsersPage, Error> {
   const providerClient = useSixbProviderClient()
 
   return useQuery(usersQueryOptions({ ...options, client: options.client ?? providerClient }))
@@ -121,7 +124,7 @@ export function useUsers(options: UseUsersOptions = {}): UseQueryResult<ListUser
 export function useUser(
   user: UserLookupInput,
   options: UseUserOptions = {}
-): UseQueryResult<GetUserResponse | null, Error> {
+): UseQueryResult<UserProfile | null, Error> {
   const providerClient = useSixbProviderClient()
 
   return useQuery(userQueryOptions(user, { ...options, client: options.client ?? providerClient }))

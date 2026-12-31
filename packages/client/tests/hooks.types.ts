@@ -1,4 +1,4 @@
-import { defineObjectType, prop } from "@sixb/core"
+import { defineObjectType, prop, type UserProfile } from "@sixb/core"
 import {
   type BulkTelemetryHistory,
   bulkTelemetryHistoryQueryOptions,
@@ -106,20 +106,9 @@ bulkTelemetryHistoryQueryOptions({
   properties: [OtherMetricSeries.p.value],
 })
 
-// The directory page carries the profile fields the server returns.
+// The directory page carries core's profiles, whose attributes the project's generated types fill.
 type UsersPage = Awaited<ReturnType<NonNullable<ReturnType<typeof usersQueryOptions>["queryFn"]>>>
-type _userProfile = Expect<
-  Equal<
-    UsersPage["users"][number],
-    {
-      id: string
-      email: string
-      displayName?: string
-      avatarUrl?: string
-      status: "active" | "suspended"
-    }
-  >
->
+type _userProfile = Expect<Equal<UsersPage["users"][number], UserProfile>>
 
-// @ts-expect-error the directory lists active, suspended, or all members.
+// @ts-expect-error the directory lists pending, active, suspended, or all members.
 usersQueryOptions({ status: "invited" })

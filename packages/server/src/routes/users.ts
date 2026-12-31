@@ -1,5 +1,6 @@
-import { type SixbHostView, userRef } from "@sixb/core"
+import { type SixbHostView, type UserProfile, userRef } from "@sixb/core"
 import type { Elysia } from "elysia"
+import type { z } from "zod"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
 import { requireRequestSixb } from "../auth/scope"
 import { OPENAPI_TAGS } from "../openapi/tags"
@@ -14,6 +15,9 @@ import {
 import { handleRouteError } from "../utils/http"
 import { queryText } from "../utils/query-text"
 
+/** An attribute nobody filled in is absent from a profile, where its type says `undefined`. */
+const profileBody = (profile: UserProfile) => profile as z.infer<typeof UserProfileSchema>
+
 export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
   return app
     .get(
@@ -26,7 +30,7 @@ export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
           const { email, ...input } = ListUsersQuerySchema.parse(query)
           if (email === undefined) {
             const page = await sixb.users.list(input)
-            return { users: [...page.users], hasMore: page.hasMore, total: page.total }
+            return { users: page.users.map(profileBody), hasMore: page.hasMore, total: page.total }
           }
 
           // `users.get({ email })` over HTTP: a query parameter, so an email never goes in a path.
@@ -37,7 +41,11 @@ export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
             }
           }
           const profile = await sixb.users.get({ email })
-          return { users: profile ? [profile] : [], hasMore: false, total: profile ? 1 : 0 }
+          return {
+            users: profile ? [profileBody(profile)] : [],
+            hasMore: false,
+            total: profile ? 1 : 0,
+          }
         } catch (error) {
           return handleRouteError(error, set)
         }
@@ -66,7 +74,7 @@ export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
 
         try {
           const profile = await sixb.users.get(userRef(params.userId))
-          if (profile) return profile
+          if (profile) return profileBody(profile)
 
           set.status = 404
           return { error: `[SixbServer] User '${params.userId}' not found.` }

@@ -424,7 +424,7 @@ describe("userRef writes", () => {
     return { sixb, users }
   }
 
-  // Guard: `assertIntroducedUsersActive` in `materializer/edits/operations.ts`.
+  // Guard: `assertIntroducedUserRefs` in `materializer/edits/operations.ts`.
   test("accepts active users and rejects unknown or suspended ones", async () => {
     const { sixb, users } = await setup()
     await users.updateStatus({
@@ -486,7 +486,7 @@ describe("userRef writes", () => {
     )
   })
 
-  // Guard: `assertParamUsersActive` in the Action and Workflow run dispatchers.
+  // Guard: `assertParamUserRefs` in the Action and Workflow run dispatchers.
   test("checks user references in Action params and Workflow input of new runs", async () => {
     const { sixb } = await setup()
     await sixb.objects(Task).upsert({ properties: { id: "t1" } })

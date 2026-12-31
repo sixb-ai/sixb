@@ -246,7 +246,8 @@ function renderOntologyTypeManifest(discovery: OntologyTypeManifestDiscovery): s
   return lines.join("\n")
 }
 
-async function writeFileIfChanged(path: string, content: string): Promise<boolean> {
+/** Writes a generated file unless it already says the same. Resolves whether it wrote. */
+export async function writeFileIfChanged(path: string, content: string): Promise<boolean> {
   try {
     const existing = await readFile(path, "utf-8")
     if (existing === content) return false

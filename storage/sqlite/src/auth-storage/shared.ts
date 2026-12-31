@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite"
+import type { UserProfileFields } from "@sixb/core/internal/storage"
 import type {
   CompleteAuthSessionInput,
   CreateAuthSessionInput,
@@ -7,6 +8,7 @@ import type {
   MagicLinkRecord,
   OidcAuthorizationAttemptRecord,
   UpsertAuthGroupMembershipInput,
+  UserRecord,
 } from "@sixb/core/storage"
 import { AuthStorageError } from "@sixb/core/storage"
 import { isUniqueConstraintError } from "../storage-errors"
@@ -25,6 +27,7 @@ import {
   rowToMagicLinkRecord,
   rowToOidcAuthorizationAttemptRecord,
   rowToSessionRecord,
+  rowToUserRecord,
 } from "./rows"
 
 export type SqliteValue = string | number | null
@@ -93,6 +96,42 @@ export function getUserRowByEmail(
   return db
     .query("SELECT * FROM auth_users WHERE project_id = ? AND email = ?")
     .get(params.projectId, normalizeEmail(params.email)) as SqliteAuthUserRow | null
+}
+
+/** Writes every field a profile update or a sign-in may change, in the caller's transaction. */
+export function writeUserProfile(
+  db: Database,
+  user: UserRecord,
+  profile: UserProfileFields,
+  updatedAt: Date
+): UserRecord {
+  const row = db
+    .query(
+      `
+      UPDATE auth_users
+      SET email = ?,
+          display_name = ?,
+          avatar_url = ?,
+          attributes = ?,
+          joined_at = ?,
+          updated_at = ?
+      WHERE project_id = ?
+        AND id = ?
+      RETURNING *
+    `
+    )
+    .get(
+      profile.email,
+      profile.displayName ?? null,
+      profile.avatarUrl ?? null,
+      JSON.stringify(profile.attributes),
+      profile.joinedAt ? toIso(profile.joinedAt) : null,
+      toIso(updatedAt),
+      user.projectId,
+      user.id
+    ) as SqliteAuthUserRow
+
+  return rowToUserRecord(row)
 }
 
 export function getIdentityRowBySubject(

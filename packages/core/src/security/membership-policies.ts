@@ -10,7 +10,13 @@ export interface MembershipPolicyScope {
   readonly operations: Readonly<Record<MembershipOperation, MembershipOperationScope>>
 }
 
-const MEMBERSHIP_OPERATIONS = ["invite", "assignGroups", "suspend", "serviceAccounts"] as const
+const MEMBERSHIP_OPERATIONS = [
+  "invite",
+  "editProfiles",
+  "assignGroups",
+  "suspend",
+  "serviceAccounts",
+] as const
 
 export function resolveMembershipPolicyScope(input: {
   readonly membershipPolicies: readonly MembershipPolicyDefinition[]
@@ -38,6 +44,7 @@ export function resolveMembershipPolicyScope(input: {
     policyIds,
     operations: {
       invite: freezeOperationScope(operations.invite),
+      editProfiles: freezeOperationScope(operations.editProfiles),
       assignGroups: freezeOperationScope(operations.assignGroups),
       suspend: freezeOperationScope(operations.suspend),
       serviceAccounts: freezeOperationScope(operations.serviceAccounts),
@@ -82,6 +89,7 @@ function createEmptyOperationScopes(): Record<
 > {
   return {
     invite: { policyIds: [], groupIds: new Set<string>() },
+    editProfiles: { policyIds: [], groupIds: new Set<string>() },
     assignGroups: { policyIds: [], groupIds: new Set<string>() },
     suspend: { policyIds: [], groupIds: new Set<string>() },
     serviceAccounts: { policyIds: [], groupIds: new Set<string>() },

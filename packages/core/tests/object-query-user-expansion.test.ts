@@ -83,8 +83,14 @@ const ava: UserProfile = {
   displayName: "Ava Martin",
   avatarUrl: `${origin}${avaAvatarPath}`,
   status: "active",
+  attributes: {},
 }
-const ben: UserProfile = { id: "usr_ben", email: "ben@acme.com", status: "suspended" }
+const ben: UserProfile = {
+  id: "usr_ben",
+  email: "ben@acme.com",
+  status: "suspended",
+  attributes: {},
+}
 
 interface Fixture {
   readonly host: SixbHost

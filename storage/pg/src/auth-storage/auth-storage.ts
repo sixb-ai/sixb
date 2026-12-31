@@ -1,3 +1,8 @@
+import {
+  applyUserAttributeChanges,
+  changedUserProfile,
+  type UserProfileChanges,
+} from "@sixb/core/internal/storage"
 import type {
   ApplyDirectoryVerdictInput,
   AuthStorage,
@@ -63,6 +68,7 @@ import {
   revokeActiveSessionsForUser,
   upsertGroupMembership,
   validateCompleteSessionInput,
+  writeUserProfile,
 } from "./shared"
 import { PgAuthUserStore } from "./users"
 
@@ -203,6 +209,7 @@ export class PgAuthStorage implements AuthStorage {
           { forUpdate: true }
         )
         const shouldCreateUser = !existingUserRow
+        const isFirstSignIn = !existingUserRow?.joined_at
         const manualGroupIds = normalizeGroupIds(input.manualGroupIds)
 
         if (existingUserRow?.status === "suspended") {
@@ -220,7 +227,7 @@ export class PgAuthStorage implements AuthStorage {
           }
         }
 
-        if (shouldCreateUser && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
+        if (isFirstSignIn && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
           await consumeMagicLink(tx, {
             projectId,
             id: input.magicLinkId,
@@ -259,16 +266,29 @@ export class PgAuthStorage implements AuthStorage {
         })
 
         const previousUser = existingUserRow ? rowToUserRecord(existingUserRow) : null
-        const user =
-          previousUser ??
-          (await this.insertUser(tx, {
+        let user: UserRecord
+        if (!previousUser) {
+          user = await this.insertUser(tx, {
             id: newUserId ?? assertNonEmpty(input.newUserId, "User id"),
             projectId,
             email,
             displayName: input.newUserDisplayName,
             avatarUrl: input.newUserAvatarUrl,
             createdAt: completedAt,
-          }))
+          })
+        } else if (isFirstSignIn) {
+          user = await this.recordSignIn(
+            tx,
+            previousUser,
+            {
+              displayName: previousUser.displayName ?? input.newUserDisplayName,
+              avatarUrl: previousUser.avatarUrl ?? input.newUserAvatarUrl,
+            },
+            completedAt
+          )
+        } else {
+          user = previousUser
+        }
 
         const invitation = await this.acceptInvitationAndApplyGroups(tx, {
           activeInvitation,
@@ -360,10 +380,11 @@ export class PgAuthStorage implements AuthStorage {
               },
               { forUpdate: true }
             )
-        let userRow = identity
+        const userRow = identity
           ? await getUserRowById(tx, { projectId, id: identity.user_id }, { forUpdate: true })
           : await getUserRowByEmail(tx, { projectId, email }, { forUpdate: true })
         const shouldCreateUser = !identity && !userRow
+        const isFirstSignIn = !userRow?.joined_at
         const manualGroupIds = normalizeGroupIds(input.manualGroupIds)
 
         if (identity && !userRow) {
@@ -386,7 +407,7 @@ export class PgAuthStorage implements AuthStorage {
           }
         }
 
-        if (shouldCreateUser && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
+        if (isFirstSignIn && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
           await this.consumeOidcAttempt(input, completedAt, projectId, tx)
           return {
             error: new AuthStorageError(
@@ -416,28 +437,24 @@ export class PgAuthStorage implements AuthStorage {
 
         const previousUser = userRow ? rowToUserRecord(userRow) : null
         let user: UserRecord
-        if (!userRow) {
+        if (!previousUser) {
           user = await this.insertUser(tx, {
             id: newUserId ?? assertNonEmpty(input.newUserId, "User id"),
             projectId,
             email,
             displayName: input.displayName,
             avatarUrl: input.avatarUrl,
+            attributes: applyUserAttributeChanges({}, input.attributes),
             createdAt: completedAt,
           })
-          userRow = {
-            project_id: user.projectId,
-            id: user.id,
-            email: user.email,
-            display_name: user.displayName ?? null,
-            avatar_url: user.avatarUrl ?? null,
-            status: user.status,
-            suspension_source: null,
-            created_at: user.createdAt,
-            updated_at: user.updatedAt,
-          }
         } else {
-          user = await this.refreshProviderProfile(tx, userRow, input, completedAt)
+          const { displayName, avatarUrl, attributes } = input
+          user = await this.recordSignIn(
+            tx,
+            previousUser,
+            { displayName, avatarUrl, attributes },
+            completedAt
+          )
         }
 
         const invitation = await this.acceptInvitationAndApplyGroups(tx, {
@@ -640,6 +657,7 @@ export class PgAuthStorage implements AuthStorage {
       readonly email: string
       readonly displayName?: string
       readonly avatarUrl?: string
+      readonly attributes?: UserRecord["attributes"]
       readonly createdAt: Date
     }
   ): Promise<UserRecord> {
@@ -651,7 +669,9 @@ export class PgAuthStorage implements AuthStorage {
           email,
           display_name,
           avatar_url,
+          attributes,
           status,
+          joined_at,
           created_at,
           updated_at
         ) VALUES (
@@ -660,7 +680,9 @@ export class PgAuthStorage implements AuthStorage {
           ${input.email},
           ${input.displayName ?? null},
           ${input.avatarUrl ?? null},
+          ${JSON.stringify(input.attributes ?? {})}::text::jsonb,
           ${"active"},
+          ${input.createdAt},
           ${input.createdAt},
           ${input.createdAt}
         )
@@ -804,31 +826,16 @@ export class PgAuthStorage implements AuthStorage {
     })
   }
 
-  // The identity provider owns the name and picture it sends: every sign-in overwrites them, and
-  // one it leaves out keeps the stored value.
-  private async refreshProviderProfile(
+  // What a sign-in leaves on a user who already exists: they joined, with the profile it supplies.
+  // The identity provider owns the fields it sends, so every sign-in overwrites them.
+  private async recordSignIn(
     sql: SQLClient,
-    row: PgAuthUserRow,
-    input: CompleteOidcSignInInput,
-    updatedAt: Date
+    user: UserRecord,
+    profile: Omit<UserProfileChanges, "signedInAt">,
+    signedInAt: Date
   ): Promise<UserRecord> {
-    const displayName = input.displayName ?? row.display_name
-    const avatarUrl = input.avatarUrl ?? row.avatar_url
-    if (displayName === row.display_name && avatarUrl === row.avatar_url) {
-      return rowToUserRecord(row)
-    }
-
-    const [updated] = await sql<PgAuthUserRow[]>`
-      UPDATE auth_users
-      SET display_name = ${displayName},
-          avatar_url = ${avatarUrl},
-          updated_at = ${updatedAt}
-      WHERE project_id = ${row.project_id}
-        AND id = ${row.id}
-      RETURNING *
-    `
-
-    return rowToUserRecord(updated)
+    const changed = changedUserProfile(user, { ...profile, signedInAt })
+    return changed ? writeUserProfile(sql, user, changed, signedInAt) : user
   }
 
   private async consumeOidcAttempt(

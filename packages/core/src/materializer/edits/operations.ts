@@ -18,7 +18,7 @@ import { applyLinkEdit, applyObjectEdit } from "./apply"
 import { assertIntroducedArtifactsReachable, type ReferencedArtifacts } from "./artifact-refs"
 import { assertIntroducedGroupsDefined } from "./group-refs"
 import { linkCardinality } from "./read-set"
-import { assertIntroducedUsersActive, type ReferencedUsers } from "./user-refs"
+import { assertIntroducedUserRefs, type ReferencedUsers } from "./user-refs"
 import {
   type EditWorkingState,
   resolveLinkEdge,
@@ -116,7 +116,7 @@ function applyObjectOperation(
     operation.kind === "object.restore"
       ? undefined
       : (resolved: ResolvedObjectValue) => {
-          assertIntroducedUsersActive(
+          assertIntroducedUserRefs(
             context.ontology,
             operation.ref.objectTypeId,
             currentEffective?.properties,

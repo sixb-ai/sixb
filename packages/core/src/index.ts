@@ -449,13 +449,23 @@ export type {
 
 // ── Member directory ──────────────────────────────────────
 
-export type { UserStatus } from "./storage"
+export type { UserAttributeValue, UserStatus } from "./storage"
 export type {
+  AddUserInput,
   CurrentUser,
   ListUsersInput,
+  SixbUserAttributeMap,
+  UpdateUserInput,
+  UserAttributeCatalog,
+  UserAttributeDefinition,
+  UserAttributeOptions,
+  UserAttributeSchema,
+  UserAttributes,
+  UserAttributesInput,
   UserGroup,
   UserLookup,
   UserProfile,
+  UsersOptions,
   UsersPage,
   UsersRuntime,
 } from "./users"

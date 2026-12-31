@@ -203,6 +203,7 @@ const SHIPPED_MIGRATIONS = [
   "164-artifact-history",
   "165-pipeline-step-commits",
   "166-agent-run-work",
+  "167-pending-users",
 ]
 
 const steps = postgresStorageMigrations.steps

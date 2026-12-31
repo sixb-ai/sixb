@@ -237,6 +237,10 @@ async function activeUsers(
       )
     }
 
+    if (account.status === "pending") {
+      throw invalidParticipant(`User '${named}' has not signed in yet.`)
+    }
+
     // Someone who cannot use the Agent could never read the conversation they were added to.
     const allowed = await userCanRunAgent({
       auth,

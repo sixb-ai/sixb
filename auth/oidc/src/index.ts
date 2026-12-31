@@ -9,5 +9,5 @@ export type {
 } from "./directory"
 export type { SendOidcInvitationInput } from "./email"
 export { OidcAuthError } from "./errors"
-export type { OidcGroupRef, OidcOptions } from "./strategy"
+export type { OidcGroupRef, OidcOptions, OidcUserAttributes } from "./strategy"
 export { oidc } from "./strategy"

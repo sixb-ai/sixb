@@ -68,6 +68,23 @@ describe("a branch's handover", () => {
     expect(groups.map((membership) => membership.groupId)).toEqual(["developers"])
   })
 
+  // Code that adds a member runs on the branch as in production, and each gives her an id of its
+  // own. Guard check: look her up by production's id alone in `findMember` (`branches/handover.ts`),
+  // or by email only until she joined; creating her then fails on her email, at once or the next
+  // time she opens the branch.
+  test("lets in someone the branch's own code added, as the member it added", async () => {
+    const { app, storage } = await branchApp()
+    await storage.auth.users.addPending({ projectId, id: "usr_branch", email: ada.email })
+
+    for (const _visit of ["first", "second"]) {
+      const { code } = (await (await prepare(app)).json()) as { code: string }
+      expect(await sessionOf(app, cookiesOf(await exchange(app, code)))).toMatchObject({
+        authenticated: true,
+        user: { id: "usr_branch", groupIds: ["developers"] },
+      })
+    }
+  })
+
   // Production checks the grant only at the handover: losing it reaches the branch within hours.
   // Guard check: keep the project's `absoluteTimeoutMs` in `branchHandoverAuth`.
   test("ends the branch's session within four hours, however active", async () => {

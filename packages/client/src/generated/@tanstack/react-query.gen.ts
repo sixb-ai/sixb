@@ -257,6 +257,7 @@ import {
   updateAiLimitPolicy,
   updateArtifact,
   updateArtifactComment,
+  updateAuthMember,
   updateAuthMemberGroups,
   updateAuthProfile,
   uploadAuthProfileAvatar,
@@ -984,9 +985,12 @@ import type {
   UpdateArtifactData,
   UpdateArtifactError,
   UpdateArtifactResponse,
+  UpdateAuthMemberData,
+  UpdateAuthMemberError,
   UpdateAuthMemberGroupsData,
   UpdateAuthMemberGroupsError,
   UpdateAuthMemberGroupsResponse,
+  UpdateAuthMemberResponse,
   UpdateAuthProfileData,
   UpdateAuthProfileError,
   UpdateAuthProfileResponse,
@@ -1868,6 +1872,33 @@ export const listAuthMembersInfiniteOptions = (options?: Options<ListAuthMembers
       queryKey: listAuthMembersInfiniteQueryKey(options),
     }
   )
+
+/**
+ * Update an auth member's profile
+ */
+export const updateAuthMemberMutation = (
+  options?: Partial<Options<UpdateAuthMemberData>>
+): UseMutationOptions<
+  UpdateAuthMemberResponse,
+  UpdateAuthMemberError,
+  Options<UpdateAuthMemberData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    UpdateAuthMemberResponse,
+    UpdateAuthMemberError,
+    Options<UpdateAuthMemberData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await updateAuthMember({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
 
 /**
  * Update an auth member's groups

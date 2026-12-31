@@ -24,7 +24,10 @@ export interface SqliteAuthUserRow {
   readonly email: string
   readonly display_name: string | null
   readonly avatar_url: string | null
-  readonly status: UserStatus
+  readonly attributes: string
+  /** `active` for a pending user too: `joined_at` tells them apart. */
+  readonly status: Exclude<UserStatus, "pending">
+  readonly joined_at: string | null
   readonly suspension_source: UserSuspensionSource | null
   readonly created_at: string
   readonly updated_at: string
@@ -173,7 +176,9 @@ export function rowToUserRecord(row: SqliteAuthUserRow): UserRecord {
     email: row.email,
     displayName: row.display_name ?? undefined,
     avatarUrl: row.avatar_url ?? undefined,
-    status: row.status,
+    attributes: JSON.parse(row.attributes) as UserRecord["attributes"],
+    status: row.status === "active" && !row.joined_at ? "pending" : row.status,
+    ...(row.joined_at === null ? {} : { joinedAt: new Date(row.joined_at) }),
     ...(row.suspension_source === null ? {} : { suspensionSource: row.suspension_source }),
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),

@@ -232,6 +232,7 @@ describe("member events", () => {
           email: "ava@acme.com",
           displayName: "Ava Lovelace",
           status: "active",
+          attributes: {},
         },
         invitationId: "inv_ava",
       },
@@ -259,6 +260,7 @@ describe("member events", () => {
         displayName: "Ava King",
         avatarUrl: "https://images.acme.com/ava.png",
         status: "active",
+        attributes: {},
       },
       changes: {
         displayName: { operation: "updated", before: "Ava Lovelace", after: "Ava King" },
@@ -314,14 +316,14 @@ describe("member events", () => {
       [
         "user.suspended",
         {
-          user: { id: "usr_ava", email: "ava@acme.com", status: "suspended" },
+          user: { id: "usr_ava", email: "ava@acme.com", status: "suspended", attributes: {} },
           requestedBy: { type: "user", id: "usr_admin" },
         },
       ],
       [
         "user.reactivated",
         {
-          user: { id: "usr_ava", email: "ava@acme.com", status: "active" },
+          user: { id: "usr_ava", email: "ava@acme.com", status: "active", attributes: {} },
           requestedBy: { type: "user", id: "usr_admin" },
         },
       ],
@@ -392,8 +394,8 @@ describe("member events", () => {
     expect(await types(shared)).toEqual([])
   })
 
-  // To see this fail, emit `user.invited` before the invitation is delivered.
-  test("announce an invitation once it is delivered", async () => {
+  // To see this fail, add the member and log `user.invited` before the invitation is delivered.
+  test("announce an invitation, and the member it adds, once it is delivered", async () => {
     const delivery: { status: InviteDeliveryStatus } = { status: "skipped" }
     const { deps, sixb } = createRuntime(magicLinkStrategy(delivery))
     const admin = await seedSignedIn(sixb, deps, {
@@ -407,6 +409,9 @@ describe("member events", () => {
       sixb.auth.invite(admin, { email: "ava@acme.com", groups: [team] }, destination)
     ).rejects.toMatchObject({ code: "invalid_auth_input" })
     expect(await memberEvents(sixb)).toEqual([])
+    const ava = () =>
+      deps.storage.auth.users.getByEmail({ projectId: sixb.id, email: "ava@acme.com" })
+    expect(await ava()).toBeNull()
 
     delivery.status = "sent"
     const { invitation } = await sixb.auth.invite(
@@ -415,6 +420,7 @@ describe("member events", () => {
       destination
     )
 
+    expect(await ava()).toMatchObject({ status: "pending" })
     const events = await memberEvents(sixb)
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({

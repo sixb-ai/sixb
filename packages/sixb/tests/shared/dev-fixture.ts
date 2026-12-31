@@ -50,6 +50,7 @@ export const sixb = await createSixb({
   id: "dev-reload", projectRoot: import.meta.dir,
   broker: new InMemoryBroker(), storage: new Storage(),
   lakeStorage, blobStorage: new InMemoryBlobStorage(),
+  users: { attributes: { jobTitle: "string" } },
 })
 `
   )

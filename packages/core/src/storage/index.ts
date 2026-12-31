@@ -437,6 +437,7 @@ export type {
 } from "./artifacts"
 export type {
   AccessTokenRecord,
+  AddPendingAuthUserInput,
   ApplyDirectoryVerdictInput,
   AuthAccessTokenStore,
   AuthDeviceAuthorizationStore,
@@ -499,6 +500,8 @@ export type {
   UpsertAuthGroupMembershipInput,
   UpsertAuthServiceAccountGroupMembershipInput,
   UpsertAuthUserIdentityInput,
+  UserAttributeChanges,
+  UserAttributeValue,
   UserIdentityRecord,
   UserRecord,
   UserStatus,

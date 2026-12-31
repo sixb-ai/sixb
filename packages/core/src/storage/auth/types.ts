@@ -1,7 +1,9 @@
 import type { AccessTokenKind, Principal } from "../../auth"
 import type { AuthorizablePrincipal } from "../../execution/types"
+import type { UserRef } from "../../ontology"
 
-export type UserStatus = "active" | "suspended"
+/** `pending`: added to the project, but never signed in. */
+export type UserStatus = "pending" | "active" | "suspended"
 /**
  * Who suspended a user: `manual` for an administrator or server code, `directory` for the
  * identity provider's directory. The directory may lift only its own suspensions.
@@ -14,13 +16,23 @@ export type GroupMembershipSource = "invitation" | "manual" | "agent" | "directo
 export type DeviceAuthorizationStatus = "pending" | "approved" | "denied" | "consumed"
 export const MAX_PENDING_DEVICE_AUTHORIZATIONS = 100
 
+/** The value of a user attribute, as stored: attributes hold simple values and user references. */
+export type UserAttributeValue = string | number | boolean | UserRef
+
 export interface UserRecord {
   readonly id: string
   readonly projectId: string
   readonly email: string
   readonly displayName?: string
   readonly avatarUrl?: string
+  /** Values by attribute id, whether or not the project still declares the attribute. */
+  readonly attributes: Readonly<Record<string, UserAttributeValue>>
   readonly status: UserStatus
+  /**
+   * Their first sign-in. Absent until then, even while they are suspended, so reactivating someone
+   * who never signed in makes them `pending` again.
+   */
+  readonly joinedAt?: Date
   /** Present exactly when `status` is `suspended`. */
   readonly suspensionSource?: UserSuspensionSource
   readonly createdAt: Date
@@ -192,17 +204,35 @@ export interface CreateAuthUserInput {
   readonly email: string
   readonly displayName?: string
   readonly avatarUrl?: string
+  readonly attributes?: Readonly<Record<string, UserAttributeValue>>
+  /** Defaults to `active`. Any status but `pending` counts as having signed in. */
   readonly status?: UserStatus
   readonly createdAt?: Date
   readonly updatedAt?: Date
 }
 
+export interface AddPendingAuthUserInput {
+  /** The id a new user gets. */
+  readonly id: string
+  readonly projectId: string
+  readonly email: string
+  readonly displayName?: string
+  readonly attributes?: Readonly<Record<string, UserAttributeValue>>
+  readonly createdAt?: Date
+}
+
+/** Attribute values to set, by attribute id. An omitted one stays unchanged, and `null` clears it. */
+export type UserAttributeChanges = Readonly<Record<string, UserAttributeValue | null>>
+
 /** Omitted fields stay unchanged, and `null` clears one. */
 export interface UpdateAuthUserProfileInput {
   readonly projectId: string
   readonly id: string
+  /** Fails as `duplicate_user` when another user has it. */
+  readonly email?: string
   readonly displayName?: string | null
   readonly avatarUrl?: string | null
+  readonly attributes?: UserAttributeChanges
   readonly updatedAt?: Date
 }
 
@@ -212,11 +242,19 @@ export interface UpdateAuthUserResult {
   readonly previousUser: UserRecord
 }
 
-/** Suspending this way is `manual`; reactivating clears the suspension, whoever made it. */
+/**
+ * Suspending this way is `manual`. `active` clears the suspension, whoever made it, and leaves a
+ * user who never signed in `pending`.
+ */
 export interface UpdateAuthUserStatusInput {
   readonly projectId: string
   readonly id: string
-  readonly status: UserStatus
+  readonly status: Exclude<UserStatus, "pending">
+  /**
+   * Counts a user who never signed in as having done so then, as a branch does for someone
+   * production let in.
+   */
+  readonly joinedAt?: Date
   readonly updatedAt?: Date
 }
 
@@ -465,8 +503,10 @@ export interface CompleteMagicLinkSignInInput {
   readonly tokenHash: string
   readonly completedAt: Date
   readonly newUserId: string
+  /** The name of a user signing in for the first time, unless a pending one already has one. */
   readonly newUserDisplayName?: string
   readonly newUserAvatarUrl?: string
+  /** Lets someone sign in for the first time, new or `pending`, without an invitation. */
   readonly allowUserCreationWithoutInvitation?: boolean
   readonly manualGroupIds?: readonly string[]
   readonly session: CompleteAuthSessionInput
@@ -489,7 +529,14 @@ export interface CompleteOidcSignInInput {
    */
   readonly displayName?: string
   readonly avatarUrl?: string
+  /**
+   * The attributes the provider sends, set like the name: one left out keeps the stored value. The
+   * runtime fills them in from the strategy's `providerUserAttributes`, so a strategy leaves them
+   * out.
+   */
+  readonly attributes?: UserAttributeChanges
   readonly claims?: Readonly<Record<string, unknown>>
+  /** Lets someone sign in for the first time, new or `pending`, without an invitation. */
   readonly allowUserCreationWithoutInvitation?: boolean
   readonly manualGroupIds?: readonly string[]
   /**
@@ -538,6 +585,11 @@ export interface ApplyDirectoryVerdictInput {
 
 export interface AuthUserStore {
   create(input: CreateAuthUserInput): Promise<UserRecord>
+  /**
+   * The user with this email, added as `pending` when the project has none. One it already has is
+   * returned unchanged, so adding someone twice, even at once, adds them once.
+   */
+  addPending(input: AddPendingAuthUserInput): Promise<UserRecord>
   getById(params: { readonly projectId: string; readonly id: string }): Promise<UserRecord | null>
   /** The users of the project with these ids, in any order. Ids no user has are skipped. */
   getByIds(params: {
@@ -724,6 +776,16 @@ export interface AuthInvitationStore {
     readonly id: string
     readonly revokedAt: Date
   }): Promise<InvitationRecord>
+  /**
+   * Moves every invitation of one address to another, for a person whose email is corrected. One
+   * still pending is revoked: it was sent to the old address.
+   */
+  changeEmail(params: {
+    readonly projectId: string
+    readonly from: string
+    readonly to: string
+    readonly changedAt: Date
+  }): Promise<void>
 }
 
 export interface AuthGroupMembershipStore {

@@ -255,4 +255,32 @@ export class SqliteAuthInvitationStore implements AuthInvitationStore {
       return requireInvitationById(this.db, params)
     })
   }
+
+  async changeEmail(params: {
+    readonly projectId: string
+    readonly from: string
+    readonly to: string
+    readonly changedAt: Date
+  }): Promise<void> {
+    const changedAt = toIso(params.changedAt)
+    this.db
+      .query(
+        `
+        UPDATE auth_invitations
+        SET email = ?,
+            revoked_at = CASE WHEN status = 'pending' THEN ? ELSE revoked_at END,
+            status = CASE WHEN status = 'pending' THEN 'revoked' ELSE status END,
+            updated_at = ?
+        WHERE project_id = ?
+          AND email = ?
+      `
+      )
+      .run(
+        normalizeEmail(params.to),
+        changedAt,
+        changedAt,
+        params.projectId,
+        normalizeEmail(params.from)
+      )
+  }
 }

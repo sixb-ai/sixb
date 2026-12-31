@@ -1,9 +1,9 @@
 import type { AuthorizablePrincipal } from "../../execution/types"
-import type { UserProfile } from "../../users"
+import type { UserAttributes, UserProfile } from "../../users"
 import type { EventEnvelope } from "../envelope"
 import type { PropertyChange } from "../property-changes"
 
-/** A person signed in for the first time, which created their account. */
+/** A person signed in for the first time, whether the project had added them before or not. */
 export interface UserJoinedEvent extends EventEnvelope {
   type: "user.joined"
   topic: "users"
@@ -38,7 +38,7 @@ export interface UserReactivatedEvent extends EventEnvelope {
   }
 }
 
-/** Someone was invited. They become a member, with `user.joined`, at their first sign-in. */
+/** Someone was invited: they are a pending member until `user.joined`, at their first sign-in. */
 export interface UserInvitedEvent extends EventEnvelope {
   type: "user.invited"
   topic: "users"
@@ -51,7 +51,12 @@ export interface UserInvitedEvent extends EventEnvelope {
   }
 }
 
-/** A member's name or picture changed. */
+/** What changed in a member's attributes, by attribute id. */
+export type UserAttributePropertyChanges = {
+  readonly [TId in keyof UserAttributes]?: PropertyChange<NonNullable<UserAttributes[TId]>>
+}
+
+/** A member's name, picture or attributes changed, or a pending member's email. */
 export interface UserProfileUpdatedEvent extends EventEnvelope {
   type: "user.profile.updated"
   topic: "users"
@@ -60,10 +65,15 @@ export interface UserProfileUpdatedEvent extends EventEnvelope {
     user: UserProfile
     /** Only the fields that changed. */
     changes: {
+      email?: PropertyChange<string>
       displayName?: PropertyChange<string>
       avatarUrl?: PropertyChange<string>
+      attributes?: UserAttributePropertyChanges
     }
-    /** The member who edited their profile. Absent when their identity provider changed it. */
+    /**
+     * The member who edited their profile, or the administrator who did. Absent when their identity
+     * provider or server code changed it.
+     */
     requestedBy?: AuthorizablePrincipal
   }
 }

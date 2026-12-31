@@ -1,4 +1,9 @@
 import type { Database } from "bun:sqlite"
+import {
+  applyUserAttributeChanges,
+  changedUserProfile,
+  type UserProfileChanges,
+} from "@sixb/core/internal/storage"
 import type {
   ApplyDirectoryVerdictInput,
   AuthStorage,
@@ -34,7 +39,7 @@ import { SqliteAuthUserIdentityStore } from "./identities"
 import { SqliteAuthInvitationStore } from "./invitations"
 import { SqliteAuthMagicLinkStore } from "./magic-links"
 import { SqliteAuthOidcAuthorizationAttemptStore } from "./oidc-attempts"
-import type { SqliteAuthMagicLinkRow, SqliteAuthOidcAttemptRow, SqliteAuthUserRow } from "./rows"
+import type { SqliteAuthMagicLinkRow, SqliteAuthOidcAttemptRow } from "./rows"
 import { rowToIdentityRecord, rowToUserRecord, serializeOptionalRecord } from "./rows"
 import { SqliteAuthServiceAccountGroupMembershipStore } from "./service-account-group-memberships"
 import { SqliteAuthServiceAccountStore } from "./service-accounts"
@@ -57,6 +62,7 @@ import {
   toIso,
   upsertGroupMembership,
   validateCompleteSessionInput,
+  writeUserProfile,
 } from "./shared"
 import { SqliteAuthUserStore } from "./users"
 
@@ -168,6 +174,7 @@ export class SqliteAuthStorage implements AuthStorage {
           now: completedAt,
         })
         const shouldCreateUser = !existingUserRow
+        const isFirstSignIn = !existingUserRow?.joined_at
         const manualGroupIds = normalizeGroupIds(input.manualGroupIds)
 
         if (existingUserRow?.status === "suspended") {
@@ -185,7 +192,7 @@ export class SqliteAuthStorage implements AuthStorage {
           }
         }
 
-        if (shouldCreateUser && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
+        if (isFirstSignIn && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
           consumeMagicLink(this.db, {
             projectId,
             id: input.magicLinkId,
@@ -221,9 +228,9 @@ export class SqliteAuthStorage implements AuthStorage {
         })
 
         const previousUser = existingUserRow ? rowToUserRecord(existingUserRow) : null
-        const user =
-          previousUser ??
-          this.insertUser({
+        let user: UserRecord
+        if (!previousUser) {
+          user = this.insertUser({
             id: newUserId ?? assertNonEmpty(input.newUserId, "User id"),
             projectId,
             email: magicLink.email,
@@ -231,6 +238,18 @@ export class SqliteAuthStorage implements AuthStorage {
             avatarUrl: input.newUserAvatarUrl,
             createdAt: completedAt,
           })
+        } else if (isFirstSignIn) {
+          user = this.recordSignIn(
+            previousUser,
+            {
+              displayName: previousUser.displayName ?? input.newUserDisplayName,
+              avatarUrl: previousUser.avatarUrl ?? input.newUserAvatarUrl,
+            },
+            completedAt
+          )
+        } else {
+          user = previousUser
+        }
 
         const invitation = this.acceptInvitationAndApplyGroups({
           activeInvitation,
@@ -307,6 +326,7 @@ export class SqliteAuthStorage implements AuthStorage {
           ? getUserRowById(this.db, { projectId, id: identity.user_id })
           : getUserRowByEmail(this.db, { projectId, email })
         const shouldCreateUser = !identity && !userRow
+        const isFirstSignIn = !userRow?.joined_at
         const manualGroupIds = normalizeGroupIds(input.manualGroupIds)
 
         if (identity && !userRow) {
@@ -329,7 +349,7 @@ export class SqliteAuthStorage implements AuthStorage {
           }
         }
 
-        if (shouldCreateUser && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
+        if (isFirstSignIn && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
           this.consumeOidcAttempt(input, completedAt, projectId)
           return {
             error: new AuthStorageError(
@@ -356,17 +376,23 @@ export class SqliteAuthStorage implements AuthStorage {
 
         const previousUser = userRow ? rowToUserRecord(userRow) : null
         let user: UserRecord
-        if (!userRow) {
+        if (!previousUser) {
           user = this.insertUser({
             id: newUserId ?? assertNonEmpty(input.newUserId, "User id"),
             projectId,
             email,
             displayName: input.displayName,
             avatarUrl: input.avatarUrl,
+            attributes: applyUserAttributeChanges({}, input.attributes),
             createdAt: completedAt,
           })
         } else {
-          user = this.refreshProviderProfile(userRow, input, completedAt)
+          const { displayName, avatarUrl, attributes } = input
+          user = this.recordSignIn(
+            previousUser,
+            { displayName, avatarUrl, attributes },
+            completedAt
+          )
         }
 
         const invitation = this.acceptInvitationAndApplyGroups({
@@ -601,38 +627,15 @@ export class SqliteAuthStorage implements AuthStorage {
     }
   }
 
-  // The identity provider owns the name and picture it sends: every sign-in overwrites them, and
-  // one it leaves out keeps the stored value.
-  private refreshProviderProfile(
-    row: SqliteAuthUserRow,
-    input: CompleteOidcSignInInput,
-    updatedAt: Date
+  // What a sign-in leaves on a user who already exists: they joined, with the profile it supplies.
+  // The identity provider owns the fields it sends, so every sign-in overwrites them.
+  private recordSignIn(
+    user: UserRecord,
+    profile: Omit<UserProfileChanges, "signedInAt">,
+    signedInAt: Date
   ): UserRecord {
-    const displayName = input.displayName ?? row.display_name
-    const avatarUrl = input.avatarUrl ?? row.avatar_url
-    if (displayName === row.display_name && avatarUrl === row.avatar_url) {
-      return rowToUserRecord(row)
-    }
-
-    this.db
-      .query(
-        `
-        UPDATE auth_users
-        SET display_name = ?,
-            avatar_url = ?,
-            updated_at = ?
-        WHERE project_id = ?
-          AND id = ?
-      `
-      )
-      .run(displayName, avatarUrl, toIso(updatedAt), row.project_id, row.id)
-
-    return rowToUserRecord({
-      ...row,
-      display_name: displayName,
-      avatar_url: avatarUrl,
-      updated_at: toIso(updatedAt),
-    })
+    const changed = changedUserProfile(user, { ...profile, signedInAt })
+    return changed ? writeUserProfile(this.db, user, changed, signedInAt) : user
   }
 
   private insertUser(input: {
@@ -641,8 +644,11 @@ export class SqliteAuthStorage implements AuthStorage {
     readonly email: string
     readonly displayName?: string
     readonly avatarUrl?: string
+    readonly attributes?: UserRecord["attributes"]
     readonly createdAt: Date
   }): UserRecord {
+    const attributes = input.attributes ?? {}
+
     try {
       this.db
         .query(
@@ -653,10 +659,12 @@ export class SqliteAuthStorage implements AuthStorage {
             email,
             display_name,
             avatar_url,
+            attributes,
             status,
+            joined_at,
             created_at,
             updated_at
-          ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
         `
         )
         .run(
@@ -665,6 +673,8 @@ export class SqliteAuthStorage implements AuthStorage {
           input.email,
           input.displayName ?? null,
           input.avatarUrl ?? null,
+          JSON.stringify(attributes),
+          toIso(input.createdAt),
           toIso(input.createdAt),
           toIso(input.createdAt)
         )
@@ -682,7 +692,9 @@ export class SqliteAuthStorage implements AuthStorage {
       email: input.email,
       displayName: input.displayName,
       avatarUrl: input.avatarUrl,
+      attributes,
       status: "active",
+      joinedAt: new Date(input.createdAt),
       createdAt: new Date(input.createdAt),
       updatedAt: new Date(input.createdAt),
     }
