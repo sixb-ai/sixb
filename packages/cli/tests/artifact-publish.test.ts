@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -117,6 +117,31 @@ describe("sixb artifacts publish", () => {
     expect((await refusal("publish", folder, "--kind", "sheet")).body.message).toContain(
       "an update keeps its kind"
     )
+  })
+
+  // Regression proof: drop the title's check from publishTarget; the copy then replaces the deck
+  // it was made from, and only one artifact is left.
+  test("refuses a copied folder as a new artifact, until it forgets the first", async () => {
+    const deck = (title: string) => `<section class="slide"><h1>${title}</h1></section>`
+    const folder = await folderOf("deck", { "index.html": deck("North") })
+    const first = await run("publish", folder, "--kind", "slides", "--title", "North")
+
+    const copy = join(root, "copy")
+    await cp(folder, copy, { recursive: true })
+    await writeFile(join(copy, "index.html"), deck("South"))
+    const args = ["publish", copy, "--kind", "slides", "--title", "South"]
+    const { body } = await refusal(...args)
+    expect(body.message).toContain(`'${first.id}', titled 'North'`)
+    expect(body.hint).toContain(ARTIFACT_FOLDER_FILE)
+
+    await rm(join(copy, ARTIFACT_FOLDER_FILE))
+    const second = await run(...args)
+    expect(second).toMatchObject({ title: "South", created: true })
+    expect(second.id).not.toBe(first.id)
+
+    // Without --kind, the title renames.
+    const renamed = await run("publish", folder, "--title", "North, Q3")
+    expect(renamed).toMatchObject({ id: first.id, title: "North, Q3", created: false })
   })
 
   test("publishes one file, and updates it by id and revision", async () => {

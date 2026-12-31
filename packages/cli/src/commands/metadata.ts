@@ -468,11 +468,12 @@ and groups requires can.view(project.users).`,
 \`publish\` makes a new artifact from --kind (document, sheet, slides, page, canvas, video or file)
 and --title, and prints its id, address, version, revision and {"warnings"} to fix. The folder
 remembers its artifact in .sixb-artifact.json: publish it again to update that artifact, whose files
-the folder's replace. Files and folders whose names start with a dot are not published. When someone
-else changed the artifact since, your changes to a document, a canvas or a video are merged, and the
-folder gets the result; any other kind is refused with artifact_moved. A file on its own has no
-folder to remember it: update it with --id, and --revision, the one it was made from. --attach adds
-a file of an Agent's conversation as Sixb holds it, by its key in $SIXB_ATTACHMENTS.
+the folder's replace. To publish a copy of the folder as a new artifact, delete that file from it
+first. Files and folders whose names start with a dot are not published. When someone else changed
+the artifact since, your changes to a document, a canvas or a video are merged, and the folder gets
+the result; any other kind is refused with artifact_moved. A file on its own has no folder to
+remember it: update it with --id, and --revision, the one it was made from. --attach adds a file of
+an Agent's conversation as Sixb holds it, by its key in $SIXB_ATTACHMENTS.
 
 What it published is then checked: opened in a headless browser as its reader sees it. "check" says
 where the pictures are and what each one is, and the warnings name what a reader would find wrong.
