@@ -16,7 +16,7 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { useAppMessages } from "../locale"
 import { consoleCameFrom } from "../sections/console-address"
-import { useSectionPages } from "../sections/counts"
+import { useConsolePages } from "../sections/counts"
 import { useRegisterSectionNav } from "../sections/sections"
 import { AppShellProvider } from "./app-shell"
 import { ConsolePanelSlot } from "./console-panel"
@@ -82,7 +82,7 @@ function ConsoleSidebar() {
   const { isMobile, setOpenMobile } = useSidebar()
   const { pathname } = useLocation()
   const label = useAppMessages().sections.console.label
-  const pages = useSectionPages("console")
+  const pages = useConsolePages()
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: opening a page closes the drawer.
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile])

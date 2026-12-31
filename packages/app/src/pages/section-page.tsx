@@ -189,8 +189,8 @@ export function SectionWorkspace({ section, page, children }: SectionWorkspacePr
 }
 
 export interface WorkspaceHeaderProps {
-  /** On a detail page, the list it belongs to. */
-  readonly back?: { readonly href: string; readonly label: string }
+  /** The list this page's subject belongs to. */
+  readonly back: { readonly href: string; readonly label: string }
   readonly icon?: ReactNode
   readonly title: ReactNode
   /** One line of facts under the title. */
@@ -202,24 +202,17 @@ export interface WorkspaceHeaderProps {
 export function WorkspaceHeader({ back, icon, title, meta, actions }: WorkspaceHeaderProps) {
   return (
     <header className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2.5 md:px-4">
-      {back ? (
-        <Link
-          to={back.href}
-          aria-label={back.label}
-          title={back.label}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground in-data-console-page:max-md:hidden"
-        >
-          <ChevronLeft className="size-4" />
-        </Link>
-      ) : null}
+      <Link
+        to={back.href}
+        aria-label={back.label}
+        title={back.label}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground in-data-console-page:max-md:hidden"
+      >
+        <ChevronLeft className="size-4" />
+      </Link>
       {icon ? <div className="shrink-0">{icon}</div> : null}
       <div className="min-w-0 flex-1">
-        <h1
-          className={cn(
-            "truncate text-[0.9375rem] leading-5 font-semibold tracking-[-0.01em]",
-            !back && TITLE_IN_BAR
-          )}
-        >
+        <h1 className="truncate text-[0.9375rem] leading-5 font-semibold tracking-[-0.01em]">
           {title}
         </h1>
         {meta ? (

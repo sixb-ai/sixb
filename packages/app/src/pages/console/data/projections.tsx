@@ -1,4 +1,4 @@
-import type { ListProjectionRunsResponse, ListProjectionsResponse } from "@sixb/client"
+import type { ListProjectionRunsResponse } from "@sixb/client"
 import {
   events,
   getProjectionOptions,
@@ -11,7 +11,7 @@ import { Activity, ArrowRight, Box, Layers, Link2 } from "lucide-react"
 import { type ComponentType, type ReactNode, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { projectionHref } from "../../routes"
+import { datasetHref, projectionHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -43,12 +43,9 @@ import { DAY_REFRESH_MS, useRunDay } from "../definitions/run-day"
 import { useRunFigures } from "../definitions/run-figures"
 import { MetaSkeleton, SkeletonBlock, StatsSkeleton, TrailingSkeleton } from "../skeletons"
 import { useDataMessages } from "./messages"
+import type { Projection } from "./source-chain"
 import { WhereItSits } from "./source-strip"
 
-export type Projection =
-  | ListProjectionsResponse["objectProjections"][number]
-  | ListProjectionsResponse["linkProjections"][number]
-  | ListProjectionsResponse["telemetryProjections"][number]
 type ProjectionRun = ListProjectionRunsResponse["runs"][number]
 type ProjectionKind = "object" | "link" | "telemetry"
 
@@ -97,11 +94,7 @@ export function ConsoleProjectionsPage() {
     // Its runs publish no events: read again as often as their day is.
     refetchInterval: DAY_REFRESH_MS,
   })
-  const projections: readonly Projection[] | undefined = data && [
-    ...data.objectProjections,
-    ...data.linkProjections,
-    ...data.telemetryProjections,
-  ]
+  const projections: readonly Projection[] | undefined = data && Object.values(data).flat()
   const items = projections?.map((projection): DefinitionItem => {
     const { id, folder, datasetId, latestRun } = projection
     return {
@@ -109,6 +102,7 @@ export function ConsoleProjectionsPage() {
       folder,
       keywords: [messages.projections.kinds[kindOf(projection)], datasetId, targetOf(projection)],
       ...figures.of(id, latestRun),
+      panel: <ProjectionPanel projection={projection} />,
     }
   })
 
@@ -126,23 +120,20 @@ export function ConsoleProjectionsPage() {
         title: messages.projections.emptyTitle,
         description: messages.projections.emptyDescription,
       }}
-      panel={(id) => <ProjectionPanel projection={projections?.find((one) => one.id === id)} />}
     />
   )
 }
 
 /** A projection beside a list. */
-export function ProjectionPanel({ projection }: { readonly projection: Projection | undefined }) {
+export function ProjectionPanel({ projection }: { readonly projection: Projection }) {
   const messages = useDataMessages().projections
   const { open } = useDefinitionMessages()
-  const projectionId = projection?.id ?? ""
+  const projectionId = projection.id
   const runs = useQuery({
     ...listProjectionRunsOptions({ query: { projectionId, limit: PANEL_RUNS, order: "desc" } }),
-    enabled: projection !== undefined,
     retry: false,
     refetchInterval: pollRuns,
   })
-  if (!projection) return null
 
   return (
     <DefinitionPanel
@@ -229,7 +220,6 @@ export function ConsoleProjectionPage() {
   const latestRun = runs.find((run) => run.status !== "superseded") ?? projection.latestRun ?? null
   // A failed latest run gets its own panel; its row leaves the failure out rather than repeat it.
   const failedLatest = latestRun?.status === "failed" && latestRun.error ? latestRun : null
-  const datasetHref = `/console/datasets/${encodeURIComponent(projection.datasetId)}`
 
   return (
     <SectionPage
@@ -249,7 +239,7 @@ export function ConsoleProjectionPage() {
           <MetaDot />
           <span className="inline-flex items-center gap-1">
             <Link
-              to={datasetHref}
+              to={datasetHref(projection.datasetId)}
               className="font-mono text-xs hover:text-foreground hover:underline"
             >
               {projection.datasetId}
@@ -346,7 +336,7 @@ export function ConsoleProjectionPage() {
                 meta={
                   <>
                     <Link
-                      to={`${datasetHref}?version=${encodeURIComponent(run.identity.datasetVersion.versionId)}`}
+                      to={datasetHref(projection.datasetId, run.identity.datasetVersion.versionId)}
                       className="font-mono text-xs hover:text-foreground hover:underline"
                     >
                       {run.identity.datasetVersion.versionId.slice(0, 12)}

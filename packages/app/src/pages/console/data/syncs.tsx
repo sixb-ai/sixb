@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { CalendarClock, RefreshCw } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { scheduleHref, syncHref } from "../../routes"
+import { connectorHref, datasetHref, scheduleHref, syncHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -69,6 +69,7 @@ export function ConsoleSyncsPage() {
         formatDuration(latestRun?.startedAt, latestRun?.finishedAt),
       ],
       never: sync.accounts?.total === 0 ? messages.syncs.noAccounts : messages.common.neverRun,
+      panel: <SyncPanel sync={sync} />,
     }
   })
 
@@ -86,28 +87,25 @@ export function ConsoleSyncsPage() {
         title: messages.syncs.emptyTitle,
         description: messages.syncs.emptyDescription,
       }}
-      panel={(id) => <SyncPanel sync={data?.find((sync) => sync.id === id)} />}
     />
   )
 }
 
 /** A sync beside a list. */
-export function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] | undefined }) {
+export function SyncPanel({ sync }: { readonly sync: ListSyncsResponse[number] }) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
-  const syncId = sync?.id ?? ""
+  const syncId = sync.id
   const runs = useQuery({
     ...listSyncRunsOptions({ query: { syncId, limit: PANEL_RUNS, order: "desc" } }),
-    enabled: sync !== undefined,
     retry: false,
     refetchInterval: pollRuns,
   })
-  if (!sync) return null
 
   return (
     <DefinitionPanel
       open={{ label: open.sync, href: syncHref(syncId) }}
-      action={<SyncButton key={syncId} sync={syncId} className="flex-wrap gap-y-1" />}
+      action={<SyncButton sync={syncId} className="flex-wrap gap-y-1" />}
       facts={[
         ...scheduleFacts(sync.triggers, messages),
         { label: messages.common.mode, value: messages.common.modes[sync.mode] },
@@ -207,7 +205,6 @@ export function ConsoleSyncPage() {
   // A failed latest run gets its own panel; its row leaves the failure out rather than repeat it.
   const failedLatest = latestRun?.status === "failed" && latestRun.error ? latestRun : null
   const dataset = sync.target.dataset
-  const datasetHref = `/console/datasets/${encodeURIComponent(dataset.id)}`
 
   return (
     <SectionPage
@@ -221,14 +218,11 @@ export function ConsoleSyncPage() {
           <SyncStatusPill sync={sync} />
           <span>{messages.common.modes[sync.mode]}</span>
           <MetaDot />
-          <Link to={datasetHref} className="hover:text-foreground hover:underline">
+          <Link to={datasetHref(dataset.id)} className="hover:text-foreground hover:underline">
             {messages.common.writes(dataset.id)}
           </Link>
           {sync.accounts ? (
-            <AccountsMeta
-              summary={sync.accounts}
-              href={`/console/connectors/${encodeURIComponent(sync.connector.id)}`}
-            />
+            <AccountsMeta summary={sync.accounts} href={connectorHref(sync.connector.id)} />
           ) : null}
         </>
       }
@@ -329,7 +323,7 @@ export function ConsoleSyncPage() {
                       <>
                         <MetaDot />
                         <Link
-                          to={`${datasetHref}?version=${encodeURIComponent(run.output.versionId)}`}
+                          to={datasetHref(dataset.id, run.output.versionId)}
                           className="font-mono text-xs hover:text-foreground hover:underline"
                         >
                           {run.output.versionId.slice(0, 12)}
@@ -373,10 +367,7 @@ export function ConsoleSyncPage() {
               {
                 label: messages.syncs.connector,
                 value: (
-                  <Link
-                    to={`/console/connectors/${encodeURIComponent(sync.connector.id)}`}
-                    className="hover:underline"
-                  >
+                  <Link to={connectorHref(sync.connector.id)} className="hover:underline">
                     {humanize(sync.connector.id)}
                   </Link>
                 ),
@@ -384,7 +375,7 @@ export function ConsoleSyncPage() {
               {
                 label: messages.syncs.dataset,
                 value: (
-                  <Link to={datasetHref} className="font-mono text-xs hover:underline">
+                  <Link to={datasetHref(dataset.id)} className="font-mono text-xs hover:underline">
                     {dataset.id}
                   </Link>
                 ),

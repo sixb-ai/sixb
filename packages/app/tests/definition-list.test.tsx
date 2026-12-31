@@ -46,7 +46,9 @@ afterAll(() => {
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 
-const item = (id: string, folder: string, more: Partial<DefinitionItem> = {}): DefinitionItem => ({
+type Listed = Omit<DefinitionItem, "panel">
+
+const item = (id: string, folder: string, more: Partial<Listed> = {}): Listed => ({
   id,
   folder,
   failing: false,
@@ -111,7 +113,8 @@ function renderList(
     readonly id: string
     readonly status: string
     readonly startedAt: string
-  }[] = []
+  }[] = [],
+  listed: readonly Listed[] = items
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
@@ -128,19 +131,21 @@ function renderList(
             kind="sync"
             title="Syncs"
             columns={["Rows", "Took"]}
-            items={items}
+            items={listed.map((each) => ({
+              ...each,
+              panel: (
+                <DefinitionPanel
+                  open={{ label: "Open sync", href: `/console/syncs/${each.id}` }}
+                  facts={[{ label: "Mode", value: "Snapshot" }]}
+                  action={<button type="button">Sync now</button>}
+                  cancels="sync"
+                  runs={{ data: { runs: [...underWay, ...runs] }, error: null }}
+                />
+              ),
+            }))}
             error={null}
             day={day}
             empty={{ icon: RefreshCw, title: "No syncs", description: "" }}
-            panel={(id) => (
-              <DefinitionPanel
-                open={{ label: "Open sync", href: `/console/syncs/${id}` }}
-                facts={[{ label: "Mode", value: "Snapshot" }]}
-                action={<button type="button">Sync now</button>}
-                cancels="sync"
-                runs={{ data: { runs: [...underWay, ...runs] }, error: null }}
-              />
-            )}
           />
         </MemoryRouter>
       </SectionsProvider>
@@ -249,6 +254,23 @@ test("a panel takes the focus, and gives it back to the row", () => {
 
   fireEvent.keyDown(labels, { key: "Escape" })
   expect(document.activeElement?.getAttribute("title")).toBe("sync-github-labels")
+})
+
+// Removal proof: drop the provider's key from DefinitionList, and the second panel opens where the
+// first was scrolled to, without the focus.
+test("the next row's panel opens at its top, though both rows have one name", () => {
+  const view = renderList("schedules", "/console/syncs?open=sync-crm-contacts", undefined, [
+    item("sync-crm-contacts", "crm"),
+    item("sync-mail-contacts", "mail"),
+  ])
+  const first = view.getByRole("complementary", { name: "Contacts" })
+  first.scrollTop = 240
+  fireEvent.keyDown(first, { key: "ArrowDown" })
+
+  const second = view.getByRole("complementary", { name: "Contacts" })
+  expect(within(second).getByTitle("sync-mail-contacts")).toBeDefined()
+  expect(second.scrollTop).toBe(0)
+  expect(document.activeElement === second).toBe(true)
 })
 
 test("an address that opens a row opens the folder it is in", () => {

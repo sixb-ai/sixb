@@ -19,11 +19,19 @@ import { useSearchParams } from "react-router-dom"
 import { usePageTitle } from "../../../shell/page-title"
 import { PhoneBarActions } from "../../../shell/phone/top-bar"
 import { SectionWorkspace } from "../../section-page"
-import { PageTabs, PanelEmpty, SkeletonText, useLoadFailure } from "../../section-ui"
+import {
+  PageTabs,
+  PanelEmpty,
+  SkeletonText,
+  useLoadFailure,
+  useSectionUiMessages,
+} from "../../section-ui"
+import { useDefinitionMessages } from "../definitions/messages"
 import { useOpenPanel, useRowKeys } from "../definitions/open-panel"
 import { DAY_REFRESH_MS } from "../definitions/run-day"
-import { isLogKind, logKinds, logsOf } from "./builders"
+import { isLogKind, logKinds, logsOf, LONGEST_SEARCH } from "./builders"
 import { LinePanel, MissingLinePanel, useOpenLine } from "./line-panel"
+import { lineId } from "./lines"
 import { LogDay, markView } from "./log-day"
 import { LogList, type LogView } from "./log-list"
 import { createLogWindow, type LogWindow } from "./log-window"
@@ -35,7 +43,6 @@ type Tab = (typeof tabs)[number]
 
 /** How long after the last key a search is made. */
 const SEARCH_AFTER_MS = 250
-const LONGEST_SEARCH = 200
 /** New lines count the day again, no more often than this. */
 const COUNT_AGAIN_MS = 10_000
 
@@ -52,6 +59,8 @@ export function ConsoleLogsPage() {
 
 function Logs() {
   const messages = useLogMessages()
+  const definitionMessages = useDefinitionMessages()
+  const { retry } = useSectionUiMessages()
   const [params, setParam] = useFilterParams()
   const kindParam = params.get("kind")
   const kind = isLogKind(kindParam) ? kindParam : undefined
@@ -86,7 +95,7 @@ function Logs() {
   )
   useEffect(() => markView(viewRef.current, dayData, view.current), [dayData])
 
-  const counts = useMemo(() => countLevels(dayData?.counts ?? []), [dayData])
+  const counts = dayData && countLevels(dayData.counts)
   const failure = useLoadFailure(window.error, { denied: messages.denied })
   const refused = isSixbApiError(window.error) && window.error.status === 403
   const filtered = kind !== undefined || level !== undefined || search !== ""
@@ -101,7 +110,7 @@ function Logs() {
           <Connection window={window} />
           {window.error && window.lines.length > 0 ? (
             <Button type="button" variant="outline" size="sm" onClick={store.retry}>
-              {messages.retry}
+              {retry}
             </Button>
           ) : null}
           <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full">
@@ -123,7 +132,7 @@ function Logs() {
                 <SelectItem value="all">{messages.everyKind}</SelectItem>
                 {logKinds.map((option) => (
                   <SelectItem key={option} value={option}>
-                    {messages.lists[option]}
+                    {definitionMessages.lists[option]}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -172,19 +181,22 @@ function Logs() {
             : {
                 action: (
                   <Button type="button" variant="outline" size="sm" onClick={store.retry}>
-                    {messages.retry}
+                    {retry}
                   </Button>
                 ),
               })}
         />
       ) : filtered ? (
-        <p className="py-16 text-center text-sm text-muted-foreground">{messages.nothingFound}</p>
+        <p className="py-16 text-center text-sm text-muted-foreground">
+          {definitionMessages.nothingFound}
+        </p>
       ) : (
         <PanelEmpty icon={ScrollText} title={messages.emptyTitle} description={messages.empty} />
       )}
 
       {open.line ? (
         <LinePanel
+          key={lineId(open.line)}
           line={open.line}
           runPart={open.runPart}
           name={nameRun(open.line.context.run)}
@@ -265,6 +277,7 @@ function Find({
   readonly onChange: (value: string) => void
 }) {
   const messages = useLogMessages()
+  const { find } = useDefinitionMessages()
   const [typed, setTyped] = useState<string>()
   const change = useRef(onChange)
   change.current = onChange
@@ -283,7 +296,7 @@ function Find({
       type="search"
       value={typed ?? value}
       onChange={(event) => setTyped(event.target.value)}
-      placeholder={messages.find}
+      placeholder={find}
       aria-label={messages.findInLogs}
       autoComplete="off"
       maxLength={LONGEST_SEARCH}

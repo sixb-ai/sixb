@@ -192,18 +192,14 @@ function useDataFlow() {
   const pipelines = useQuery({ ...listPipelinesOptions(), retry: false }).data
   const projections = useQuery({ ...listProjectionsOptions(), retry: false })
 
-  const flow = useMemo((): DataFlow => {
-    const { objectProjections, linkProjections, telemetryProjections } = projections.data ?? {}
-    return {
+  const flow = useMemo(
+    (): DataFlow => ({
       syncs: syncs ?? [],
       pipelines: pipelines ?? [],
-      projections: [
-        ...(objectProjections ?? []),
-        ...(linkProjections ?? []),
-        ...(telemetryProjections ?? []),
-      ],
-    }
-  }, [syncs, pipelines, projections.data])
+      projections: Object.values(projections.data ?? {}).flat(),
+    }),
+    [syncs, pipelines, projections.data]
+  )
 
   return {
     flow,

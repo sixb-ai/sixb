@@ -22,7 +22,7 @@ const COLUMN_WIDTH = 246
 const COLUMN_GAP = 44
 const MOST_COLUMNS = 4
 
-export interface MapBoardProps {
+interface MapBoardProps {
   readonly types: readonly MapType[]
   readonly map: OntologyMap
   readonly counts: ReadonlyMap<string, number>
@@ -49,7 +49,9 @@ export function MapBoard({ types, map, counts, found, active, onActive }: MapBoa
 
   const row = (node: MapNode, look: RowLook, depth = 0) => {
     const neighbour = near.get(node.id)
-    const shown = found?.has(node.id) || neighbour !== undefined
+    // Under the pointer a type's links are lit; without it, what a search found.
+    const lit = active === null ? found?.has(node.id) : neighbour !== undefined
+    const resting = active === null && found === null
     return (
       <TypeRow
         id={node.id}
@@ -57,19 +59,7 @@ export function MapBoard({ types, map, counts, found, active, onActive }: MapBoa
         name={names.get(node.id) ?? node.label}
         look={look}
         depth={depth}
-        state={
-          active === node.id
-            ? "active"
-            : active !== null
-              ? neighbour
-                ? "near"
-                : "dim"
-              : found
-                ? shown
-                  ? "near"
-                  : "dim"
-                : "rest"
-        }
+        state={active === node.id ? "active" : resting ? "rest" : lit ? "near" : "dim"}
         count={counts.get(node.id)}
         linkName={neighbour?.names[0]}
         moreLinks={Math.max(0, (neighbour?.names.length ?? 0) - 1)}

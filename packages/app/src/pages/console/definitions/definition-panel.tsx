@@ -3,10 +3,15 @@ import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { createContext, type ReactNode, useContext } from "react"
 import { Link } from "react-router-dom"
-import { ConsolePanel, ConsolePanelSection } from "../../../shell/console-panel"
+import {
+  ConsolePanel,
+  ConsolePanelFact,
+  ConsolePanelFacts,
+  ConsolePanelId,
+  ConsolePanelSection,
+} from "../../../shell/console-panel"
 import {
   apiErrorMessage,
-  CopyButton,
   FailureSummary,
   formatDuration,
   humanize,
@@ -24,7 +29,7 @@ import { useDefinitionMessages } from "./messages"
 import { DAY_MS, DAY_REFRESH_MS, type DefinitionDay, type DefinitionState } from "./run-day"
 
 /** The row a panel is open on, from its list. */
-export interface OpenDefinition {
+interface OpenDefinition {
   readonly id: string
   /** What the list calls it. */
   readonly name: string
@@ -37,6 +42,12 @@ export interface OpenDefinition {
 }
 
 export const OpenDefinitionContext = createContext<OpenDefinition | null>(null)
+
+export function useOpenDefinition(): OpenDefinition {
+  const open = useContext(OpenDefinitionContext)
+  if (!open) throw new Error("[SixbApp] A DefinitionPanel belongs in a DefinitionList.")
+  return open
+}
 
 interface PanelRun {
   readonly id: string
@@ -51,7 +62,7 @@ interface RunsPage {
   readonly runs: readonly PanelRun[]
 }
 
-export interface DefinitionPanelProps {
+interface DefinitionPanelProps {
   /** Its own page, for what has one. */
   readonly open?: { readonly label: string; readonly href: string }
   /** What starts it. Cancelling takes its place while a run is under way. */
@@ -74,7 +85,7 @@ export const PANEL_RUNS = "8"
 
 /** Live updates refresh the kinds that have them; polling follows a run to its end on the others. */
 export function pollRuns(query: { readonly state: { readonly data?: RunsPage } }): number {
-  return query.state.data?.runs.some(isActive) ? 5000 : DAY_REFRESH_MS
+  return query.state.data?.runs.some(({ status }) => isCancellable(status)) ? 5000 : DAY_REFRESH_MS
 }
 
 /** One definition beside its list: what is wrong, when it runs, and how its latest runs went. */
@@ -96,7 +107,7 @@ export function DefinitionPanel({
   const lastSuccess = state.failing
     ? latest.find((run) => run.status === "succeeded")?.finishedAt
     : undefined
-  const underWay = cancels ? latest.filter(isActive) : []
+  const underWay = cancels ? latest.filter(({ status }) => isCancellable(status)) : []
   // Several are each cancelled on their own row.
   const onlyRun = underWay.length === 1 ? underWay[0] : undefined
   const logged = latest.find((run) => run.startedAt)
@@ -107,12 +118,7 @@ export function DefinitionPanel({
         <h2 className="pr-10 text-lg leading-7 font-semibold tracking-[-0.015em] break-words">
           {humanize(name)}
         </h2>
-        <div className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={id}>
-            {id}
-          </span>
-          <CopyButton value={id} compact />
-        </div>
+        <ConsolePanelId id={id} />
         <div className="mt-3 flex flex-wrap gap-2 max-md:*:flex-1 max-md:[&_[data-slot=button]]:h-10 max-md:[&_[data-slot=button]]:w-full">
           {cancels && onlyRun ? (
             <CancelRunButton kind={cancels} runId={onlyRun.id} name={id} />
@@ -136,9 +142,11 @@ export function DefinitionPanel({
         />
       ) : null}
 
-      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.8125rem] leading-5 empty:hidden">
+      <ConsolePanelFacts>
         {runs && active ? (
-          <PanelFact label={active.status === "running" ? messages.running : messages.waiting}>
+          <ConsolePanelFact
+            label={active.status === "running" ? messages.running : messages.waiting}
+          >
             <span
               className={cn(
                 active.status === "running" && "text-blue-600 dark:text-blue-400",
@@ -147,22 +155,22 @@ export function DefinitionPanel({
             >
               <Elapsed since={active.since} behindMs={behindMs} />
             </span>
-          </PanelFact>
+          </ConsolePanelFact>
         ) : null}
         {runs && day?.usualMs !== undefined ? (
-          <PanelFact label={messages.usualLabel}>{formatSpan(day.usualMs)}</PanelFact>
+          <ConsolePanelFact label={messages.usualLabel}>{formatSpan(day.usualMs)}</ConsolePanelFact>
         ) : null}
         {lastSuccess ? (
-          <PanelFact label={messages.lastSuccess}>
+          <ConsolePanelFact label={messages.lastSuccess}>
             {clockTime(new Date(lastSuccess), now, locale)}
-          </PanelFact>
+          </ConsolePanelFact>
         ) : null}
         {facts.map(({ label, value }) => (
-          <PanelFact key={label} label={label}>
+          <ConsolePanelFact key={label} label={label}>
             {value}
-          </PanelFact>
+          </ConsolePanelFact>
         ))}
-      </dl>
+      </ConsolePanelFacts>
 
       {children}
 
@@ -187,15 +195,6 @@ export function DefinitionPanel({
 
       {logs && logged ? <LatestLogs key={logged.id} kind={logs} runId={logged.id} /> : null}
     </ConsolePanel>
-  )
-}
-
-function PanelFact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </>
   )
 }
 
@@ -312,7 +311,9 @@ function LatestRuns({
                 <div className={rowClass}>{row}</div>
               )}
               {cancel ? (
-                <span className="w-8 shrink-0">{isActive(run) ? cancel(run.id) : null}</span>
+                <span className="w-8 shrink-0">
+                  {isCancellable(run.status) ? cancel(run.id) : null}
+                </span>
               ) : null}
             </li>
           )
@@ -348,14 +349,4 @@ function dotClass(status: string): string {
 
 function beganAt(run: PanelRun): Date {
   return new Date(run.startedAt ?? run.queuedAt ?? 0)
-}
-
-function isActive({ status }: Pick<PanelRun, "status">): boolean {
-  return isCancellable(status)
-}
-
-function useOpenDefinition(): OpenDefinition {
-  const open = useContext(OpenDefinitionContext)
-  if (!open) throw new Error("[SixbApp] A DefinitionPanel belongs in a DefinitionList.")
-  return open
 }

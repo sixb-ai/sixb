@@ -11,7 +11,7 @@ import type {
 
 type Sync = ListSyncsResponse[number]
 type Pipeline = ListPipelinesResponse[number]
-type Projection =
+export type Projection =
   | ListProjectionsResponse["objectProjections"][number]
   | ListProjectionsResponse["linkProjections"][number]
   | ListProjectionsResponse["telemetryProjections"][number]

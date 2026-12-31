@@ -9,6 +9,7 @@ import { Link } from "react-router-dom"
 import { ConsolePanelSection } from "../../../shell/console-panel"
 import { logLineHref } from "../../routes"
 import { PageSection, Panel, PanelEmpty, useSectionUiMessages } from "../../section-ui"
+import { secondsTime } from "../definitions/clock"
 import { useOpenPanel, useRowKeys } from "../definitions/open-panel"
 import { runLogs } from "./builders"
 import { LinePanel, MissingLinePanel, useOpenLine } from "./line-panel"
@@ -71,6 +72,7 @@ export function RunLogs({
       </Panel>
       {open.line ? (
         <LinePanel
+          key={lineId(open.line)}
           line={open.line}
           runPart={open.runPart}
           name={nameRun(open.line.context.run)}
@@ -110,11 +112,7 @@ export function LatestLogs({ kind, runId }: { readonly kind: LogKind; readonly r
               className="flex gap-2.5 rounded-md px-2 py-px outline-none hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring max-md:py-1"
             >
               <time dateTime={line.at} className="shrink-0 text-muted-foreground tabular-nums">
-                {new Date(line.at).toLocaleTimeString(locale, {
-                  hour: "numeric",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })}
+                {secondsTime(line.at, locale)}
               </time>
               <span
                 className={cn(

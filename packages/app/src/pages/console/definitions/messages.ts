@@ -1,7 +1,26 @@
 import { defineMessages, type MessageTree, plural, type Translation } from "@sixb/ui/lib/i18n"
 
-/** Source catalog of the lists of definitions, and of the day they share. */
+/** Source catalog of the lists of definitions, and of the words the Console's pages share. */
 export const en = {
+  kinds: {
+    connector: "Connector",
+    sync: "Sync",
+    pipeline: "Pipeline",
+    projection: "Projection",
+    workflow: "Workflow",
+    action: "Action",
+    agent: "Agent",
+    webhook: "Webhook",
+  },
+  lists: {
+    sync: "Syncs",
+    pipeline: "Pipelines",
+    projection: "Projections",
+    workflow: "Workflows",
+    action: "Actions",
+    agent: "Agent runs",
+    webhook: "Webhooks",
+  },
   find: "Find",
   findIn: (list: string) => `Find in ${list}`,
   show: "Show",
@@ -60,6 +79,25 @@ export const en = {
 } satisfies MessageTree
 
 export const fr: Translation<typeof en> = {
+  kinds: {
+    connector: "Connecteur",
+    sync: "Synchro",
+    pipeline: "Pipeline",
+    projection: "Projection",
+    workflow: "Workflow",
+    action: "Action",
+    agent: "Agent",
+    webhook: "Webhook",
+  },
+  lists: {
+    sync: "Synchronisations",
+    pipeline: "Pipelines",
+    projection: "Projections",
+    workflow: "Workflows",
+    action: "Actions",
+    agent: "Exécutions de l’agent",
+    webhook: "Webhooks",
+  },
   find: "Rechercher",
   findIn: (list: string) => `Rechercher dans ${list}`,
   show: "Afficher",

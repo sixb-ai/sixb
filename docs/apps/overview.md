@@ -99,8 +99,8 @@ module scope. Set the page title and app icons through [Customization](customiza
 `AppShell` frames every page with a sidebar: the app's name, **Search**, your navigation, and a
 menu for the signed-in user with the [Console](#console), [Settings](#settings), theme switching,
 and sign-out. Opening Settings swaps the sidebar for its pages, with a link back; the Console has a
-page of its own. When the project has an agent, it waits docked beside every page but Home and its
-own pages. Sixb includes its styles, so it needs no stylesheet of yours.
+page of its own. When the project has an agent, it waits docked beside every page but Home, the
+Console and its own pages. Sixb includes its styles, so it needs no stylesheet of yours.
 
 File: `app/layout.tsx`
 
@@ -135,7 +135,7 @@ export default function RootLayout({ children }: PropsWithChildren) {
 | `header` | `<SearchCommand />` | Content below the brand; pass `null` to remove search |
 | `footer` | none | Content above the user menu |
 | `userMenu` | `<UserMenu />` | Pass `null` to remove it |
-| `agent` | `<AgentDock />` | Beside every page; pass `null` to remove the docked agent |
+| `agent` | `<AgentDock />` | Beside the app's pages; pass `null` to remove the docked agent |
 | `variant`, `collapsible`, `side`, `defaultOpen` | `"inset"`, `"icon"`, `"left"`, `true` | Passed to the `@sixb/ui` sidebar |
 
 The sidebar collapses to icons with ⌘B or the toggle at its foot, so give each nav item an `icon`.

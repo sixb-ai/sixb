@@ -8,8 +8,8 @@ import {
 import type { SixbLogLine } from "@sixb/client/logs"
 import { useQuery } from "@tanstack/react-query"
 import { useCallback, useMemo } from "react"
+import { useDefinitionMessages } from "../definitions/messages"
 import { rowAlone } from "../definitions/tree"
-import { useLogMessages } from "./messages"
 
 type LoggedRun = SixbLogLine["context"]["run"]
 
@@ -24,7 +24,7 @@ export interface RunName {
  * may not list, or a deploy removed, goes by its id.
  */
 export function useRunNames(): (run: LoggedRun) => RunName {
-  const { kinds } = useLogMessages()
+  const { kinds } = useDefinitionMessages()
   const quiet = { retry: false, staleTime: 60_000 }
   const { data: syncs } = useQuery({ ...listSyncsOptions(), ...quiet })
   const { data: pipelines } = useQuery({ ...listPipelinesOptions(), ...quiet })

@@ -3,6 +3,7 @@ import { ChevronLeft, X } from "lucide-react"
 import { createContext, type ReactNode, useContext, useEffect, useRef } from "react"
 import { createPortal } from "react-dom"
 import { useAppMessages } from "../locale"
+import { CopyButton } from "../pages/section-ui"
 import { appScroller } from "./phone/routes"
 
 /** Where the Console's frame puts a page's panel: beside the page's own scroller. */
@@ -10,7 +11,8 @@ export const ConsolePanelSlot = createContext<HTMLElement | null>(null)
 
 /**
  * What a page of the Console shows about one of its rows: beside the page, over it where that
- * would leave the page too little room, and a screen of its own on a phone. Escape closes it.
+ * would leave the page too little room, and a screen of its own on a phone. Escape closes it. Give
+ * each row's panel a key of its own, so another row's opens at its top.
  */
 export function ConsolePanel({
   label,
@@ -44,13 +46,11 @@ export function ConsolePanel({
     }
   }, [isMobile])
 
-  // Another row's panel starts at its top, with the focus: what it holds is next after the row, not
-  // after all the others. The page gives the focus back to the row (`useRowKeys`).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the label is the row.
+  // It opens with the focus: what it holds is next after its row, not after all the others. The page
+  // gives the focus back to the row (`useRowKeys`).
   useEffect(() => {
-    ref.current?.scrollTo?.({ top: 0 })
     if (!isDialogOpen()) ref.current?.focus({ preventScroll: true })
-  }, [label])
+  }, [])
 
   const panel = (
     <aside
@@ -88,6 +88,42 @@ export function ConsolePanel({
     </aside>
   )
   return slot ? createPortal(panel, slot) : panel
+}
+
+/** The id of what a panel is about, under its title. */
+export function ConsolePanelId({ id }: { readonly id: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={id}>
+        {id}
+      </span>
+      <CopyButton value={id} compact />
+    </div>
+  )
+}
+
+/** A panel's `ConsolePanelFact`s, in two columns. */
+export function ConsolePanelFacts({ children }: { readonly children: ReactNode }) {
+  return (
+    <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.8125rem] leading-5 empty:hidden">
+      {children}
+    </dl>
+  )
+}
+
+export function ConsolePanelFact({
+  label,
+  children,
+}: {
+  readonly label: string
+  readonly children: ReactNode
+}) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </>
+  )
 }
 
 /** One part of a panel, under a quiet heading. */

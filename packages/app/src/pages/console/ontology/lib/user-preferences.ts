@@ -1,6 +1,5 @@
 const viewStyleKey = "sixb:asset-view-style"
 const objectSortKey = "sixb:object-sort"
-const collectionViewStylePrefix = "sixb:collection-view-style:"
 
 export type ObjectSortPreference = "primaryId" | "updatedAt"
 
@@ -37,16 +36,4 @@ export function getObjectSortPreference(): ObjectSortPreference {
 
 export function setObjectSortPreference(sort: ObjectSortPreference) {
   writeViewStyle(objectSortKey, sort)
-}
-
-export function getCollectionViewStyle<T extends string>(
-  collection: string,
-  allowed: readonly T[],
-  fallback: T
-): T {
-  return readViewStyle(`${collectionViewStylePrefix}${collection}`, allowed, fallback)
-}
-
-export function setCollectionViewStyle(collection: string, style: string) {
-  writeViewStyle(`${collectionViewStylePrefix}${collection}`, style)
 }

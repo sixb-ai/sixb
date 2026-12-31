@@ -55,12 +55,7 @@ export function DatasetsStorage({ views }: { readonly views: ReactNode }) {
         <StorageTable datasets={null} />
       ) : !health ? (
         <Panel>
-          <PanelEmpty
-            tone="error"
-            icon={HardDrive}
-            title={failure.title}
-            description={failure.description}
-          />
+          <PanelEmpty tone="error" icon={HardDrive} {...failure} />
         </Panel>
       ) : !health.available ? (
         <Panel>
@@ -314,7 +309,7 @@ function DatasetRow({
           </div>
         ) : (
           <div className="flex justify-end">
-            <Pill tone="muted">{messages.storage.notWritten}</Pill>
+            <Pill tone="muted">{messages.datasets.declared}</Pill>
           </div>
         )}
       </td>

@@ -5,7 +5,7 @@ import {
   dayTicks,
   type DefinitionDay,
   definitionState,
-  mergeDays,
+  mergedRunDay,
   mergeMarks,
   type RunMark,
 } from "../src/pages/console/definitions/run-day"
@@ -105,10 +105,20 @@ test("a dataset's day is that of all that writes it", () => {
     latest: { status: "failed", startedAt: at("10:00") },
   })
 
-  expect(mergeDays("orders", [undefined, nightly])).toEqual({ ...nightly, definitionId: "orders" })
-  expect(mergeDays("orders", [undefined])).toBeUndefined()
+  const source = { byId: new Map(), behindMs: 5, pending: false, failed: false }
+  const datasets = mergedRunDay(
+    [source, { ...source, failed: true }],
+    [
+      { id: "orders", days: [undefined, nightly] },
+      { id: "unwritten", days: [undefined] },
+      { id: "invoices", days: [nightly, hourly] },
+    ]
+  )
+  expect(datasets).toMatchObject({ behindMs: 5, pending: false, failed: true })
+  expect(datasets.byId.get("orders")).toEqual({ ...nightly, definitionId: "orders" })
+  expect(datasets.byId.has("unwritten")).toBe(false)
 
-  const both = mergeDays("orders", [nightly, hourly])
+  const both = datasets.byId.get("invoices")
   expect(both).toMatchObject({
     total: 3,
     failed: 1,

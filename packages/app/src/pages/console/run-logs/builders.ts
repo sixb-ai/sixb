@@ -26,6 +26,9 @@ export function isLogKind(value: string | null): value is LogKind {
   return logKinds.some((kind) => kind === value)
 }
 
+/** The longest search the server takes. */
+export const LONGEST_SEARCH = 200
+
 export function logsOf(kind: LogKind | undefined): LogsBuilder {
   return kind ? builders[kind]() : logs.all()
 }

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
 import { formatDuration } from "../../section-ui"
 
-/** The time, read again as often as asked. */
-export function useNow(everyMs: number): number {
+/** The time, read again as often as asked: often enough for minutes, unless said. */
+export function useNow(everyMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), everyMs)
@@ -32,6 +32,15 @@ export function age(ms: number, locale: string): string {
         ? [Math.floor(minutes / 60), "hour"]
         : [Math.floor(minutes / (60 * 24)), "day"]
   return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(value)
+}
+
+/** A time of day to the second. */
+export function secondsTime(at: string, locale: string): string {
+  return new Date(at).toLocaleTimeString(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  })
 }
 
 /** A time of the last 24 hours as the clock says it, and an earlier one with its date. */

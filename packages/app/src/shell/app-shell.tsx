@@ -69,7 +69,7 @@ export interface AppShellProps {
   readonly footer?: ReactNode
   /** Replaces the user menu; `null` removes it. */
   readonly userMenu?: ReactNode
-  /** Beside every page; the project's agent, docked, by default. `null` removes it. */
+  /** Beside every page of the app; the project's agent, docked, by default. `null` removes it. */
   readonly agent?: ReactNode
   readonly variant?: "sidebar" | "floating" | "inset"
   readonly collapsible?: "offcanvas" | "icon" | "none"

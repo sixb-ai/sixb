@@ -10,6 +10,9 @@ import {
   fr as actionButtonFr,
 } from "../src/pages/console/ontology/components/action-button"
 import { en as lineageEn, fr as lineageFr } from "../src/pages/console/ontology/lineage/messages"
+import { en as overviewEn, fr as overviewFr } from "../src/pages/console/overview/messages"
+import { en as logsEn, fr as logsFr } from "../src/pages/console/run-logs/messages"
+import { en as schedulesEn, fr as schedulesFr } from "../src/pages/console/schedules/messages"
 import { en as foldersEn, fr as foldersFr } from "../src/pages/folders"
 import { en as sectionUiEn, fr as sectionUiFr } from "../src/pages/section-ui"
 import { en as activityEn, fr as activityFr } from "../src/pages/settings/activity/messages"
@@ -30,6 +33,9 @@ test("translates every generated screen into French", () => {
   expect(untranslatedMessages(lineageEn, lineageFr)).toEqual([])
   expect(untranslatedMessages(foldersEn, foldersFr)).toEqual([])
   expect(untranslatedMessages(definitionsEn, definitionsFr)).toEqual([])
+  expect(untranslatedMessages(overviewEn, overviewFr)).toEqual([])
+  expect(untranslatedMessages(logsEn, logsFr)).toEqual([])
+  expect(untranslatedMessages(schedulesEn, schedulesFr)).toEqual([])
 })
 
 test("screens drawn before React follow the browser's languages", () => {

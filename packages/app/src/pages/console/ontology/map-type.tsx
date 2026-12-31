@@ -64,7 +64,6 @@ export function MapTypeView({
             className="relative mx-auto flex max-w-[60rem] flex-col gap-6 px-4 pt-1 pb-8 @min-[44rem]:grid @min-[44rem]:grid-cols-[minmax(0,16.25rem)_11.5rem_minmax(0,16.25rem)] @min-[44rem]:items-start @min-[44rem]:justify-between @min-[44rem]:gap-x-10 @min-[44rem]:px-7 @min-[44rem]:py-6 @min-[66rem]:min-h-full"
           >
             <svg
-              key={type.id}
               aria-hidden
               className="pointer-events-none absolute inset-0 hidden size-full animate-in overflow-visible fade-in duration-150 motion-reduce:animate-none @min-[44rem]:block"
             >

@@ -194,7 +194,6 @@ export const en = {
       snapshots: "Snapshots",
       size: "Size",
     },
-    notWritten: "Not written yet",
     files: (count: number, formatted: string) =>
       plural("en", count, { one: `${formatted} file`, other: `${formatted} files` }),
     smallFiles: (_count: number, formatted: string) => `${formatted} small`,
@@ -488,7 +487,6 @@ export const fr: Translation<DataMessages> = {
       snapshots: "Instantanés",
       size: "Taille",
     },
-    notWritten: "Pas encore écrit",
     files: (count: number, formatted: string) =>
       plural("fr", count, { one: `${formatted} fichier`, other: `${formatted} fichiers` }),
     smallFiles: (count: number, formatted: string) =>

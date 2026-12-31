@@ -65,10 +65,12 @@ export interface DefinitionItem {
   /** The figure a narrow page has room for, when the second needs its column's name. */
   readonly brief?: ReactNode
   /** What stands in for the figures of one that has never run. */
-  readonly never: string
+  readonly never?: string
+  /** Its `DefinitionPanel`, for when its row is open. */
+  readonly panel: ReactNode
 }
 
-export interface DefinitionListProps {
+interface DefinitionListProps {
   /** The page's id in the Console. */
   readonly page: string
   /** What an id of this kind may start with, such as `sync`. */
@@ -91,8 +93,6 @@ export interface DefinitionListProps {
   readonly views?: ReactNode
   /** Where every run of this kind is listed. */
   readonly runsHref?: string
-  /** A definition's `DefinitionPanel`, for the row that is open. */
-  readonly panel: (id: string) => ReactNode
   /** What the page shows under the list, whether or not the list has anything. */
   readonly children?: ReactNode
 }
@@ -103,8 +103,6 @@ interface Entry extends DefinitionItem {
   readonly day: DefinitionDay | undefined
   readonly state: DefinitionState
 }
-
-const NOW_EVERY_MS = 30_000
 
 export function DefinitionList({
   page,
@@ -117,14 +115,13 @@ export function DefinitionList({
   empty,
   views,
   runsHref,
-  panel,
   children,
 }: DefinitionListProps) {
   const messages = useDefinitionMessages()
   const failure = useLoadFailure(error)
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState("")
-  const now = useNow(NOW_EVERY_MS) + day.behindMs
+  const now = useNow() + day.behindMs
   const requested = params.get("show")
   const show: Show =
     views === undefined && (requested === "running" || requested === "failing") ? requested : "all"
@@ -242,9 +239,10 @@ export function DefinitionList({
       </div>
       {opened ? (
         <OpenDefinitionContext.Provider
+          key={opened.id}
           value={{ ...opened, name: shortName(opened, kind), now, behindMs: day.behindMs, close }}
         >
-          {panel(opened.id)}
+          {opened.panel}
         </OpenDefinitionContext.Provider>
       ) : null}
     </SectionPage>
@@ -277,6 +275,14 @@ function useTree(): TreeContext {
 
 /** The folders someone opened or closed, by page and path, until they reload the app. */
 const foldedFolders = new Map<string, boolean>()
+
+/** Opens a folder and those it is in. */
+function unfold(page: string, folder: string) {
+  const folders = folder.split("/")
+  folders.forEach((_, depth) => {
+    foldedFolders.set(`${page}:${folders.slice(0, depth + 1).join("/")}`, false)
+  })
+}
 
 /** Under these widths a name goes over its day, and a row has one figure. */
 const NARROW_WIDTH = 480
@@ -316,10 +322,7 @@ function Tree({
   // An address that names a folder opens the list at it, as the way back from a definition does.
   useLayoutEffect(() => {
     if (!requested) return
-    const folders = requested.split("/")
-    folders.forEach((_, depth) => {
-      foldedFolders.set(`${page}:${folders.slice(0, depth + 1).join("/")}`, false)
-    })
+    unfold(page, requested)
     setFolds((count) => count + 1)
     // The deepest one with a row: a folder of one has none, nor has an inner one on a narrow page.
     const rows = ref.current?.querySelectorAll<HTMLElement>("[data-folder]") ?? []
@@ -340,10 +343,7 @@ function Tree({
       return row != null
     }
     if (show() || !openFolder) return
-    const folders = openFolder.split("/")
-    folders.forEach((_, depth) => {
-      foldedFolders.set(`${page}:${folders.slice(0, depth + 1).join("/")}`, false)
-    })
+    unfold(page, openFolder)
     setFolds((count) => count + 1)
     const frame = requestAnimationFrame(show)
     return () => cancelAnimationFrame(frame)
@@ -749,7 +749,13 @@ function StateDot({ state }: { readonly state: DefinitionState }) {
   return settled ? (
     <>
       {dot}
-      <span className="sr-only">{state.failing ? messages.failing : messages.running}</span>
+      <span className="sr-only">
+        {state.failing
+          ? messages.failing
+          : state.active?.status === "running"
+            ? messages.running
+            : messages.waiting}
+      </span>
     </>
   ) : (
     dot

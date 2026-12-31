@@ -5,9 +5,15 @@ import { Button } from "@sixb/ui/components"
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Fragment, type ReactNode, useMemo } from "react"
+import { type ReactNode, useMemo } from "react"
 import { Link } from "react-router-dom"
-import { ConsolePanel, ConsolePanelSection } from "../../../shell/console-panel"
+import {
+  ConsolePanel,
+  ConsolePanelFact,
+  ConsolePanelFacts,
+  ConsolePanelId,
+  ConsolePanelSection,
+} from "../../../shell/console-panel"
 import {
   actionRunHref,
   connectorHref,
@@ -17,11 +23,11 @@ import {
   workflowRunHref,
 } from "../../routes"
 import { CopyButton, useFormat, useNumbers, useRunStatusLabels } from "../../section-ui"
-import { clockTime, useNow } from "../definitions/clock"
+import { clockTime, secondsTime, useNow } from "../definitions/clock"
 import { useDefinitionMessages } from "../definitions/messages"
 import type { OpenPanel } from "../definitions/open-panel"
 import { DAY_MS, DAY_REFRESH_MS, dayPosition } from "../definitions/run-day"
-import { isLogKind, logsOf, runLogs } from "./builders"
+import { isLogKind, logsOf, LONGEST_SEARCH, runLogs } from "./builders"
 import { levelTextClass, LineTime, RunLabel } from "./line-row"
 import { isRunFailure, lineError, lineFields, lineId, parseLineId, valueText } from "./lines"
 import { linesAround, type LogPart } from "./log-window"
@@ -31,12 +37,9 @@ import type { RunName } from "./names"
 /** How many of the last lines of its run a panel reads, and how many it shows around the open one. */
 const RUN_LINES = 1000
 const RUN_LINES_SHOWN = 60
-/** The longest search the server takes. */
-const LONGEST_SEARCH = 200
 const ACTIVE_EVERY_MS = 10_000
-const NOW_EVERY_MS = 30_000
 
-export interface OpenLine {
+interface OpenLine {
   readonly line: SixbLogLine | undefined
   /** What its run wrote around it, oldest first. */
   readonly runPart: LogPart
@@ -117,19 +120,14 @@ export function LinePanel({
   const messages = useLogMessages()
   const locale = useLocale()
   const format = useFormat()
-  useNow(NOW_EVERY_MS)
+  useNow()
   const { run, stepId, phase, attempt } = line.context
   const { cursor: _cursor, ...record } = line
   const fields = Object.entries(lineFields(line))
   const error = lineError(line)
   const source = useSourceLink(run)
-  const time = new Date(line.at).toLocaleTimeString(locale, {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-  })
   const facts: readonly (readonly [string, string | number | undefined])[] = [
-    [messages.time, `${time}, ${format.relative(line.at)}`],
+    [messages.time, `${secondsTime(line.at, locale)}, ${format.relative(line.at)}`],
     [messages.level, messages.levels[line.level]],
     [messages.step, stepId],
     [messages.phase, phase],
@@ -142,12 +140,7 @@ export function LinePanel({
         <h2 className="pr-10 text-lg leading-7 tracking-[-0.015em] break-words">
           <RunLabel name={name} />
         </h2>
-        <div className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={run.id}>
-            {run.id}
-          </span>
-          <CopyButton value={run.id} compact />
-        </div>
+        <ConsolePanelId id={run.id} />
         <div className="mt-3 flex flex-wrap gap-2 max-md:*:h-10 max-md:*:flex-1">
           {source && !onRunPage ? (
             <Button asChild variant="outline" size="sm">
@@ -164,16 +157,15 @@ export function LinePanel({
 
       <div className="flex flex-col gap-5">
         <Message line={line} name={error?.name} code={error?.code} said={error?.message} />
-        <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.8125rem] leading-5">
+        <ConsolePanelFacts>
           {facts.map(([label, value]) =>
             value === undefined ? null : (
-              <Fragment key={label}>
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="min-w-0 break-words">{value}</dd>
-              </Fragment>
+              <ConsolePanelFact key={label} label={label}>
+                {value}
+              </ConsolePanelFact>
             )
           )}
-        </dl>
+        </ConsolePanelFacts>
       </div>
 
       {fields.length > 0 ? (
@@ -408,7 +400,7 @@ function RunLines({
         <p className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-2.5 py-1 text-[0.8125rem] leading-5 text-muted-foreground">
           <span className="col-start-2">
             {failed
-              ? messages.failed
+              ? statusLabels.failed
               : status === "running"
                 ? messages.stillRunning
                 : status && statusLabels[status]}

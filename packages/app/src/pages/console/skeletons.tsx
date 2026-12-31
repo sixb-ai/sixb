@@ -3,7 +3,6 @@
  * line of text is a `SkeletonText` inside an element with the real text's size; these are the
  * marks and controls of a fixed size.
  */
-import { Card } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { ChevronRight } from "lucide-react"
 import { SkeletonText, Stats } from "../section-ui"
@@ -67,33 +66,5 @@ export function CountSkeleton() {
     <span>
       <SkeletonText className="w-16" />
     </span>
-  )
-}
-
-/**
- * A card of a catalog while it loads, shaped like `WorkflowCard` and `ActionCard`: a mark, a name
- * and a line of counts, then a footer with the latest run and its status.
- */
-export function CardSkeleton() {
-  return (
-    <Card aria-hidden className="gap-0 overflow-hidden p-0">
-      <div className="flex min-w-0 items-center gap-3 p-4">
-        <SkeletonBlock className="size-9 rounded-lg" />
-        <div className="min-w-0 flex-1">
-          <div className="text-sm">
-            <SkeletonText className="h-3 w-36" />
-          </div>
-          <p className="mt-1 text-sm">
-            <SkeletonText className="w-56 bg-muted/70" />
-          </p>
-        </div>
-      </div>
-      <div className="flex min-h-14 items-center justify-between gap-3 border-t border-border px-4 py-3">
-        <p className="text-sm">
-          <SkeletonText className="w-40 bg-muted/70" />
-        </p>
-        <PillSkeleton />
-      </div>
-    </Card>
   )
 }

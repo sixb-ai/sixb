@@ -27,7 +27,7 @@ import {
 import { lazy, type ReactNode, Suspense, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { pipelineHref } from "../../routes"
+import { datasetHref, pipelineHref } from "../../routes"
 import { DetailFallback, notify, SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import {
   apiErrorMessage,
@@ -67,11 +67,12 @@ export function ConsolePipelinesPage() {
   const day = useRunDay("pipeline")
   const figures = useRunFigures(day)
   const { data, error } = useQuery({ ...listPipelinesOptions(), retry: false })
-  const items = data?.map(({ id, folder, graph, latestRun }): DefinitionItem => ({
-    id,
-    folder,
-    keywords: graph.nodes.flatMap(({ step }) => [step.id, step.output.id]),
-    ...figures.of(id, latestRun),
+  const items = data?.map((pipeline): DefinitionItem => ({
+    id: pipeline.id,
+    folder: pipeline.folder,
+    keywords: pipeline.graph.nodes.flatMap(({ step }) => [step.id, step.output.id]),
+    ...figures.of(pipeline.id, pipeline.latestRun),
+    panel: <PipelinePanel pipeline={pipeline} />,
   }))
 
   return (
@@ -88,32 +89,25 @@ export function ConsolePipelinesPage() {
         title: messages.pipelines.emptyTitle,
         description: messages.pipelines.emptyDescription,
       }}
-      panel={(id) => <PipelinePanel pipeline={data?.find((pipeline) => pipeline.id === id)} />}
     />
   )
 }
 
 /** A pipeline beside a list. */
-export function PipelinePanel({
-  pipeline,
-}: {
-  readonly pipeline: ListPipelinesResponse[number] | undefined
-}) {
+export function PipelinePanel({ pipeline }: { readonly pipeline: ListPipelinesResponse[number] }) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
-  const pipelineId = pipeline?.id ?? ""
+  const pipelineId = pipeline.id
   const runs = useQuery({
     ...listPipelineRunsOptions({ query: { pipelineId, limit: PANEL_RUNS, order: "desc" } }),
-    enabled: pipeline !== undefined,
     retry: false,
     refetchInterval: pollRuns,
   })
-  if (!pipeline) return null
 
   return (
     <DefinitionPanel
       open={{ label: open.pipeline, href: pipelineHref(pipelineId) }}
-      action={<RunPipelineButton key={pipelineId} pipeline={pipeline} variant="outline" />}
+      action={<RunPipelineButton pipeline={pipeline} variant="outline" />}
       facts={[
         ...scheduleFacts(pipeline.triggers, messages),
         {
@@ -138,7 +132,7 @@ export function RunPipelineButton({
   onStarted,
 }: {
   readonly pipeline: Pick<ListPipelinesResponse[number], "id" | "latestRun">
-  readonly variant?: "default" | "outline"
+  readonly variant?: "outline"
   readonly onStarted?: (runId: string) => void
 }) {
   const messages = useDataMessages().pipelines
@@ -753,7 +747,7 @@ function DatasetPreview({
           </p>
         </div>
         <Button type="button" variant="ghost" size="sm" asChild>
-          <Link to={`/console/datasets/${encodeURIComponent(datasetId)}`}>
+          <Link to={datasetHref(datasetId)}>
             {messages.pipelines.openDataset}
             <ArrowUpRight />
           </Link>
