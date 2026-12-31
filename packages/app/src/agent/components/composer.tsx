@@ -231,6 +231,10 @@ interface UnlandedAttachment {
 }
 
 const MAX_HEIGHT_PX = 200
+/** The least room the text keeps beside the controls: with less, it takes a row of its own. */
+const MIN_TEXT_ROOM_PX = 160
+/** What send takes from the row: its `size-10` and the row's `gap-0.5`. */
+const SEND_ROOM_PX = 42
 /** How long typing pauses before `@` searches: a search per word, not per key. */
 const MENTION_SEARCH_DEBOUNCE_MS = 120
 const MENTION_RESULT_LIMIT = 20
@@ -704,7 +708,7 @@ export const Composer = memo(function Composer({
           ? agentMessages.approvals.composerPlaceholder
           : (placeholder ?? messages.placeholder)
 
-  // Text that no longer fits in one row beside the controls takes a row of its own, with the
+  // Text that no longer fits comfortably beside the controls takes a row of its own, with the
   // controls under it. The text is the draft or the placeholder, whichever is wider.
   const expanded =
     wraps ||
@@ -713,9 +717,10 @@ export const Composer = memo(function Composer({
     contextEntries.length > 0 ||
     (voice.isActive && value.trim().length > 0)
 
-  // Whether the text is wider than the room the controls leave it in their row. That room is the
-  // textarea's while it shares the row, and the spacer's, in its place beside `+`, once the text
-  // has a row of its own.
+  // Whether the controls leave the text too little room in their row: less than its width, or than
+  // the least it reads well in. That room is the textarea's while it shares the row, and the
+  // spacer's, in its place beside `+`, once the text has a row of its own. Send counts before it
+  // shows, so the first letter typed doesn't fold the box.
   const textWraps = (textarea: HTMLTextAreaElement) => {
     // The dictation bar holds the row, and a transcript already gets a row of its own.
     if (voice.isActive) return false
@@ -723,8 +728,9 @@ export const Composer = memo(function Composer({
     // Not laid out, as in a hidden panel: there is nothing to measure yet.
     if (!rootRef.current?.clientWidth) return wraps
 
-    const room = widthOf(expanded ? spacerRef.current : textarea)
-    return widthOf(sizerRef.current) > room
+    const free = widthOf(expanded ? spacerRef.current : textarea)
+    const room = showSend ? free : free - SEND_ROOM_PX
+    return room < Math.max(widthOf(sizerRef.current), MIN_TEXT_ROOM_PX)
   }
 
   // The mentions layer lies exactly under the text: the field's box, padding, font and scroll,
@@ -1323,7 +1329,7 @@ export const Composer = memo(function Composer({
             onRun={runCommand}
           />
           {/*
-            One row while the text fits beside the controls; once it doesn't, the text gets a row
+            One row while the text has room beside the controls; once it doesn't, the text gets a row
             of its own and the controls sit under it. Attachments and context lead, on their own
             row.
           */}

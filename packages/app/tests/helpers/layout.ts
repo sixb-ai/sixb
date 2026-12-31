@@ -115,7 +115,11 @@ export function composerLayout(room: () => number) {
     element.closest(".sixb-composer-surface")?.hasAttribute("data-expanded") ?? false
 
   const longestLine = (sizer: Element) =>
-    Math.max(...[...sizer.children].map((line) => line.textContent?.length ?? 0))
+    Math.max(
+      ...[...sizer.children].flatMap((text) =>
+        (text.textContent ?? "").split("\n").map((line) => line.length)
+      )
+    )
 
   return fakeLayout({
     "[data-composer-sizer]": (sizer) => 16 + 9 * longestLine(sizer),

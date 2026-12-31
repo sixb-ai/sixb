@@ -228,13 +228,19 @@ test("a draft turns stop back into send, which steers the reader's own answer", 
 describe("the composer's layout", () => {
   // Removal proof: drop `value.includes("\n")` from `expanded`; a two-line draft stays in the row.
   test("a draft on more than one line gets a row of its own, above the controls", () => {
-    const view = renderComposer({})
-    const surface = () => view.input().closest(".sixb-composer-surface")
+    const layout = composerLayout(() => 220)
 
-    type(view.input(), "Flag every late order")
-    expect(surface()?.hasAttribute("data-expanded")).toBe(false)
-    type(view.input(), "Flag every late order\nand draft a note")
-    expect(surface()?.hasAttribute("data-expanded")).toBe(true)
+    try {
+      const view = renderComposer({})
+      const surface = () => view.input().closest(".sixb-composer-surface")
+
+      type(view.input(), "Flag every late order")
+      expect(surface()?.hasAttribute("data-expanded")).toBe(false)
+      type(view.input(), "Flag every late order\nand draft a note")
+      expect(surface()?.hasAttribute("data-expanded")).toBe(true)
+    } finally {
+      layout.restore()
+    }
   })
 
   // Removal proof: render `value` alone in `[data-composer-sizer]`, stop reading the spacer's
@@ -242,11 +248,11 @@ describe("the composer's layout", () => {
   // off so the placeholder wraps inside the pill, or a folded box never unfolds once the controls
   // leave room again.
   test("a box too narrow for its placeholder folds to two rows, and unfolds once it fits", () => {
-    let room = 80
+    let room = 180
     const layout = composerLayout(() => room)
 
     try {
-      const view = renderComposer({ placeholder: "Ask anything" })
+      const view = renderComposer({ placeholder: "Ask anything about late orders" })
       const expanded = () =>
         view.input().closest(".sixb-composer-surface")?.hasAttribute("data-expanded")
       expect(expanded()).toBe(true)
@@ -257,7 +263,27 @@ describe("the composer's layout", () => {
 
       // A run ends and its Stop button leaves: only the spacer beside `+` widens.
       type(view.input(), "")
-      room = 180
+      room = 300
+      layout.resize()
+      expect(expanded()).toBe(false)
+    } finally {
+      layout.restore()
+    }
+  })
+
+  // Removal proof: drop `MIN_TEXT_ROOM_PX` from `textWraps`; the placeholder, 124px wide, fits in
+  // 140px and stays squeezed between the controls.
+  test("text that barely fits beside the controls gets a row of its own", () => {
+    let room = 140
+    const layout = composerLayout(() => room)
+
+    try {
+      const view = renderComposer({ placeholder: "Ask anything" })
+      const expanded = () =>
+        view.input().closest(".sixb-composer-surface")?.hasAttribute("data-expanded")
+      expect(expanded()).toBe(true)
+
+      room = 160
       layout.resize()
       expect(expanded()).toBe(false)
     } finally {
