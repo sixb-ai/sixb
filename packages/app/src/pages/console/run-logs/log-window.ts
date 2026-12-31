@@ -127,13 +127,16 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
     const here = place
     try {
       const change = await load()
-      if (here === place && change) update(change)
+      if (here !== place) return
+      // First, since the list may ask for more as soon as it has these.
+      paging = false
+      if (change) update(change)
     } catch (error) {
+      if (here !== place) return
+      paging = false
       // Its place in the logs is past what they keep: nothing older is left.
       const gone = isSixbApiError(error) && error.status >= 400 && error.status < 500
-      if (here === place && gone) update({ hasOlder: false })
-    } finally {
-      if (here === place) paging = false
+      if (gone) update({ hasOlder: false })
     }
   }
 

@@ -7,7 +7,7 @@ import {
   lineId,
   parseLineId,
 } from "../src/pages/console/run-logs/lines"
-import { dayBars } from "../src/pages/console/run-logs/log-day"
+import { logBars } from "../src/pages/console/run-logs/log-day"
 import { createLogWindow, linesAround } from "../src/pages/console/run-logs/log-window"
 
 const START = Date.parse("2026-12-30T12:00:00.000Z")
@@ -124,9 +124,9 @@ test("a day's bars count by quarter hour, and only the level that is shown", () 
       { from: "2026-12-29T12:15:00.000Z", level: "error" as const, lines: 2 },
     ],
   }
-  expect(dayBars(day, undefined)).toHaveLength(96)
-  expect(dayBars(day, undefined)[1]).toEqual({ lines: 7, warn: 0, error: 2 })
-  expect(dayBars(day, "error")[1]).toEqual({ lines: 2, warn: 0, error: 2 })
+  expect(logBars(day, undefined)).toHaveLength(96)
+  expect(logBars(day, undefined)[1]).toEqual({ lines: 7, warn: 0, error: 2 })
+  expect(logBars(day, "error")[1]).toEqual({ lines: 2, warn: 0, error: 2 })
 })
 
 /** Logs of `count` lines, a second apart, whose stream sends what `write` is given. */
@@ -226,6 +226,26 @@ describe("the lines on the page", () => {
     expect(places(store.get().lines)).toEqual(
       Array.from({ length: 802 }, (_, index) => 902 - index)
     )
+  })
+
+  // The list asks for newer lines only as it moves or changes: at the top, a request made while older
+  // lines load is its last. Removal proof: clear `paging` after the lines are told of, not before.
+  test("go on to the newer ones after older ones came first", async () => {
+    const { builder, followedAfter } = logsOf(900)
+    const store = createLogWindow(builder)
+    store.open()
+    await settled()
+    store.goTo(new Date(START + 301_000))
+    await settled()
+
+    store.subscribe(store.loadNewer)
+    store.loadOlder()
+    store.loadNewer()
+    await settled()
+    expect(places(store.get().lines)).toEqual(
+      Array.from({ length: 900 }, (_, index) => 900 - index)
+    )
+    expect(followedAfter()).toEqual(["l1.900"])
   })
 
   // Removal proof: drop the check that the place is still the one asked for.
