@@ -108,6 +108,7 @@ describe("configSetsUsers", () => {
     ["a comment", "createSixb({ id }) // users: later", false],
     ["another name", "createSixb({ auth: oidc({ bootstrapUsers: [] }) })", false],
     ["a sentence", 'createSixb({ id: "Invite users, then wait" })', false],
+    ["an import", 'import { users } from "./members"\ncreateSixb({ id: users.id })', false],
     ["an import path", 'import { id } from "./users"\ncreateSixb({ id })', false],
   ])("reads %s", async (_, source, sets) => {
     const root = await project({ "sixb.config.ts": source })
