@@ -84,7 +84,7 @@ function ConsoleSidebar() {
   const label = useAppMessages().sections.console.label
   const pages = useConsolePages()
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opening a page closes the drawer.
+  // Opening a page closes the drawer.
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile])
 
   return (

@@ -340,7 +340,7 @@ function useSideWires(
 ): Wires {
   const [wires, setWires] = useState(noWires)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: other links are other rows.
+  // Other links are other rows.
   useLayoutEffect(() => {
     const content = ref.current
     if (!content) return

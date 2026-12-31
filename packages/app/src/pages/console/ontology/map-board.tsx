@@ -413,7 +413,7 @@ function useWires(
 ): Wires {
   const [wires, setWires] = useState(noWires)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new columns move the rows.
+  // New columns move the rows.
   useLayoutEffect(() => {
     const content = ref.current
     setWires(content && active !== null ? measureWires(content, active, near) : noWires)

@@ -251,9 +251,9 @@ function useCountAgain(
   { lines, connection }: LogWindow
 ) {
   const newest = connection === "live" ? lines[0]?.cursor : undefined
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new line is what counts again.
   useEffect(() => {
     if (newest && dataUpdatedAt > 0 && Date.now() - dataUpdatedAt > COUNT_AGAIN_MS) refetch()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new line is what counts again.
   }, [newest])
 }
 
