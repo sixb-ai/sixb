@@ -43,7 +43,7 @@ import { ArtifactRequestError } from "./errors"
 import { artifactUpdatedEvents } from "./events"
 import { type DocumentQueryResult, documentData } from "./frames/document-data"
 import { type ArtifactHolding, readableHoldings } from "./holders"
-import type { ArtifactKind } from "./kinds"
+import { type ArtifactKind, keepsDocument } from "./kinds"
 import { ARTIFACT_HOLDERS_LIMIT, ARTIFACT_LIMITS, ARTIFACT_STATE_LIMITS } from "./limits"
 import {
   type ArtifactLink,
@@ -53,7 +53,7 @@ import {
   revokeArtifactLink,
   revokeArtifactLinks,
 } from "./links"
-import { firstArtifactDocument, keepsDocument } from "./live/state"
+import { firstArtifactDocument } from "./live/state"
 import {
   isMediaFile,
   refreshArtifactMedia,

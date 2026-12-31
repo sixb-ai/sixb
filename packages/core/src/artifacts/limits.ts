@@ -110,6 +110,9 @@ export const ARTIFACT_RESTORE_POINTS = 50
 /** How long an artifact goes unwritten before the next edit starts another stretch of them. */
 export const ARTIFACT_EDITS_PAUSE_MS = 30 * 60 * 1000
 
+/** How long a stretch of edits lasts at most: past it, the next edit starts another. */
+export const ARTIFACT_EDITS_STRETCH_MS = 60 * 60 * 1000
+
 /** How many of the objects that hold an artifact one read lists. */
 export const ARTIFACT_HOLDERS_LIMIT = 20
 

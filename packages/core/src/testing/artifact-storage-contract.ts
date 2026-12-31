@@ -879,6 +879,45 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
       })
     })
 
+    // Regression proof: drop `ARTIFACT_EDITS_STRETCH_MS` from `restorePointBeforeWrite`, and a day
+    // of edits leaves only its start; return no `lastPointAt` from a provider, and each edit past
+    // the first hour keeps one.
+    test("keeps a restore point for each hour of a long stretch of edits", async () => {
+      await withStorage(async (artifacts) => {
+        await artifacts.create(createInput({ version: versionInput({ origin: undefined }) }))
+        for (let minutes = 20; minutes <= 180; minutes += 20) {
+          await artifacts.publish(publishInput({ origin: undefined, updatedAt: at(minutes) }))
+        }
+
+        const points = await artifacts.listRestorePoints({ projectId, id: "art_report" })
+        expect(points.map((point) => point.createdAt)).toEqual([at(180), at(120), at(60)])
+      })
+    })
+
+    // Regression proof: drop the author from `restorePointBeforeWrite`, and what the first person
+    // saved is lost; drop `keepsDocument`, and two people who type together in a document fill its
+    // history.
+    test("keeps what someone else saved, for a kind saved whole", async () => {
+      await withStorage(async (artifacts) => {
+        const byTwo = async (kind: "document" | "page") => {
+          const id = `art_${kind}`
+          const write = (author: Principal, minutes: number) => ({
+            ...publishInput({ origin: undefined, author, updatedAt: at(minutes) }, id),
+            kind,
+          })
+          await artifacts.create(createInput({ id, kind, version: write(owner, 0).version }))
+          await artifacts.publish(write(owner, 1))
+          await artifacts.publish(write(otherOwner, 2))
+          await artifacts.publish(write(otherOwner, 3))
+          const points = await artifacts.listRestorePoints({ projectId, id })
+          return points.map((point) => point.revision)
+        }
+
+        expect(await byTwo("page")).toEqual([2])
+        expect(await byTwo("document")).toEqual([])
+      })
+    })
+
     // Regression proof: drop the prune after the insert in a provider's restore point; the
     // artifact then keeps one more.
     test(`keeps an artifact's last ${ARTIFACT_RESTORE_POINTS} restore points`, async () => {

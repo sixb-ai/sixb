@@ -4,6 +4,7 @@
  */
 
 export { type LiveArtifactWrite, writeLiveArtifact } from "../execution"
+export { keepsDocument } from "../kinds"
 export { isLiveTextPath, mergeIntoDocument, readChange } from "./document"
 export { readLiveFiles, sameArtifactFiles, storeLiveFiles } from "./files"
 export {
@@ -13,4 +14,4 @@ export {
   artifactPresenceStream,
   parseArtifactLiveRecord,
 } from "./presence"
-export { keepsDocument, loadArtifactDocument, readDocumentState } from "./state"
+export { loadArtifactDocument, readDocumentState } from "./state"

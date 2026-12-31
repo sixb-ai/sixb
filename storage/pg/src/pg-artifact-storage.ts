@@ -219,11 +219,10 @@ export class PgArtifactStorage implements ArtifactStorage {
       assertBase(artifact, latest, input.baseRevision)
 
       const { turnRunId } = input
-      const point = restorePointBeforeWrite(
-        latest,
-        input,
-        turnRunId !== undefined && (await turnWrote(tx, artifact, turnRunId))
-      )
+      const point = restorePointBeforeWrite(latest, input, {
+        turnWrote: turnRunId !== undefined && (await turnWrote(tx, artifact, turnRunId)),
+        lastPointAt: await lastPointAt(tx, artifact),
+      })
       if (point) await keepRestorePoint(tx, latest, point)
 
       const written = await writeLatest(tx, current, latest, input.version, input.document)
@@ -1289,6 +1288,16 @@ async function keepRestorePoint(
       ORDER BY revision DESC LIMIT ${ARTIFACT_RESTORE_POINTS}
     )
   `
+}
+
+/** When the artifact's newest restore point was kept. */
+async function lastPointAt(sql: SQLClient, artifact: ArtifactRecord): Promise<Date | undefined> {
+  const [row] = await sql<{ readonly created_at: Date }[]>`
+    SELECT created_at FROM artifact_restore_points
+    WHERE project_id = ${artifact.projectId} AND artifact_id = ${artifact.id}
+    ORDER BY revision DESC LIMIT 1
+  `
+  return row?.created_at
 }
 
 /** Whether a turn wrote the artifact already. */

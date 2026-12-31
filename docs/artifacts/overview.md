@@ -174,6 +174,8 @@ a restore point is kept before
   an Agent turn's first change
   a restore
   the first edit by anyone else after the Agent's, or after 30 minutes without a change
+  an edit when the last point is an hour old
+  a save over someone else's, for a sheet, slides, a page or a file
 ```
 
 The changes that follow in the same turn, or the same stretch of edits, keep none. So when someone

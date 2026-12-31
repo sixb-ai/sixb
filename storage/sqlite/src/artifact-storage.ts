@@ -237,11 +237,10 @@ export class SqliteArtifactStorage implements ArtifactStorage {
       assertBase(artifact, latest, input.baseRevision)
 
       const { turnRunId } = input
-      const point = restorePointBeforeWrite(
-        latest,
-        input,
-        turnRunId !== undefined && this.turnWrote(artifact, turnRunId)
-      )
+      const point = restorePointBeforeWrite(latest, input, {
+        turnWrote: turnRunId !== undefined && this.turnWrote(artifact, turnRunId),
+        lastPointAt: this.lastPointAt(artifact),
+      })
       if (point) this.keepRestorePoint(latest, point)
 
       const written = this.writeLatest(current, latest, input.version, input.document)
@@ -1352,6 +1351,17 @@ export class SqliteArtifactStorage implements ArtifactStorage {
          )`
       )
       .run(projectId, artifactId, projectId, artifactId, ARTIFACT_RESTORE_POINTS)
+  }
+
+  /** When the artifact's newest restore point was kept. */
+  private lastPointAt(artifact: ArtifactRecord): Date | undefined {
+    const row = this.db
+      .query(
+        `SELECT created_at AS createdAt FROM artifact_restore_points
+         WHERE project_id = ? AND artifact_id = ? ORDER BY revision DESC LIMIT 1`
+      )
+      .get(artifact.projectId, artifact.id) as { readonly createdAt: string } | null
+    return row ? new Date(row.createdAt) : undefined
   }
 
   /** Whether a turn wrote the artifact already. */
