@@ -141,6 +141,24 @@ test("an unanswered command fails at the bound and its client is replaced for la
   await manager.close()
 })
 
+// Bun's client fails its unanswered commands as it closes. To prove this guards the message, call
+// `discardClient` before `reject` in `runWithCommandTimeout`; the caller then gets the close's error.
+test("a timed-out command says so, though closing its client fails it too", async () => {
+  const reply = Promise.withResolvers<never>()
+  const manager = new RedisConnectionManager({ url: "redis://unused", commandTimeoutMs: 25 }, () =>
+    fakeClient({
+      send: () => reply.promise,
+      close: () => reply.reject(new Error("Connection closed")),
+    })
+  )
+
+  const error = await settle(manager.useCommandClient((client) => client.send("EVAL", [])))
+  expect(error).toBeInstanceOf(RedisBrokerError)
+  expect(String(error)).toContain("command EVAL did not respond within 25ms")
+
+  await manager.close()
+})
+
 test("closing completes while a command is still unanswered", async () => {
   // `close()` waits for the operations it started, so an unbounded command also blocked shutdown.
   let markSent: () => void = () => undefined
