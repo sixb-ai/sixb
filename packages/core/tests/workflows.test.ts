@@ -220,9 +220,16 @@ describe("agent step sandboxes", () => {
       'network mode "none" cannot run an agent: the agent needs the Sixb API. Use { mode: "restricted", allow: [...] } with the origins the project needs; Sixb adds its own.',
       factory({ source, network: { mode: "none" } }),
     ],
-    ["auth requires an authorize function.", factory({ source, auth: {} })],
     [
-      'is invalid: Sandbox write access needs source auth: add auth to the sandbox factory or use access "read".',
+      "recipe is invalid: A sandbox source's `auth` must have an `authorize` function, such as what `githubApp(...)` returns.",
+      factory({ source: { ...source, auth: {} } }),
+    ],
+    [
+      "recipe is invalid: A sandbox's `auth` belongs to its source: write `source: { ..., auth }`, also in what `resolve` returns.",
+      factory({ source, auth: { authorize } }),
+    ],
+    [
+      'is invalid: Sandbox write access needs `auth` in the source, such as `githubApp(...)`. Add it or use access "read".',
       factory({ source: { ...source, access: "write" } }),
     ],
     [
@@ -243,7 +250,7 @@ describe("agent step sandboxes", () => {
   }
 
   test("keeps a static factory on the step and omits the field without one", () => {
-    const sandbox = factory({ source, setup: ["bun install"], auth: { authorize } })
+    const sandbox = factory({ source: { ...source, auth: { authorize } }, setup: ["bun install"] })
 
     expect(stepWith(sandbox).sandbox).toBe(sandbox)
     expect("sandbox" in resolveInvoice).toBe(false)

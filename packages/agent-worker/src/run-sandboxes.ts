@@ -96,7 +96,6 @@ export function workflowStepSandbox(input: {
             runId: run.nodeRunId,
             factory: stepSandbox,
             recipe: staticSandboxRecipe(stepSandbox.configuration ?? {}),
-            auth: stepSandbox.configuration?.auth,
             ...(requestedBy === undefined ? {} : { requestedBy }),
             assertOwner: () => session.assertOwned(),
             onAuthFailure: onFailure,

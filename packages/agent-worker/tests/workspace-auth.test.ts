@@ -344,7 +344,30 @@ describe("workspace access OAuth token forwarding", () => {
 
     const access = new WorkspaceAccess({
       recipe: {
-        source: { type: "git", url: "https://github.com/acme/repo.git", access: "write" },
+        source: {
+          type: "git",
+          url: "https://github.com/acme/repo.git",
+          access: "write",
+          auth: {
+            async authorize(input) {
+              seenInputs.push({ requestedBy: input.requestedBy })
+              let token = await input.connectionToken!(connector, {
+                owner: { type: "user", id: "usr_ada" },
+                slot: "default",
+              })
+              if (++calls === 1) {
+                token.invalidate()
+                token = await input.connectionToken!(connector, {
+                  owner: { type: "user", id: "usr_ada" },
+                  slot: "default",
+                })
+              }
+              const issued = grant(token.accessToken, calls === 1 ? 61_000 : 3_600_000)
+              if (calls === 2) renewed()
+              return issued.value
+            },
+          },
+        },
       },
       requestedBy: { type: "user", id: "usr_ada" },
       sandboxConnectionTokens: ({ requestedBy, selector }) => {
@@ -364,25 +387,6 @@ describe("workspace access OAuth token forwarding", () => {
             }
           },
         }
-      },
-      auth: {
-        async authorize(input) {
-          seenInputs.push({ requestedBy: input.requestedBy })
-          let token = await input.connectionToken!(connector, {
-            owner: { type: "user", id: "usr_ada" },
-            slot: "default",
-          })
-          if (++calls === 1) {
-            token.invalidate()
-            token = await input.connectionToken!(connector, {
-              owner: { type: "user", id: "usr_ada" },
-              slot: "default",
-            })
-          }
-          const issued = grant(token.accessToken, calls === 1 ? 61_000 : 3_600_000)
-          if (calls === 2) renewed()
-          return issued.value
-        },
       },
       factory: { supportsRequestCredentials: true },
       apiOrigin: "https://api.sixb.test",

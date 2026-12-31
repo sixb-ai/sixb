@@ -4,6 +4,22 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ## Unreleased
 
+### Breaking changes
+
+- A sandbox's `auth` is now part of its `source`, beside the repository it gives access to. What it
+  grants is the same ([Repository authentication](docs/sandboxes/overview.md#repository-authentication)):
+
+  ```diff
+   new VercelSandboxFactory({
+  -  source: { type: "git", url, access: "write" },
+  -  auth: app,
+  +  source: { type: "git", url, access: "write", auth: app },
+   })
+  ```
+
+  With `resolve`, return it in the `source`: each repository can have its own. Sixb refuses to start
+  while `auth` is in the old place.
+
 ### Highlights
 
 - `source` in `sixb.config.ts` takes the `auth` that reads the project's private repository
@@ -17,16 +33,16 @@ Sixb packages are versioned independently. Each release entry names the packages
   branch.
 - Deleting a git branch deletes its copies when `source` is a private GitHub repository. GitHub
   refused every read of one ("Duplicate header"), so they stayed until they went unused for 7 days.
-- `githubApp()` sets a GitHub App up once: pass it to a connector's `auth.app`, to `source.auth` and
-  to a sandbox. Import it, and `githubOAuth()`, from `@sixb/connector-github`. The
+- `githubApp()` sets a GitHub App up once: pass it to a connector's `auth.app`, and as the `auth` of
+  the project's `source` and of a sandbox's. Import it, and `githubOAuth()`, from `@sixb/connector-github`. The
   `@sixb/connector-github/sandbox` import keeps working.
 - `githubOAuth({ whenNotConnected: "fallback" })` lets members who have not connected GitHub work as
   the App's bot. By default their run still fails.
 
 ### Upgrade notes
 
-- If `source` names a private repository, add `auth` to it: the sandbox factory's `auth` no longer
-  reads it. Until you do, branches still run, but the copies of a deleted git branch stay until they
+- If `source` in `sixb.config.ts` names a private repository, add `auth` to it: the sandbox's `auth`
+  no longer reads it. Until you do, branches still run, but the copies of a deleted git branch stay until they
   go unused for 7 days, and the Console doesn't say when a preview is behind.
 - Opening the connection of a suspended member fails with `connector.authorization_invalid` instead
   of `connector.not_found`, so code that turns to another account for a person who has none doesn't

@@ -21,7 +21,8 @@ export type SandboxConnectionTokenResolver = (
 ) => Promise<ConnectorAccessToken>
 
 export interface SandboxSourceAuthInput {
-  readonly source: SandboxSource
+  /** The repository to get into, and the access to grant. */
+  readonly source: Omit<SandboxSource, "auth">
   /**
    * Aborts with the run, and stays the same object when Sixb renews the run's access. Renew as the
    * identity the run began with, or reject: the sandbox keeps the first grant's `env`, which names

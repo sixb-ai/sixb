@@ -185,7 +185,7 @@ export class BoxdSandboxFactory<
    * credentials. Setup never runs again.
    */
   async resume(name: string, options: ResumeSandboxOptions = {}): Promise<Sandbox> {
-    if (this.configuration.auth !== undefined && options.requestCredentials === undefined) {
+    if (this.configuration.source?.auth !== undefined && options.requestCredentials === undefined) {
       throw new SandboxError(
         "[Sandbox] Authenticated sandbox configuration requires execution-prepared request credentials on resume."
       )

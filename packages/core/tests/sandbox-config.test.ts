@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { param } from "../src"
 import { sandboxConfig } from "../src/sandboxes/config"
+import { captureEnvironment } from "../src/sandboxes/configuration"
 
 test("captures common defaults without retaining caller-owned environment data", () => {
   const options = {
@@ -41,16 +42,39 @@ test("captures the auth method without invoking it during configuration", async 
       throw new Error("original auth")
     },
   }
-  const config = sandboxConfig({ auth })
+  const config = sandboxConfig({
+    source: { type: "git", url: "https://example.com/app.git", auth },
+  })
   auth.authorize = async () => {
     throw new Error("replacement auth")
   }
   expect(calls).toBe(0)
   await expect(
-    config.auth!.authorize({
+    config.source!.auth!.authorize({
       source: { type: "git", url: "https://example.com/app.git" },
       signal: new AbortController().signal,
     })
   ).rejects.toThrow("original auth")
   expect(calls).toBe(1)
+})
+
+// A project that still has `auth` beside the source would otherwise run without it. Guard check:
+// drop `assertAuthOnSource`.
+test("says where `auth` goes when it is not in the source", () => {
+  const source = { type: "git" as const, url: "https://example.com/app.git" }
+  const auth = { authorize: async () => Promise.reject(new Error("not asked")) }
+  const configurations = [
+    { source, auth },
+    { source, auth: undefined },
+    { resolve: () => ({ source }), auth },
+  ]
+  for (const configuration of configurations) {
+    expect(() => sandboxConfig(configuration)).toThrow(
+      "[Sixb] A sandbox's `auth` belongs to its source"
+    )
+  }
+  // What `resolve` returns.
+  expect(() => captureEnvironment({ source, auth })).toThrow(
+    "[Sixb] A sandbox's `auth` belongs to its source"
+  )
 })

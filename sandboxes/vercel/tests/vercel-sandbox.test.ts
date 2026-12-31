@@ -759,9 +759,13 @@ describe("VercelSandbox", () => {
 describe("VercelSandboxFactory", () => {
   test("requires current credentials before resuming an authenticated configuration", async () => {
     const factory = new VercelSandboxFactory({
-      auth: {
-        authorize: async () => {
-          throw new Error("must not authorize")
+      source: {
+        type: "git",
+        url: "https://example.com/app.git",
+        auth: {
+          authorize: async () => {
+            throw new Error("must not authorize")
+          },
         },
       },
     })

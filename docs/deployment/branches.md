@@ -81,8 +81,9 @@ export default createSixb({
 
 `source.auth` lets production read a private repository, and nothing more:
 [create a GitHub App](../sandboxes/overview.md#repository-authentication) with Contents: Read, and
-install it on the repository. Agents never get this access: theirs is the sandbox factory's own
-`auth`. The two can be the same App.
+install it on the repository. Agents never get this access: theirs is the `auth` in their
+[sandbox's own `source`](../sandboxes/overview.md#repository-authentication). The two can be the same
+App.
 
 `sixb serve worker` then makes the copies, beside production's other work.
 

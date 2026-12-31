@@ -30,7 +30,7 @@ export function sandboxCreationEnvironment<TParams extends ParamsConfig>(
   }
   if (environment.source) {
     if (
-      (configuration.auth !== undefined || environment.source.access === "write") &&
+      (environment.source.auth !== undefined || environment.source.access === "write") &&
       !options.requestCredentials?.length
     ) {
       throw new SandboxError(

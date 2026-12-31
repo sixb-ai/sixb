@@ -138,7 +138,7 @@ is deleted, as a merged one usually is, once the remote had it (`remoteCommit` s
 same remote (`remoteUrl`): a project that moves to another repository keeps its branches.
 
 The remote is read with `source.auth`, for the project: no person asks for it, so an auth that acts as
-one (`githubOAuth`) has nobody to act as. It is never the sandbox factory's `auth`, which is what
+one (`githubOAuth`) has nobody to act as. It is never the `auth` of a sandbox's source, which is what
 agents may reach. A read that fails is said once in the worker's output, and ends no branch.
 
 ## On a person's computer

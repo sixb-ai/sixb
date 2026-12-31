@@ -11,6 +11,7 @@ import type {
   SandboxRequestCredential,
   SandboxSessionOptions,
   SandboxSourceAuth,
+  SandboxSourceAuthInput,
 } from "@sixb/core"
 import { sandboxCredentialIssue } from "@sixb/core/internal/agents"
 import type { SandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
@@ -21,8 +22,6 @@ import { workspaceNetwork } from "./workspace-network"
 
 interface WorkspaceAccessInput {
   readonly recipe: SandboxEnvironment
-  /** The factory's source authentication, when it declares one. */
-  readonly auth?: SandboxSourceAuth
   readonly requestedBy?: AuthorizablePrincipal
   readonly sandboxConnectionTokens?: SandboxConnectionTokenAccess
   readonly factory: Pick<SandboxFactory, "supportsRequestCredentials">
@@ -42,6 +41,9 @@ interface WorkspaceAccessInput {
  */
 export class WorkspaceAccess {
   readonly sourceUrl: URL | undefined
+  /** What the provider clones: the recipe's source without its auth, which stays on the host. */
+  readonly source: SandboxSourceAuthInput["source"] | undefined
+  private readonly sourceAuth: SandboxSourceAuth | undefined
   private credentialOrigins: readonly string[] = []
   private network: SandboxNetworkPolicy
   private env: Readonly<Record<string, string>> | undefined
@@ -49,7 +51,12 @@ export class WorkspaceAccess {
   private credentials: readonly SandboxRequestCredential[] | undefined
 
   constructor(private readonly input: WorkspaceAccessInput) {
-    this.sourceUrl = input.recipe.source ? new URL(input.recipe.source.url) : undefined
+    if (input.recipe.source) {
+      const { auth, ...source } = input.recipe.source
+      this.source = source
+      this.sourceAuth = auth
+      this.sourceUrl = new URL(source.url)
+    }
     this.env = input.recipe.env
 
     // Reject an unusable policy before any token is issued. Authorization only adds credential
@@ -75,7 +82,6 @@ export class WorkspaceAccess {
   async authorize(): Promise<void> {
     const {
       recipe,
-      auth,
       requestedBy,
       sandboxConnectionTokens,
       factory,
@@ -85,19 +91,18 @@ export class WorkspaceAccess {
     } = this.input
     const issue = sandboxCredentialIssue({
       supportsRequestCredentials: factory.supportsRequestCredentials,
-      auth,
       source: recipe.source,
     })
     if (issue) throw createSixbError("agent.execution_failed", `[SixbAgentWorker] ${issue}`)
-    if (!recipe.source || !auth) return
+    if (!this.source || !this.sourceAuth) return
 
     const connectionToken = sandboxConnectionTokens
       ? createSessionConnectionTokenResolver(sandboxConnectionTokens, requestedBy)
       : undefined
 
     this.auth = new WorkspaceAuthSession({
-      auth,
-      source: recipe.source,
+      auth: this.sourceAuth,
+      source: this.source,
       ...(requestedBy === undefined ? {} : { requestedBy }),
       ...(connectionToken === undefined ? {} : { connectionToken }),
       alongside: [this.input.apiCredential],

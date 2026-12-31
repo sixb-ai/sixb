@@ -70,7 +70,7 @@ export const app = githubApp({
 | ---------- | -------------------- |
 | `github({ auth: { app } })` | The connector's API calls |
 | `createSixb({ source: { repository, auth: app } })` | Sixb, reading [the project's repository](../../docs/deployment/branches.md#set-it-up) |
-| A sandbox factory's `auth`, or `githubOAuth({ fallback: app })` | [Agents](#sandbox-access), working in a repository |
+| A sandbox's `source: { ..., auth: app }`, or `githubOAuth({ fallback: app })` | [Agents](#sandbox-access), working in a repository |
 
 Each is set on its own: none gets the App because another has it.
 
@@ -165,7 +165,7 @@ user's organization access.
 
 ## Sandbox access
 
-Two helpers make the `auth` of a sandbox factory (see [repository authentication](../../docs/sandboxes/overview.md#repository-authentication)):
+Two helpers make the `auth` of a sandbox's `source` (see [repository authentication](../../docs/sandboxes/overview.md#repository-authentication)):
 
 - `githubApp({ appId, privateKey })`: mints repository-scoped App installation tokens and attributes commits to the App's bot account.
 - `githubOAuth({ connector, slot?, owner?, fallback?, whenNotConnected? })`: mints repository-scoped user tokens from the requester's GitHub App OAuth connection, with the connector's own client ID and secret, and attributes commits and pull requests to that user. With write access it can also attach files to issues and pull requests, which GitHub refuses an App installation token for.

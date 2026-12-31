@@ -85,8 +85,8 @@ class HttpStatusError extends Error {
 
 /**
  * A GitHub App, set up once for everything that acts as it: a `github()` connector (`auth.app`),
- * the project's repository (`source.auth`) and agents' sandboxes (`auth`). A repository on
- * github.com is reached with a short-lived token for it alone.
+ * and the `auth` of a `source`, the project's or a sandbox's. A repository on github.com is reached
+ * with a short-lived token for it alone.
  */
 export function githubApp(options: GitHubAppAuthOptions): GitHubApp {
   const signer = createAppJwtSigner(options)
@@ -242,7 +242,7 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
 
       if (typeof connectionToken !== "function") {
         throw new Error(
-          "[SixbGitHub] githubOAuth() only works as a sandbox's `auth`, where connected accounts " +
+          "[SixbGitHub] githubOAuth() only works in a sandbox's `source`, where connected accounts " +
             "can be read. Use githubApp() here."
         )
       }

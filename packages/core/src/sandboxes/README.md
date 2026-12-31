@@ -8,13 +8,13 @@ Factories define environments; threads retain immutable parameters; runs provide
   the session network policy. Creation runs setup once; resume never replays it.
 - One rule decides whether an agent can run in a factory's sandboxes (`sandboxCredentialIssue` in
   [configuration](./configuration.ts)): the provider must have `supportsRequestCredentials`, since
-  the run's token is one of the credentials, and write access needs `auth`. `SixbHost` applies it
+  the run's token is one of the credentials, and write access needs `source.auth`. `SixbHost` applies it
   to the factory and its static recipe at construction. The worker applies it again to each recipe a run
   resolves: `resolve` results are unknown at startup, and a worker host is structural.
 - Runs without a thread binding explicitly select `{}`; shared env/network defaults remain session
   settings, not an implicit project binding. Unsupported provider capabilities fail explicitly.
 - The exception is a workflow step's own `sandbox`: its factory's static recipe (source, setup,
-  env, network, auth) applies to a fresh ephemeral sandbox per node run. `params`/`resolve`, a
+  env, network) applies to a fresh ephemeral sandbox per node run. `params`/`resolve`, a
   `none` network and source access that fails `sandboxCredentialIssue` are rejected when the step
   is defined and again at startup. Before the node's terminal write, also when provisioning
   fails, is cancelled or times out, the worker waits for one attempt to remove injection and
@@ -58,6 +58,11 @@ Factories define environments; threads retain immutable parameters; runs provide
 Vercel requests can outlive their worker: storage fencing cannot cancel provider-side work.
 Uncertain sandboxes stay blocked; explicit recreation uses a new name without deleting old state.
 Saved files remain subject to provider retention.
+
+A source carries its own `auth`, also one that `resolve` returns, so each repository has its own
+access. The worker takes it off the source before calling the provider, which only learns what to
+clone. It is the one part of a recipe that is not data: `captureEnvironment` keeps its `authorize`
+and clones the rest.
 
 Source `auth` stays host-side and receives the run's `requestedBy` principal and a host-only
 `connectionToken` resolver for OAuth connector connections, enforcing the same personal-connection

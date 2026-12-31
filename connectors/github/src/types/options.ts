@@ -15,8 +15,8 @@ export interface GitHubAppAuthOptions {
 }
 
 /**
- * A GitHub App, from `githubApp()`: one for the connector's `auth.app`, the project's
- * `source.auth` and a sandbox's `auth`. It shows none of its credentials.
+ * A GitHub App, from `githubApp()`: one for the connector's `auth.app`, and the `auth` of the
+ * project's `source` and of a sandbox's. It shows none of its credentials.
  */
 export interface GitHubApp extends SandboxSourceAuth {
   readonly type: "github-app"

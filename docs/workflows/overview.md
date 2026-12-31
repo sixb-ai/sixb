@@ -151,13 +151,17 @@ import { VercelSandboxFactory } from "@sixb/sandboxes-vercel"
 export const appRepo = new VercelSandboxFactory({
   image: "sixb-agent:<version>",
   sessionTimeoutMs: 15 * 60_000,
-  source: { type: "git", url: "https://github.com/acme/app.git", access: "write" },
+  source: {
+    type: "git",
+    url: "https://github.com/acme/app.git",
+    access: "write",
+    auth: githubApp({
+      appId: process.env.GITHUB_APP_ID!,
+      privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+    }),
+  },
   setup: ["bun install"],
   network: { mode: "restricted", allow: [{ name: "npm", origin: "https://registry.npmjs.org" }] },
-  auth: githubApp({
-    appId: process.env.GITHUB_APP_ID!,
-    privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
-  }),
 })
 ```
 
@@ -197,7 +201,7 @@ If a worker stops mid-task, the task runs again in a fresh checkout. Write instr
 safe to repeat, as above: a branch name derived from the input, and a check for an existing pull
 request. Protect the default branch, since write access covers every branch.
 
-The sandbox always reaches the Sixb API, the repository and the origins `auth` issues
+The sandbox always reaches the Sixb API, the repository and the origins its `auth` issues
 credentials for; without `network`, nothing else. A `restricted` network lists what the project
 adds, here the registry `bun install` downloads from.
 

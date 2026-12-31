@@ -632,14 +632,8 @@ export function assertAgentStepSandbox(
     )
   }
 
-  const { auth } = configuration
-  if (auth !== undefined && !(isRecord(auth) && typeof auth.authorize === "function")) {
-    return fail("auth requires an authorize function.")
-  }
-
   const credentialIssue = sandboxCredentialIssue({
     supportsRequestCredentials: value.supportsRequestCredentials === true,
-    auth,
     source: recipe.source,
   })
   if (credentialIssue) fail(`is invalid: ${credentialIssue}`)

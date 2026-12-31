@@ -3,8 +3,8 @@ import type {
   Sandbox,
   SandboxConnectionTokenResolver,
   SandboxRequestCredential,
-  SandboxSource,
   SandboxSourceAuth,
+  SandboxSourceAuthInput,
   SandboxSourceCredentials,
 } from "@sixb/core"
 import { captureSandboxEnv } from "@sixb/core/internal/agents"
@@ -45,7 +45,7 @@ export class WorkspaceAuthSession {
   constructor(
     private readonly input: {
       auth: SandboxSourceAuth
-      source: SandboxSource
+      source: SandboxSourceAuthInput["source"]
       requestedBy?: AuthorizablePrincipal
       connectionToken?: SandboxConnectionTokenResolver
       /** Injected with every grant, which replaces the session's whole list. */

@@ -19,6 +19,12 @@ export interface SandboxSource {
   readonly url: string
   readonly revision?: string
   readonly access?: "read" | "write"
+  /**
+   * How a run gets into a private repository, such as `githubApp(...)` from
+   * `@sixb/connector-github`. Write access needs it. It stays on the host: the provider, the guest
+   * and the thread never receive it.
+   */
+  readonly auth?: SandboxSourceAuth
 }
 
 /** Host-side recipe. Environment values are guest-readable, never a Git credential channel. */
@@ -41,7 +47,6 @@ export interface SandboxResolveContext<TParams = Record<string, unknown>> {
 export interface SandboxConfig<
   in out TParams extends ParamsConfig = ParamsConfig,
 > extends SandboxEnvironment {
-  readonly auth?: SandboxSourceAuth
   readonly params?: TParams
   readonly resolve?: (
     context: SandboxResolveContext<InferParams<NoInfer<TParams>>>
@@ -50,7 +55,6 @@ export interface SandboxConfig<
 
 /** Registered project recipe; only thread params cross the durable boundary. */
 export interface SandboxDefinition {
-  readonly auth?: SandboxSourceAuth
   readonly params: ParamsConfig
   readonly resolve: (context: SandboxResolveContext) => Promise<SandboxEnvironment>
 }
@@ -69,13 +73,12 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
       "[Sixb] Sandbox configuration requires a params object and a callable resolver when provided."
     )
   }
+  assertAuthOnSource(config)
   for (const key of Object.keys(config)) {
-    if (!["params", "resolve", "source", "setup", "env", "network", "auth"].includes(key)) {
+    if (!["params", "resolve", "source", "setup", "env", "network"].includes(key)) {
       throw new SandboxError("[Sixb] Unknown sandbox configuration field.")
     }
   }
-  const auth =
-    config.auth === undefined ? undefined : captureSourceAuth(config.auth, sandboxAuthInvalid)
   if (config.params !== undefined && config.resolve === undefined) {
     throw new SandboxError("[Sixb] Sandbox params require a resolve function.")
   }
@@ -119,7 +122,6 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
   deepFreeze(params)
   return Object.freeze({
     params,
-    ...(auth ? { auth } : {}),
     resolve: async ({ params: input, sixb }: SandboxResolveContext) => {
       const binding = normalizeParams(ontology.getValueTypesById(), params, input, {
         kind: "sandbox",
@@ -127,10 +129,11 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
         path: "sandbox",
       })
       const typed = coerceParamsToTyped(params, binding, ontology.getValueTypesById())
-      if (!resolve) return structuredClone(environment)
+      // Captured again, so what one run does to its recipe never reaches the next.
+      if (!resolve) return captureEnvironment(environment)
       const resolved = captureEnvironment(await resolve({ params: typed, sixb }))
       return {
-        ...structuredClone(environment),
+        ...captureEnvironment(environment),
         ...resolved,
         env: { ...environment.env, ...resolved.env },
       }
@@ -138,14 +141,17 @@ export function createSandboxDefinition<TParams extends ParamsConfig>(
   })
 }
 
-export const sandboxAuthInvalid = () =>
-  new SandboxError("[Sixb] sandboxes.auth requires an authorize function.")
+/** `auth` used to sit beside the source, where it read as access to the sandbox itself. */
+function assertAuthOnSource(configuration: object): void {
+  if (!("auth" in configuration)) return
+  throw new SandboxError(
+    "[Sixb] A sandbox's `auth` belongs to its source: write `source: { ..., auth }`, also in what `resolve` returns."
+  )
+}
 
 /** What the credential rule reads: the provider's capability and one recipe's source. */
 interface SandboxCredentialRuleInput {
   readonly supportsRequestCredentials?: boolean
-  /** The factory's source auth; it applies to every recipe the factory resolves. */
-  readonly auth?: unknown
   readonly source?: SandboxSource
 }
 
@@ -156,13 +162,13 @@ interface SandboxCredentialRuleInput {
  * API is one, so the agent's commands never hold it. Write access to a source needs source auth.
  */
 export function sandboxCredentialIssue(input: SandboxCredentialRuleInput): string | undefined {
-  const { supportsRequestCredentials, auth, source } = input
+  const { supportsRequestCredentials, source } = input
 
   if (!supportsRequestCredentials) {
     return "Agent sandboxes need a provider that adds request credentials outside the sandbox, so the agent's commands never hold its token: use a provider whose factory sets supportsRequestCredentials, such as @sixb/sandboxes-local or @sixb/sandboxes-vercel."
   }
-  if (source?.access === "write" && auth === undefined) {
-    return 'Sandbox write access needs source auth: add auth to the sandbox factory or use access "read".'
+  if (source?.access === "write" && source.auth === undefined) {
+    return 'Sandbox write access needs `auth` in the source, such as `githubApp(...)`. Add it or use access "read".'
   }
 
   return undefined
@@ -175,6 +181,7 @@ export function staticSandboxRecipe(configuration: {
   readonly env?: unknown
   readonly network?: unknown
 }): SandboxEnvironment {
+  assertAuthOnSource(configuration)
   const { source, setup, env, network } = configuration
   return captureEnvironment({
     ...(source === undefined ? {} : { source }),
@@ -186,19 +193,34 @@ export function staticSandboxRecipe(configuration: {
 
 /** Capture declarative data only; never retain caller-owned objects or include values in errors. */
 export function captureEnvironment(value: unknown): SandboxEnvironment {
-  if (
-    !isPlainRecord(value) ||
-    Object.keys(value).some((key) => !["source", "setup", "env", "network"].includes(key))
-  ) {
+  if (!isPlainRecord(value)) return fail("environment")
+  assertAuthOnSource(value)
+  if (Object.keys(value).some((key) => !["source", "setup", "env", "network"].includes(key))) {
     return fail("environment")
   }
   if (value.source !== undefined) validateSource(value.source)
   if (value.setup !== undefined) validateSetup(value.setup)
   if (value.env !== undefined) validateEnv(value.env)
   if (value.network !== undefined) validateNetwork(value.network)
-  // Every field and discriminant has been checked above; return only an isolated snapshot.
-  return structuredClone(value) as SandboxEnvironment
+  // Every field and discriminant has been checked above; return only an isolated snapshot. A
+  // source's auth is the one part that is not data.
+  const { source, ...data } = value as SandboxEnvironment
+  if (source === undefined) return structuredClone(data)
+
+  const { auth, ...repository } = source
+  return {
+    source: {
+      ...structuredClone(repository),
+      ...(auth === undefined ? {} : { auth: captureSourceAuth(auth, sourceAuthInvalid) }),
+    },
+    ...structuredClone(data),
+  }
 }
+
+const sourceAuthInvalid = () =>
+  new SandboxError(
+    "[Sixb] A sandbox source's `auth` must have an `authorize` function, such as what `githubApp(...)` returns."
+  )
 
 function fail(field: string): never {
   throw new SandboxError(`[Sixb] Invalid sandbox ${field}.`)
@@ -209,7 +231,7 @@ function validateSource(source: unknown): void {
     !isPlainRecord(source) ||
     source.type !== "git" ||
     typeof source.url !== "string" ||
-    Object.keys(source).some((key) => !["type", "url", "revision", "access"].includes(key))
+    Object.keys(source).some((key) => !["type", "url", "revision", "access", "auth"].includes(key))
   ) {
     fail("source")
   }

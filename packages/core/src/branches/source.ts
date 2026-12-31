@@ -12,8 +12,8 @@ export interface ProjectSource {
   readonly repository: string
   /**
    * How Sixb reads a private repository, such as `githubApp(...)` from `@sixb/connector-github`.
-   * Sixb asks for read access, for itself: no person requests it. Agents don't get it: theirs is
-   * the sandbox factory's `auth`.
+   * Sixb asks for read access, for itself: no person requests it. Agents don't get it: a sandbox's
+   * own `source` has its own.
    */
   readonly auth?: SandboxSourceAuth
 }

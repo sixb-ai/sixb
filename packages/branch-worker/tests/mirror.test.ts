@@ -198,14 +198,20 @@ describe("the read of the remote", () => {
     expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
   })
 
-  // What agents may reach is theirs. Guard check: read with `host.sandboxDefinition.auth` in the
-  // mirror's `authorize`.
+  // What agents may reach is theirs. Guard check: read with the `auth` of the source that
+  // `host.sandboxDefinition` resolves, in the mirror's `authorize`.
   test("never asks the agents' sandbox auth", async () => {
     let asked = 0
     const { repository, check, row, open } = await setup({
       sandboxes: {
         supportsRequestCredentials: true,
-        configuration: { auth: sourceAuth(() => (asked += 1)) },
+        configuration: {
+          source: {
+            type: "git",
+            url: "https://github.com/acme/shop.git",
+            auth: sourceAuth(() => (asked += 1)),
+          },
+        },
         create: async () => {
           throw new Error("No sandbox here.")
         },

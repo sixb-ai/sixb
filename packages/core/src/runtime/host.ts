@@ -764,7 +764,6 @@ function assertSandboxCredentials<TParams extends ParamsConfig>(
 
   const issue = sandboxCredentialIssue({
     supportsRequestCredentials: sandboxes.supportsRequestCredentials,
-    auth: sandboxes.configuration?.auth,
     source: sandboxes.configuration?.source,
   })
   if (issue) throw new SandboxError(`[Sixb] ${issue}`)
