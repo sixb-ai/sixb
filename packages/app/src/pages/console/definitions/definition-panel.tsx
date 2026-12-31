@@ -33,6 +33,7 @@ import {
   type DefinitionState,
   definitionState,
 } from "./run-day"
+import { useRunFailure } from "./run-failure"
 
 /** The row a panel is open on, from its list. */
 interface OpenDefinition {
@@ -73,6 +74,8 @@ interface DefinitionPanelProps {
   readonly open?: { readonly label: string; readonly href: string }
   /** What starts it. Cancelling takes its place while a run is under way. */
   readonly action?: ReactNode
+  /** Its runs can go on side by side, so what starts it stays while one is under way. */
+  readonly overlaps?: boolean
   readonly facts: readonly { readonly label: string; readonly value: ReactNode }[]
   /** Its latest runs, `PANEL_RUNS` of them, newest first. Left out for what neither runs nor is written by a run. */
   readonly runs?: { readonly data: RunsPage | undefined; readonly error: unknown }
@@ -98,6 +101,7 @@ export function pollRuns(query: { readonly state: { readonly data?: RunsPage } }
 export function DefinitionPanel({
   open,
   action,
+  overlaps = false,
   facts,
   runs,
   runHref,
@@ -126,11 +130,10 @@ export function DefinitionPanel({
         </h2>
         <ConsolePanelId id={id} />
         <div className="mt-3 flex flex-wrap gap-2 max-md:*:flex-1 max-md:[&_[data-slot=button]]:h-10 max-md:[&_[data-slot=button]]:w-full">
+          {onlyRun && !overlaps ? null : action}
           {cancels && onlyRun ? (
             <CancelRunButton kind={cancels} runId={onlyRun.id} name={id} />
-          ) : (
-            action
-          )}
+          ) : null}
           {open ? (
             <Button asChild variant="outline" size="sm">
               <Link to={open.href}>{open.label}</Link>
@@ -141,7 +144,8 @@ export function DefinitionPanel({
 
       {runs && state.failing ? (
         <Failing
-          failure={latest.find((run) => run.status === "failed")?.error}
+          run={latest.find((run) => run.status === "failed")}
+          logs={logs}
           problem={problem}
           since={state.failing.since}
           inARow={day?.failing?.inARow}
@@ -204,12 +208,14 @@ export function DefinitionPanel({
 
 /** Why it fails, and since when. */
 function Failing({
-  failure,
+  run,
+  logs,
   problem,
   since,
   inARow = 1,
 }: {
-  readonly failure: PanelRun["error"]
+  readonly run: PanelRun | undefined
+  readonly logs: LogKind | undefined
   readonly problem: string | undefined
   readonly since: Date | undefined
   readonly inARow: number | undefined
@@ -219,11 +225,15 @@ function Failing({
   const { now } = useOpenDefinition()
   const from = since && clockTime(since, now, locale)
   const spell = from && (inARow > 1 ? messages.inARow(inARow, from) : messages.since(from))
+  const failure = run?.error
+  const said = useRunFailure(logs, run?.id)
 
   return (
     <div className="rounded-xl bg-red-500/[0.08] px-3.5 py-3 text-[0.8125rem] leading-5">
       <p className="line-clamp-6 break-words text-red-700 dark:text-red-400">
-        {failure?.message ?? problem ?? messages.failing}
+        {said.pending
+          ? messages.failing
+          : (said.message ?? failure?.message ?? problem ?? messages.failing)}
       </p>
       <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
         {failure && problem ? <span>{problem}</span> : null}

@@ -80,7 +80,9 @@ const day: RunDay = {
   failed: false,
   byId: new Map(
     [
-      definitionDay("sync-github-commits", { failing: { since: ago(185), inARow: 4 } }),
+      definitionDay("sync-github-commits", {
+        failing: { since: ago(185), inARow: 4, runId: "run_2" },
+      }),
       definitionDay("sync-google-calendars", {
         usualMs: 60_000,
         marks: [{ status: "running", from: ago(20), runs: 1 }],
@@ -114,7 +116,8 @@ function renderList(
     readonly status: string
     readonly startedAt: string
   }[] = [],
-  listed: readonly Listed[] = items
+  listed: readonly Listed[] = items,
+  overlaps = false
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } },
@@ -139,6 +142,7 @@ function renderList(
                   facts={[{ label: "Mode", value: "Snapshot" }]}
                   action={<button type="button">Sync now</button>}
                   cancels="sync"
+                  overlaps={overlaps}
                   runs={{ data: { runs: [...underWay, ...runs] }, error: null }}
                 />
               ),
@@ -288,8 +292,9 @@ test("an address that opens a row opens the folder it is in", () => {
 
 test("a run under way is cancelled where its sync is started, and several each on their row", () => {
   const running = (id: string) => ({ id, status: "running", startedAt: ago(1) })
-  const offers = (underWay: Parameters<typeof renderList>[2]) => {
-    const view = renderList("syncs", "/console/syncs?open=sync-github-labels", underWay)
+  const offers = (underWay: Parameters<typeof renderList>[2], overlaps = false) => {
+    const path = "/console/syncs?open=sync-github-labels"
+    const view = renderList("syncs", path, underWay, items, overlaps)
     const panel = view.getByRole("complementary", { name: "Labels" })
     const names = within(panel)
       .getAllByRole("button")
@@ -301,6 +306,8 @@ test("a run under way is cancelled where its sync is started, and several each o
 
   expect(offers([])).toEqual(["Sync now"])
   expect(offers([running("run_3")])).toEqual(["Cancel run"])
+  // Another can start beside it: what starts one stays, with the form someone may be filling in.
+  expect(offers([running("run_3")], true)).toEqual(["Sync now", "Cancel run"])
   expect(offers([running("run_4"), running("run_3")])).toEqual([
     "Sync now",
     "Cancel the run of sync-github-labels",

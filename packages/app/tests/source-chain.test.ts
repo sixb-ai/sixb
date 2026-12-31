@@ -165,6 +165,37 @@ describe("where data comes from and goes", () => {
     )
   })
 
+  test("comes from the writer that fails, unless told which one", () => {
+    const merged: DataFlow = {
+      syncs: [sync("eu.orders", "orders", "succeeded"), sync("us.orders", "orders", "failed")],
+      pipelines: [],
+      projections: [],
+    }
+
+    expect(line(chainThrough(merged, "dataset", "orders"))).toBe(
+      "connector us > sync us.orders (failed) +1 > dataset orders"
+    )
+    expect(line(chainThrough(merged, "dataset", "orders", "eu.orders"))).toBe(
+      "connector eu > sync eu.orders +1 > dataset orders"
+    )
+  })
+
+  // Red check: start a pipeline's way at the dataset it writes. The first to write it is named.
+  test("goes through the pipeline asked for, whatever else writes its dataset", () => {
+    const merged: DataFlow = {
+      syncs: [sync("us.orders", "raw.us", "failed"), sync("eu.orders", "orders", "succeeded")],
+      pipelines: [
+        pipeline("orders-eu", [[["raw.eu"], "orders"]]),
+        pipeline("orders-us", [[["raw.us"], "orders"]]),
+      ],
+      projections: [projection("orders", "orders", "Order", "succeeded")],
+    }
+
+    expect(line(chainThrough(merged, "pipeline", "orders-us"))).toBe(
+      "connector us > sync us.orders (failed) > dataset raw.us > pipeline orders-us > dataset orders > projection orders > objectType Order"
+    )
+  })
+
   test("ends where pipelines feed each other", () => {
     const loop: DataFlow = {
       syncs: [],
@@ -173,6 +204,9 @@ describe("where data comes from and goes", () => {
     }
 
     expect(line(chainThrough(loop, "dataset", "a"))).toBe(
+      "pipeline there > dataset b > pipeline back > dataset a"
+    )
+    expect(line(chainThrough(loop, "pipeline", "back"))).toBe(
       "pipeline there > dataset b > pipeline back > dataset a"
     )
   })
