@@ -26,7 +26,7 @@ export function LogDay({
   const now = new Date(day.to).getTime()
   const plotRef = useRef<HTMLButtonElement>(null)
   const [pointed, setPointed] = useState<number>()
-  const bars = useMemo(() => dayBars(day, level), [day, level])
+  const bars = useMemo(() => logBars(day, level), [day, level])
   const most = Math.max(1, ...bars.map(({ lines }) => lines))
 
   const at = (clientX: number) => {
@@ -117,7 +117,7 @@ interface Bar {
   readonly error: number
 }
 
-export function dayBars(
+export function logBars(
   { from, counts }: GetLogDayResponse,
   level: LogLevel | undefined
 ): readonly Bar[] {
