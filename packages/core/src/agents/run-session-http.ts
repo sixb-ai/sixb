@@ -195,6 +195,7 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
       spawn: (draft) => call("children.spawn", [draft]),
       clearAttempt: (attempt) => call("children.clearAttempt", [attempt]),
       cancel: (runId) => call("children.cancel", [runId]),
+      fail: (runId, error) => call("children.fail", [runId, error]),
     },
     async renewLease(leaseExpiresAt) {
       try {
@@ -317,6 +318,8 @@ export async function claimAgentRunChildOverHttp(
   input: {
     readonly childRunId: string
     readonly leaseExpiresAt: string
+    /** Names the claim, the same each time it is made again: an answer lost is then heard. */
+    readonly claimId: string
     /** Stops asking: the turn ended meanwhile. */
     readonly signal?: AbortSignal
   }
@@ -330,7 +333,7 @@ export async function claimAgentRunChildOverHttp(
         authorization: `Bearer ${turn.runnerToken}`,
         "content-type": "application/json",
       },
-      body: encodeWireValue({ args: [input.childRunId, input.leaseExpiresAt, randomUUID()] }),
+      body: encodeWireValue({ args: [input.childRunId, input.leaseExpiresAt, input.claimId] }),
       silenceMs: CLAIM_SILENCE_MS,
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     }

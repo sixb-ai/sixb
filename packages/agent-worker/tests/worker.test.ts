@@ -15473,6 +15473,143 @@ describe("agent tools act as the requester", () => {
     }
   })
 
+  describe("a computer whose child cannot be claimed", () => {
+    /** Runs a turn that delegates, then waits, on a computer whose storage `breaks`. */
+    async function delegateWhile(
+      breaks: (runs: AgentStorage["runs"], childRunId: string) => void,
+      answered: (request: Request, answer: Response) => Response = (_request, answer) => answer
+    ) {
+      let childRunId = ""
+      const childModel = new WorkerTestModel({
+        providerId: "gateway",
+        modelId: "child-model",
+        stream: async () => answerStream("The delegated fact is 42."),
+      })
+      const parentModel = delegatingParentModel({
+        childRunId: () => childRunId,
+        childModel: { provider: childModel.providerId, modelId: childModel.modelId },
+      })
+      const sixb = buildSixb(parentModel, new InMemoryBroker(), new RecordingSandboxFactory(), {
+        models: { language: [parentModel, childModel] },
+      })
+      const storage = agentStorageOf(sixb)
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), "sixb-computer-folder-")))
+      const runFilesRoot = realpathSync(mkdtempSync(join(tmpdir(), "sixb-computer-runs-")))
+      const request = await requestAgent(sixb, {
+        text: "Delegate this.",
+        runsOn: "computer",
+        computer: { id: "laptop", name: "Laptop", folder },
+      })
+      childRunId = createSubagentRunId(request.run.id, "research")
+      breaks(storage.runs, childRunId)
+      const api = createSixbApi(
+        new SixbServer({ host: sixb as never, quiet: true, browser: createTestBrowserPolicy() })
+      )
+      const reported: unknown[] = []
+      const runner = new ComputerRunner({
+        apiUrl: "http://api.localhost",
+        authorization: async () => "",
+        computer: async () => ({ id: "laptop", name: "Laptop" }),
+        folder,
+        runFilesRoot,
+        fetch: async (outgoing) => answered(outgoing, await api.fetch(outgoing)),
+        openSandbox: async () => new RecordingSandbox("computer"),
+        onFailure: (error) => reported.push(error),
+      })
+
+      jest.useFakeTimers()
+      const logged = spyOn(console, "error").mockImplementation(() => {})
+      try {
+        const ran = runner.runTurn(request.run.id, new AbortController().signal)
+        const turn = await underFakeTime(
+          () => terminalRun(storage, request.run.id),
+          "the computer's turn"
+        )
+        expect(await ran).toBe(true)
+        const messages = await listMessages(storage, request.run.threadId)
+        const parts = messages.flatMap((message) => message.parts)
+        const child = await storage.runs.getById({ projectId: PROJECT_ID, id: childRunId })
+        return { turn, child, parts, reported }
+      } finally {
+        logged.mockRestore()
+        jest.useRealTimers()
+        rmSync(folder, { recursive: true, force: true })
+        rmSync(runFilesRoot, { recursive: true, force: true })
+      }
+    }
+
+    const unavailable = () => Promise.reject(new Error("Connection terminated unexpectedly."))
+    /** Storage that refuses to start the child, `times` times. */
+    const failingStarts = (runs: AgentStorage["runs"], childRunId: string, times: number) => {
+      const start = runs.start.bind(runs)
+      let failures = 0
+      runs.start = (input) => {
+        if (input.id !== childRunId || failures === times) return start(input)
+        failures += 1
+        return unavailable()
+      }
+    }
+
+    // Guard proof: claim once in claimChildOverHttp; the child is never claimed again, and fails.
+    test("claims it again while storage fails, and gets its answer", async () => {
+      const { turn, child, reported } = await delegateWhile((runs, childRunId) =>
+        failingStarts(runs, childRunId, 3)
+      )
+
+      expect(child).toMatchObject({
+        status: "succeeded",
+        result: { text: "The delegated fact is 42." },
+      })
+      expect(turn).toMatchObject({ status: "succeeded" })
+      expect(reported).toEqual([])
+    })
+
+    // Guard proof: name each try's claim anew in claimChildOverHttp; the child is held by a claim no
+    // one heard of, and ends interrupted once its lease lapses.
+    test("holds the child it claimed already, when that answer was lost", async () => {
+      let claims = 0
+      const { turn, child } = await delegateWhile(
+        () => {},
+        (request, answer) => {
+          if (!request.url.endsWith("/children.claim")) return answer
+          claims += 1
+          return claims === 1 ? new Response("Internal error", { status: 500 }) : answer
+        }
+      )
+
+      expect(claims).toBe(2)
+      expect(child).toMatchObject({ status: "succeeded", attempt: 1 })
+      expect(turn).toMatchObject({ status: "succeeded" })
+    })
+
+    // Regression proof: throw the claim's error in place of children.fail; the child stays queued,
+    // and the turn waits for it until someone stops it.
+    test("fails it once claiming it keeps failing, and the turn goes on, told why", async () => {
+      const { turn, child, parts, reported } = await delegateWhile((runs, childRunId) =>
+        failingStarts(runs, childRunId, Number.POSITIVE_INFINITY)
+      )
+
+      const why = expect.stringContaining("The subagent could not start, so it did nothing.")
+      expect(child).toMatchObject({ status: "failed", error: { message: why } })
+      expect(JSON.stringify(toolOutput(parts, "wait"))).toEqual(why)
+      expect(turn).toMatchObject({ status: "succeeded" })
+      expect(reported).toHaveLength(1)
+    })
+
+    // Guard proof: drop stopTurn from the computer runner's claim; the turn waits forever.
+    test("ends the turn, with its steps, when it can neither start nor end it", async () => {
+      const { turn, parts } = await delegateWhile((runs, childRunId) => {
+        failingStarts(runs, childRunId, Number.POSITIVE_INFINITY)
+        const finishQueued = runs.finishQueued.bind(runs)
+        runs.finishQueued = (input) =>
+          input.id === childRunId && input.status === "failed" ? unavailable() : finishQueued(input)
+      })
+
+      expect(turn).toMatchObject({ status: "cancelled", finishReason: "interrupted" })
+      expect(parts).toContainEqual(expect.objectContaining({ toolCallId: "spawn-child" }))
+    })
+  })
+
   // Every sixb opened in a folder shares the computer's files directories: a thread's next turn
   // can start in one while the last turn's release, in another, still removes the directory.
   // Regression proof: resolve holdRunFiles without its lock; the next turn opens while the last

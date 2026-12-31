@@ -1264,7 +1264,7 @@ describe("a runner outside the worker", () => {
     })
     const child = await claimAgentRunChildOverHttp(
       { apiUrl: API, runnerToken: runnerTokens.get(runId) ?? "", run: turn.run, fetch: send },
-      { childRunId: spawned.id, leaseExpiresAt: LEASE() }
+      { childRunId: spawned.id, leaseExpiresAt: LEASE(), claimId: "claim-payer" }
     )
     if (!child) throw new Error("Expected the child to be claimed.")
 

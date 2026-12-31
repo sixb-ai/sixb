@@ -152,6 +152,8 @@ claim            POST /api/agent-runs/:runId/claim, as the person who asked for 
                  children.claim, with the turn's runner token, for a child of that turn
                  a queued run only: one whose runner stopped ends interrupted, never replayed
 operations       JSON in, JSON out; dates, bytes and maps tagged (run-session-wire.ts)
+children.fail    ends a queued child its runner could not claim, as nothing else would start it
+                 and its turn waits for it
 models.stream    the provider's events, one JSON line each; the server admits and records the call;
                  an error event crosses as an error; an interrupted call (a lost connection, a
                  response its provider broke off) crosses as one, so the runner's loop asks again
