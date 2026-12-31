@@ -118,8 +118,9 @@ await seedTestUsers(host, [
 await sixb.objects(Task).upsert({ properties: { id: "t1", assignee: userRef("usr_ava") } })
 ```
 
-Members are active unless you pass `status: "suspended"`, and the member directory lists them in
-the order given. Ids and emails must be unique in the project.
+Members are active unless you pass `status: "pending"` or `"suspended"`, and the member directory
+lists them in the order given. Ids and emails must be unique in the project. `attributes` sets their
+[user attributes](../auth/members.md#add-what-your-project-knows).
 
 ## Test permissions
 

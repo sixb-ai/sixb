@@ -6,7 +6,7 @@ Both receive access through [groups and roles](authorization.md).
 
 ## Manage members
 
-A membership policy controls who can invite users, assign groups, suspend accounts, and manage service accounts. Export it from `security/policies/`.
+A membership policy controls who can invite users, edit their profiles, assign groups, suspend accounts, and manage service accounts. Export it from `security/policies/`.
 
 This policy lets finance administrators manage the finance team:
 
@@ -19,7 +19,7 @@ import { financeTeam } from "../groups/finance-team"
 export const financeMembers = defineMembershipPolicy("finance-members", {
   grantedTo: [financeAdmins],
   scope: [financeTeam],
-  can: ["invite", "assignGroups", "suspend", "serviceAccounts"],
+  can: ["invite", "editProfiles", "assignGroups", "suspend", "serviceAccounts"],
 })
 ```
 
@@ -27,13 +27,80 @@ export const financeMembers = defineMembershipPolicy("finance-members", {
 | --- | --- |
 | `grantedTo` | Groups allowed to administer members. |
 | `scope` | Groups those administrators may manage. |
-| `can` | Allowed operations: `invite`, `assignGroups`, `suspend`, and `serviceAccounts`. Suspension also permits reactivation. `serviceAccounts` permits creating service accounts in scope, disabling them, and managing their tokens. |
+| `can` | Allowed operations: `invite`, `editProfiles`, `assignGroups`, `suspend`, and `serviceAccounts`. `editProfiles` permits filling in [user attributes](#add-what-your-project-knows), and correcting a name until the person signs in. Suspension also permits reactivation. `serviceAccounts` permits creating service accounts in scope, disabling them, and managing their tokens. |
 
 Open **Settings › Members** in your [app](../apps/overview.md#settings) to invite users and manage membership. Invitations require email delivery in your [authentication strategy](authentication.md#configure-sign-in).
 
-Administrators can manage an existing user only when all of that user's current groups are in scope. Group changes also require the new groups to be in scope. A user cannot suspend themselves or remove their own groups.
+Administrators can manage an existing user only when all of that user's current groups are in scope, and, until they sign in, the groups of their latest invitation. Group changes also require the new groups to be in scope. A user cannot suspend themselves or remove their own groups.
 
 Suspending a user ends their sessions, refuses their [access tokens](#service-accounts-and-tokens) while they are suspended, and revokes the [connections they made with their own accounts](../connectors/authentication.md#let-people-connect-their-own-accounts). What a `merge` or `append` sync already read from those connections stays, visible to whoever your grants allow; see [syncs](../syncs/overview.md#sync-connected-accounts). A reactivated user's access tokens work again; they sign in again for a session and connect their accounts again. Role grants do not give member-management permissions; membership policies do.
+
+### Name someone before they sign in
+
+Add a member from your code, and use them right away: assign them work, make them someone's manager, or list them in a picker.
+
+```ts
+const ava = await sixb.users.add({ email: "ava@acme.com", displayName: "Ava Stone" })
+// { id: "usr_8f2…", status: "pending", … }
+
+await sixb.objects(Task).upsert({
+  properties: { id: "task-1", assignee: userRef(ava.id) },
+})
+```
+
+Inviting someone adds them too. Either way they stay `pending` until their first sign-in, which keeps the same member and the same ID, so everything that names them stays right.
+
+- **Adding someone gives no access.** They still need an invitation, or an identity provider that [lets them in](https://github.com/sixb-ai/sixb/tree/main/auth/oidc#groups-from-your-identity-provider).
+- **They are recognized by email.** Add them with the address they will sign in with: signing in with another one creates a second member. Until they sign in, correct it with `sixb.users.update(user, { email })` or in **Settings › Members**, which revokes the invitation sent to the old address. In Settings, this takes `editProfiles` over every group, because whoever holds the address becomes that member.
+- **Adding someone twice is harmless.** The email of a member returns that member, unchanged.
+
+Only trusted code, such as actions, workflows, and schedules, may call `add` and `update`. Adding someone publishes no event: [`user.joined`](#react-to-member-changes) tells of their first sign-in.
+
+### Add what your project knows
+
+Declare a user attribute for each simple fact you need about a member, in `createSixb`:
+
+```ts
+// sixb.config.ts
+import { createSixb, ref, stringEnum } from "@sixb/core"
+
+export const sixb = createSixb({
+  // …id, storage and the rest
+  users: {
+    attributes: {
+      jobTitle: "string",
+      manager: ref.user(),
+      office: { schema: stringEnum(["Lyon", "Paris"]), label: "Main office" },
+    },
+  },
+})
+```
+
+`label` is what **Settings › Members** calls it, and `description` explains it there. Without a label, it shows the ID.
+
+Every profile then carries them, typed:
+
+```ts
+const owner = await sixb.users.get(task.properties.assignee)
+owner?.attributes.jobTitle // string | undefined
+owner?.attributes.manager // { type: "user", id } | undefined
+
+await sixb.users.update(userRef("usr_1"), {
+  attributes: { jobTitle: "Lead estimator", office: null }, // null clears one
+})
+```
+
+| To fill them in | How |
+| --- | --- |
+| By hand | **Settings › Members**, with the `editProfiles` operation. |
+| From your code | `sixb.users.add` and `sixb.users.update`. |
+| From your identity provider | [`oidc({ attributes })`](https://github.com/sixb-ai/sixb/tree/main/auth/oidc#user-attributes-from-your-identity-provider), at each sign-in. Nobody else can then change them. |
+
+An attribute is a `string`, `integer`, `double`, `boolean`, enum, or `ref.user()`. Use an [object type](../ontology/overview.md) for anything with links, actions, or history, and for people who will never sign in, such as customers.
+
+`sixb dev` and `sixb typegen` generate their types. Set `users` in `sixb.config.ts` itself: `sixb typegen` looks for it there, and loads the config only when it finds it. It then needs the environment variables the config requires, in CI too.
+
+An attribute you remove from the code is no longer returned. Neither is a value that no longer fits its type, until you set it again.
 
 ### When someone leaves
 
@@ -51,7 +118,7 @@ The directory lifts only the suspensions it made: a person it suspended is react
 
 ## Read the member directory
 
-The member directory lists the project's members with their name, email, avatar, and status. Use it to show who a [user reference](../ontology/properties.md#reference-a-user) points at, or to let someone pick a colleague.
+The member directory lists the project's members with their name, email, avatar, status, and [attributes](#add-what-your-project-knows). Use it to show who a [user reference](../ontology/properties.md#reference-a-user) points at, or to let someone pick a colleague.
 
 Reading it requires `can.view(project.users)`, which also shows who is in each group. `every.object()`
 and other grants do not include it.
@@ -81,10 +148,12 @@ const ava = await sixb.users.get({ email: "ava@acme.com" })
 
 | Method | Returns |
 | --- | --- |
-| `list({ status, search, group, limit, offset })` | `{ users, hasMore, total }`, oldest member first. `status` is `"active"` (the default), `"suspended"`, or `"all"`. `search` matches part of a name or email, ignoring case, and has at most 200 characters. `group` keeps the members of one group: its definition, its ID, or the value of a [`ref.group()`](../ontology/properties.md#reference-a-group) property. `limit` is 1 to 200, 50 by default. |
+| `list({ status, search, group, limit, offset })` | `{ users, hasMore, total }`, oldest member first. `status` is `"pending"`, `"active"`, `"suspended"`, or `"all"`. Without it, everyone but suspended members. `search` matches part of a name or email, ignoring case, and has at most 200 characters. `group` keeps the members of one group: its definition, its ID, or the value of a [`ref.group()`](../ontology/properties.md#reference-a-group) property. `limit` is 1 to 200, 50 by default. |
 | `listGroups()` | `{ id, label?, description? }` for each group your project defines. |
-| `get(userRef(id))` | `{ id, email, displayName?, avatarUrl?, status }`, or `null` when no member has this id. |
+| `get(userRef(id))` | `{ id, email, displayName?, avatarUrl?, status, attributes }`, or `null` when no member has this id. |
 | `get({ email })` | The member with exactly this email, ignoring case, suspended or not, or `null`. Use `list({ search })` to match part of an address. |
+| `add({ email, displayName, attributes })` | The new member, [`pending`](#name-someone-before-they-sign-in), or the one who has this email. |
+| `update(user, { attributes, displayName, email })` | The member, changed. Another name or email only until they sign in. |
 
 Over HTTP, `GET /api/users?search=ava&status=all` takes the same options as query parameters, and `GET /api/users/:userId` returns one member or `404`. `GET /api/users?email=ava@acme.com` looks a member up by email and returns a page of at most one; it takes no other option. `GET /api/groups` returns the project's groups. All of them accept [access tokens](#service-accounts-and-tokens). In React, use [`useUsers`](../client/overview.md#list-members). From a terminal or the agent's sandbox, use `sixb users list`, `sixb users search <text>`, `sixb users get <user-id|email>`, and `sixb users groups`.
 
@@ -98,12 +167,12 @@ Sixb publishes an event when membership changes. Use them to onboard new members
 
 | Event | When | Payload |
 | --- | --- | --- |
-| `user.joined` | A person signs in for the first time, which creates their account. | `user`, `invitationId` when they accepted an invitation |
+| `user.joined` | A person signs in for the first time, whether they were added before or not. | `user`, `invitationId` when they accepted an invitation |
 | `user.invited` | An invitation is created, and sent when your sign-in method sends invitations. Inviting the same person again publishes it again. | `invitationId`, `email`, `expiresAt`, `requestedBy` |
 | `user.suspended`, `user.reactivated` | A member's status changes. | `user`, and `requestedBy` when an administrator changed it. Without `requestedBy`, the identity provider's directory or your code did. |
-| `user.profile.updated` | The member's name or picture changes. | `user`, `changes`, and `requestedBy` when the member edited it. Without `requestedBy`, their identity provider changed it at sign-in. |
+| `user.profile.updated` | The member's name, picture, or attributes change, or a pending member's email. | `user`, `changes`, and `requestedBy` when the member or an administrator edited it. Without `requestedBy`, their identity provider or your code did. |
 
-`user` is the member's profile, as [`sixb.users.get`](#read-the-member-directory) returns it. `changes` holds only the fields that changed, each with its operation (`created`, `updated` or `cleared`) and values. Saving the values a member already has, such as the same name, publishes nothing.
+`user` is the member's profile, as [`sixb.users.get`](#read-the-member-directory) returns it. `changes` holds only the fields that changed, each with its operation (`created`, `updated` or `cleared`) and values; attributes are under `changes.attributes`. Saving the values a member already has, such as the same name, publishes nothing.
 
 Select them with `events.users()` in a schedule, and start a workflow from it:
 
