@@ -5,6 +5,7 @@ import {
   type AgentStorage,
   AgentStorageError,
   type ConversationAgentRunRecord,
+  type FinishQueuedAgentRunInput,
 } from "../storage/agents"
 import { isAwaitingApprovalRun, stopAgentTurn } from "./approvals"
 import { AgentRequestError } from "./errors"
@@ -31,8 +32,8 @@ export async function cancelAgentRun(
 
   let current = run
   if (current.status === "queued") {
-    const queued = await cancelQueuedRun(runtime, storage, current)
-    if (queued.cancelled) {
+    const queued = await endQueuedRun(runtime, storage, current, { status: "cancelled" })
+    if (queued.ended) {
       if (queued.run.kind !== "conversation") {
         throw new Error(`[Sixb] Agent run '${queued.run.id}' changed kind.`)
       }
@@ -93,43 +94,44 @@ export async function requestAgentRunCancel(
 }
 
 /**
- * Cancel a queued run before any worker starts it. The worker may have started it after the
- * caller's read but before `finishQueued` locked it: then the run comes back as it is now, for the
- * caller to stop as a running one. A retained control record is safe even if the worker has not
- * attached its cancel subscription yet.
+ * End a queued run before any runner starts it: cancelled, or failed with why nothing could start
+ * it. A runner may have started it after the caller's read but before `finishQueued` locked it: then
+ * the run comes back as it is now, for the caller to stop as a running one. A retained control record
+ * is safe even if the worker has not attached its cancel subscription yet.
  */
-export async function cancelQueuedRun(
+export async function endQueuedRun(
   runtime: Pick<SixbRuntimeContext, "projectId" | "broker">,
   storage: AgentStorage,
-  run: AgentRunRecord
+  run: AgentRunRecord,
+  end: Pick<FinishQueuedAgentRunInput, "status" | "error">
 ): Promise<
-  | { readonly cancelled: true; readonly run: AgentRunRecord }
-  | { readonly cancelled: false; readonly run: AgentRunRecord | null }
+  | { readonly ended: true; readonly run: AgentRunRecord }
+  | { readonly ended: false; readonly run: AgentRunRecord | null }
 > {
   try {
-    const cancelled = await storage.runs.finishQueued({
+    const ended = await storage.runs.finishQueued({
+      ...end,
       projectId: runtime.projectId,
       id: run.id,
-      status: "cancelled",
     })
-    await publishQueuedRunCancellation(runtime, cancelled)
-    return { cancelled: true, run: cancelled }
+    await publishQueuedRunEnd(runtime, ended)
+    return { ended: true, run: ended }
   } catch (error) {
     if (!(error instanceof AgentStorageError) || error.code !== "invalid_state") throw error
   }
 
   const current = await storage.runs.getById({ projectId: runtime.projectId, id: run.id })
-  return { cancelled: false, run: current }
+  return { ended: false, run: current }
 }
 
-/** The run is cancelled once stored; its stream learns it best-effort. */
-async function publishQueuedRunCancellation(
+/** The run has ended once stored; its stream learns it best-effort. */
+async function publishQueuedRunEnd(
   runtime: Pick<SixbRuntimeContext, "broker">,
   run: AgentRunRecord
 ): Promise<void> {
   try {
     await publishAgentRunFinished(runtime.broker, run)
   } catch (error) {
-    console.error(`[Sixb] Agent run '${run.id}' cancellation stream publish failed:`, error)
+    console.error(`[Sixb] Agent run '${run.id}' ${run.status} stream publish failed:`, error)
   }
 }

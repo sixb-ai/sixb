@@ -3,9 +3,7 @@ import { join, relative, sep } from "node:path"
 import type { Sandbox, SandboxRequestCredential } from "@sixb/core"
 import {
   AgentExecutionLostError,
-  AgentRunRefusedError,
   type AgentRunSession,
-  claimAgentRunChildOverHttp,
   claimAgentRunOverHttp,
   type HttpAgentRunSessionInput,
 } from "@sixb/core/internal/agents"
@@ -16,6 +14,7 @@ import {
   type BackgroundCommandStatus,
   stopLeftRunning,
 } from "./background-commands"
+import { claimChildOverHttp } from "./child-claim"
 import { ChildRunner, holdChildLeases } from "./run-child"
 import { runConversationTurn } from "./run-conversation-turn"
 import { runApiCredential, runnerTokenFor, runTokenFor } from "./run-credential"
@@ -155,7 +154,7 @@ export class ComputerRunner {
     this.renewals.set(run.id, renewing.now)
     const turnSignal = AbortSignal.any([signal, lost.signal])
     const settings = computerSettings(run.projectId, apiUrl)
-    const children = this.childRunner(turn, settings)
+    const children = this.childRunner(session, turn, settings, (error) => lost.abort(error))
 
     try {
       await runConversationTurn({
@@ -284,27 +283,26 @@ export class ComputerRunner {
   }
 
   private childRunner(
+    session: AgentRunSession<ConversationAgentRunRecord>,
     turn: HttpAgentRunSessionInput<ConversationAgentRunRecord>,
-    settings: AgentRunSettings
+    settings: AgentRunSettings,
+    /** Ends the turn, keeping its work: it waits for a child that neither starts nor ends. */
+    stopTurn: (error: unknown) => void
   ): ChildRunner {
     return new ChildRunner({
       settings,
       capacity: this.options.childCapacity ?? 4,
-      claim: async (run, { leaseExpiresAt, stop }) => {
+      claim: async (run, claim) => {
         try {
-          return await claimAgentRunChildOverHttp(turn, {
-            childRunId: run.id,
-            leaseExpiresAt,
-            signal: stop,
+          return await claimChildOverHttp({
+            ...claim,
+            session,
+            turn,
+            run,
+            onFailure: (error) => this.options.onFailure?.(error),
           })
         } catch (error) {
-          if (
-            stop.aborted ||
-            error instanceof AgentRunRefusedError ||
-            error instanceof AgentExecutionLostError
-          ) {
-            return null
-          }
+          stopTurn(error)
           throw error
         }
       },

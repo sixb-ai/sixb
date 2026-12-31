@@ -1077,6 +1077,47 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       expect((await otherTurn.children.cancel(queued.id)).status).toBe("cancelled")
       otherTurn.close()
     })
+
+    // Removal proof: rethrow invalid_state from endQueuedRun; failing a child that started meanwhile
+    // throws. Drop the parent check in agentRunChildren.fail; a turn fails itself.
+    test("fails a queued child nothing could start, and leaves one that started alone", async () => {
+      const { host, storage, run } = await seedAgentRun()
+      const turn = await claim(host, { run, leaseExpiresAt: LEASE })
+      if (!turn) throw new Error("Expected the run to be claimed.")
+      const error = {
+        code: "agent.execution_failed",
+        message: "The subagent could not start.",
+        retryable: false,
+        at: "2026-12-31T09:00:00.000Z",
+      } as const
+
+      expect(
+        await turn.children.fail(run.id, error).catch((error: Error) => error.message)
+      ).toMatch(/stops only its own children/)
+      const spawned = await spawnChild(storage, turn)
+      expect(await turn.children.fail(spawned.id, error)).toMatchObject({
+        id: spawned.id,
+        status: "failed",
+        error: { message: "The subagent could not start." },
+      })
+      expect(await turn.children.activeCount()).toBe(0)
+      turn.close()
+
+      const started = await seedAgentRun()
+      const other = await claim(started.host, { run: started.run, leaseExpiresAt: LEASE })
+      if (!other) throw new Error("Expected the run to be claimed.")
+      const queued = await spawnChild(started.storage, other)
+      const child = await claim(started.host, {
+        run: queued,
+        leaseExpiresAt: LEASE,
+        cancelWith: [started.run.id],
+      })
+      if (!child) throw new Error("Expected the child to be claimed.")
+      expect((await other.children.fail(queued.id, error)).status).toBe("running")
+      await child.assertOwned()
+      other.close()
+      child.close()
+    })
   })
 
   describe("a run's memory", () => {

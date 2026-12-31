@@ -125,6 +125,8 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     session.threads.messages(input as Parameters<AgentRunSession["threads"]["messages"]>[0]),
   // It only carries live records, as any operation may.
   events: () => null,
+  "children.fail": (session, args) =>
+    session.children.fail(...(args as Parameters<AgentRunSession["children"]["fail"]>)),
   callTool: (session, [call, options], signal) =>
     session.callTool(call as Parameters<AgentRunSession["callTool"]>[0], {
       ...((options ?? {}) as { maxFileBytes?: number; contextDirectory?: string }),

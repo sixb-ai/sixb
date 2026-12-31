@@ -19,7 +19,7 @@ import type { AiCostSummary } from "../storage/ai-cost"
 import type { AiModelCallUsage } from "../storage/ai-usage"
 import { resolveTurnAccounting } from "./accounting"
 import { isPausedSubagentRun, turnResumeReadiness } from "./approvals"
-import { cancelQueuedRun, requestAgentRunCancel } from "./cancel"
+import { endQueuedRun, requestAgentRunCancel } from "./cancel"
 import {
   type AgentChildQuestion,
   deferredChildQuestion,
@@ -162,8 +162,10 @@ export async function cancelAgentChildRun(
 ): Promise<AgentRunRecord> {
   let current: AgentRunRecord | null = run
   if (run.status === "queued") {
-    const queued = await cancelQueuedRun(runtime, requireAgents(runtime), run)
-    if (queued.cancelled) return queued.run
+    const queued = await endQueuedRun(runtime, requireAgents(runtime), run, {
+      status: "cancelled",
+    })
+    if (queued.ended) return queued.run
     current = queued.run
   }
 

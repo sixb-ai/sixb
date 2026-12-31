@@ -8,6 +8,7 @@ import type {
   AgentRunRecord,
   AgentStorage,
   CreateSubagentRunInput,
+  FinishQueuedAgentRunInput,
   ListAgentMessagesInput,
   ListAgentMessagesResult,
   ListThreadSubagentsInput,
@@ -15,7 +16,7 @@ import type {
 } from "../storage/agents"
 import { runAdmissionTransaction } from "../workers/run-admission"
 import { type AgentChildApprovalAwaiting, listChildApprovalsAwaiting } from "./approvals"
-import { cancelQueuedRun, requestAgentRunCancel } from "./cancel"
+import { endQueuedRun, requestAgentRunCancel } from "./cancel"
 import { createSubagentExecutionId, createSubagentRunId, createSubagentThreadId } from "./ids"
 import { AgentRunRefusedError, fenced } from "./run-fence"
 import { listSubagentThreadRuns } from "./subagent-runs"
@@ -63,6 +64,15 @@ export interface AgentRunChildren {
    * but this turn's own children.
    */
   cancel(runId: string): Promise<SubagentRunRecord>
+  /**
+   * End one of this turn's queued children as failed: its runner could not start it, and nothing
+   * else would, so the turn would wait for it without end. One that started or ended is returned as
+   * it is. Refused for any run but this turn's own children.
+   */
+  fail(
+    runId: string,
+    error: NonNullable<FinishQueuedAgentRunInput["error"]>
+  ): Promise<SubagentRunRecord>
 }
 
 /**
@@ -170,6 +180,15 @@ export function agentRunChildren(
     const found = await agents.runs.getById({ projectId, id: runId })
     return found && (await scope.includes(found.threadId)) ? found : null
   }
+  const ownChild = async (runId: string) => {
+    const child = await get(runId)
+    if (child?.kind !== "subagent" || child.parentRunId !== run.id) {
+      throw new AgentRunRefusedError(
+        `[Sixb] Agent run '${run.id}' stops only its own children, not '${runId}'.`
+      )
+    }
+    return child
+  }
 
   return {
     get,
@@ -254,15 +273,10 @@ export function agentRunChildren(
       )
     },
     async cancel(runId) {
-      const child = await get(runId)
-      if (child?.kind !== "subagent" || child.parentRunId !== run.id) {
-        throw new AgentRunRefusedError(
-          `[Sixb] Agent run '${run.id}' stops only its own children, not '${runId}'.`
-        )
-      }
+      const child = await ownChild(runId)
       if (child.status === "queued") {
-        const queued = await cancelQueuedRun(host, agents, child)
-        if (queued.cancelled) return requireSubagent(queued.run)
+        const queued = await endQueuedRun(host, agents, child, { status: "cancelled" })
+        if (queued.ended) return requireSubagent(queued.run)
         // A worker started it meanwhile: it is stopped as a running one.
         if (queued.run?.status !== "running") return requireSubagent(queued.run ?? child)
       } else if (child.status !== "running") {
@@ -270,6 +284,11 @@ export function agentRunChildren(
       }
       await requestAgentRunCancel({ projectId, broker: host.broker, storage: agents }, child.id)
       return child
+    },
+    async fail(runId, error) {
+      const child = await ownChild(runId)
+      const { run: current } = await endQueuedRun(host, agents, child, { status: "failed", error })
+      return requireSubagent(current ?? child)
     },
     async clearAttempt({ threadId, runId }) {
       // Only an attempt that ended, of a child of this conversation, in that child's thread.

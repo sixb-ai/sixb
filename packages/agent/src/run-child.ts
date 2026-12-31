@@ -45,8 +45,8 @@ export interface ChildRunnerHost {
   /** How many children run here at once, across every turn; the rest wait their turn queued. */
   readonly capacity: number
   /**
-   * Claim a queued child, retrying while `stop` holds: nothing redelivers a child, and its parent
-   * waits on it. Null when it can't be claimed, such as once its parent ended.
+   * Claim a queued child, again when a claim fails: nothing redelivers a child, and its parent
+   * waits on it, so one that can't be claimed is ended failed. Null then, and once its parent ended.
    */
   claim(
     run: SubagentRunRecord,
