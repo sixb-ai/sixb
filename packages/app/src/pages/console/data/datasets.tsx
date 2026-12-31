@@ -121,7 +121,15 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
     [data, syncs, pipelines]
   )
   const items = data?.map((dataset): DefinitionItem => {
-    const { id, folder, schema, latestVersion } = dataset
+    const { id, folder, schema, latestVersion, syncIds, targetPipelineIds } = dataset
+    const writers: readonly DatasetWriter[] = [
+      ...syncIds.map((syncId) => ({ kind: "sync" as const, id: syncId })),
+      ...targetPipelineIds.map((pipelineId) => ({ kind: "pipeline" as const, id: pipelineId })),
+    ]
+    // Where one of several fails, its runs are what says why.
+    const failing = writers.find(
+      (writer) => (writer.kind === "sync" ? syncs : pipelines).byId.get(writer.id)?.failing
+    )
     const rows = latestVersion?.rowCount
     return {
       id,
@@ -131,7 +139,7 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
       brief: latestVersion
         ? messages.common.rows(rows ?? 0, numbers.count(rows))
         : messages.datasets.declared,
-      panel: <DatasetPanel dataset={dataset} />,
+      panel: <DatasetPanel dataset={dataset} writer={failing ?? writers[0]} />,
     }
   })
 
@@ -154,14 +162,26 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
   )
 }
 
-function DatasetPanel({ dataset }: { readonly dataset: ListDatasetsResponse[number] }) {
+/** A sync or a pipeline that writes a dataset. */
+interface DatasetWriter {
+  readonly kind: "sync" | "pipeline"
+  readonly id: string
+}
+
+function DatasetPanel({
+  dataset,
+  writer,
+}: {
+  readonly dataset: ListDatasetsResponse[number]
+  /** Whose runs it shows. */
+  readonly writer: DatasetWriter | undefined
+}) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
   const format = useFormat()
   const numbers = useNumbers()
-  // Its runs are those of the first of what writes it.
-  const syncId = dataset.syncIds[0]
-  const pipelineId = syncId === undefined ? dataset.targetPipelineIds[0] : undefined
+  const syncId = writer?.kind === "sync" ? writer.id : undefined
+  const pipelineId = writer?.kind === "pipeline" ? writer.id : undefined
   const shown = { retry: false, refetchInterval: pollRuns }
   const syncRuns = useQuery({
     ...listSyncRunsOptions({ query: { syncId, limit: PANEL_RUNS, order: "desc" } }),
@@ -198,7 +218,7 @@ function DatasetPanel({ dataset }: { readonly dataset: ListDatasetsResponse[numb
       runHref={pipelineId ? (runId) => pipelineHref(pipelineId, runId) : undefined}
       logs={syncId ? "sync" : "pipeline"}
     >
-      <WhereItSits kind="dataset" id={dataset.id} inPanel />
+      <WhereItSits kind="dataset" id={dataset.id} writerId={writer?.id} inPanel />
     </DefinitionPanel>
   )
 }

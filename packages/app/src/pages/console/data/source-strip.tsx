@@ -131,16 +131,19 @@ function StepState({ state }: { readonly state: ChainStepState | undefined }) {
 export function WhereItSits({
   kind,
   id,
+  writerId,
   inPanel = false,
 }: {
   readonly kind: "sync" | "dataset" | "pipeline" | "projection"
   readonly id: string
+  /** Of what writes a dataset, the one it is shown to come from. */
+  readonly writerId?: string
   /** In the panel beside a list, rather than on a page. */
   readonly inPanel?: boolean
 }) {
   const messages = useDataMessages().flow
   const { flow } = useDataFlow()
-  const steps = useMemo(() => chainThrough(flow, kind, id), [flow, kind, id])
+  const steps = useMemo(() => chainThrough(flow, kind, id, writerId), [flow, kind, id, writerId])
   // Alone, it only names the page it is on.
   if (steps.length < 2) return null
 
