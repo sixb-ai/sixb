@@ -1,7 +1,7 @@
 /**
  * The way data takes through a project: connector, sync, dataset, pipeline, dataset, projection,
  * object type. Plain functions over what the API lists. Where the way splits, it follows the first
- * branch and counts the others.
+ * branch and counts the others; of several that write a dataset, the first that fails.
  */
 import type {
   ListPipelinesResponse,
@@ -38,14 +38,18 @@ export interface ChainStep {
   readonly others: number
 }
 
-/** The whole way through one sync, dataset, pipeline or projection. */
+/**
+ * The whole way through one sync, dataset, pipeline or projection. `writerId` picks which of the
+ * syncs and pipelines that write a dataset it comes from.
+ */
 export function chainThrough(
   flow: DataFlow,
   kind: "sync" | "dataset" | "pipeline" | "projection",
-  id: string
+  id: string,
+  writerId?: string
 ): readonly ChainStep[] {
   if (kind === "dataset") {
-    return once([...above(flow, id, new Set()), ...below(flow, id, new Set())])
+    return once([...above(flow, id, new Set(), { writerId }), ...below(flow, id, new Set())])
   }
 
   if (kind === "pipeline") {
@@ -60,9 +64,12 @@ export function chainThrough(
       results.find((output) => below(flow, output, new Set()).length > 0) ??
       results[0] ??
       steps.at(-1)?.output.id
-    return result === undefined
-      ? [step("pipeline", id, { run: pipeline.latestRun })]
-      : once([...above(flow, result, new Set()), ...below(flow, result, new Set())])
+    if (result === undefined) return [step("pipeline", id, { run: pipeline.latestRun })]
+    return once([
+      ...throughPipeline(flow, pipeline, result, new Set([result])),
+      step("dataset", result),
+      ...below(flow, result, new Set()),
+    ])
   }
 
   if (kind === "sync") {
@@ -106,26 +113,67 @@ function once(steps: readonly ChainStep[]): readonly ChainStep[] {
 }
 
 /** Everything that leads to a dataset, and the dataset. `seen` ends a loop between pipelines. */
-function above(flow: DataFlow, datasetId: string, seen: Set<string>, others = 0): ChainStep[] {
+function above(
+  flow: DataFlow,
+  datasetId: string,
+  seen: Set<string>,
+  { others = 0, writerId }: { readonly others?: number; readonly writerId?: string } = {}
+): ChainStep[] {
   if (seen.has(datasetId)) return []
   seen.add(datasetId)
-  const here = step("dataset", datasetId, { others })
 
-  const [sync, ...moreSyncs] = flow.syncs.filter(
-    (candidate) => candidate.target.dataset.id === datasetId
+  const writers = writersOf(flow, datasetId)
+  const writer =
+    writers.find(({ id }) => id === writerId) ??
+    writers.find(({ state }) => state === "failed") ??
+    writers[0]
+  return [
+    ...(writer?.steps(writers.length - 1, seen) ?? []),
+    step("dataset", datasetId, { others }),
+  ]
+}
+
+interface Writer {
+  readonly id: string
+  readonly state: ChainStepState
+  /** The way to it, and itself, with how many others write the same dataset. */
+  readonly steps: (others: number, seen: Set<string>) => ChainStep[]
+}
+
+/** What writes a dataset, its syncs first. */
+function writersOf(flow: DataFlow, datasetId: string): readonly Writer[] {
+  const syncs = flow.syncs.filter(({ target }) => target.dataset.id === datasetId)
+  const pipelines = flow.pipelines.filter((pipeline) =>
+    stepsOf(pipeline).some(({ output }) => output.id === datasetId)
   )
-  const [pipeline, ...morePipelines] = flow.pipelines.filter((candidate) =>
-    stepsOf(candidate).some(({ output }) => output.id === datasetId)
-  )
-  if (sync) {
-    return [...syncSteps(sync, moreSyncs.length + morePipelines.length + (pipeline ? 1 : 0)), here]
-  }
-  if (!pipeline) return [here]
+
+  return [
+    ...syncs.map((sync) => ({
+      id: sync.id,
+      state: syncState(sync),
+      steps: (others: number) => syncSteps(sync, others),
+    })),
+    ...pipelines.map((pipeline) => ({
+      id: pipeline.id,
+      state: pipeline.latestRun?.status ?? ("never" as const),
+      steps: (others: number, seen: Set<string>) =>
+        throughPipeline(flow, pipeline, datasetId, seen, others),
+    })),
+  ]
+}
+
+/** What leads to a pipeline that writes a dataset, and the pipeline. */
+function throughPipeline(
+  flow: DataFlow,
+  pipeline: Pipeline,
+  datasetId: string,
+  seen: Set<string>,
+  others = 0
+): ChainStep[] {
   const [input, ...moreInputs] = inputsOf(pipeline, datasetId)
   return [
-    ...(input === undefined ? [] : above(flow, input, seen, moreInputs.length)),
-    step("pipeline", pipeline.id, { run: pipeline.latestRun, others: morePipelines.length }),
-    here,
+    ...(input === undefined ? [] : above(flow, input, seen, { others: moreInputs.length })),
+    step("pipeline", pipeline.id, { run: pipeline.latestRun, others }),
   ]
 }
 
