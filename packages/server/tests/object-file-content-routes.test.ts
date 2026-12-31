@@ -237,7 +237,7 @@ describe("object file content routes", () => {
       contentRequest(path, { headers: { "if-none-match": updated.headers.get("etag")! } })
     )
     expect(renamed.status).toBe(200)
-    expect(renamed.headers.get("content-type")).toBe("text/plain")
+    expect(renamed.headers.get("content-type")).toBe("text/plain;charset=utf-8")
     expect(renamed.headers.get("content-disposition")).toContain("renamed.txt")
     expect(await renamed.text()).toBe("replacement pdf")
   })
