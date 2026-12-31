@@ -8,10 +8,22 @@ const SENSITIVE_KEY =
 const PRIVATE_CONTAINER =
   /^(?:request|response)(?:body|headers)?$|^(?:headers|body|payload|env|environment)$/i
 
-/** What a secret in a text is called, after any prefix: `MY_API_KEY`, `awsSecretAccessKey`. */
+/**
+ * What a secret in a text is called, after any prefix: `MY_API_KEY`, `awsSecretAccessKey`. A count
+ * of tokens is not one: `max_tokens: 4096`.
+ */
 const SECRET_NAMES =
-  "password|passwd|pwd|passphrase|secret|token|(?:api|access|account|private|secret|signing|encryption)[-_ ]?key|credential|signature"
-const QUOTED = `"[^"\\r\\n]*"|'[^'\\r\\n]*'`
+  "(?:password|passwd|pwd|passphrase|secret|token(?!s[\\\\\"']*\\s*[=:]\\s*\\d{1,9}\\b)|(?:api|access|account|private|secret|signing|encryption)[-_ ]?key|credential|signature)s?"
+/** With quotes escaped in it, then as it reads without them, or in a JSON text: `\\"value\\"`. */
+const QUOTED = [`"`, `'`]
+  .flatMap((quote) => [
+    `${quote}(?:\\\\.|[^${quote}\\\\\\r\\n])*${quote}`,
+    `\\\\*${quote}[^${quote}\\r\\n]*${quote}?`,
+  ])
+  .join("|")
+/** Of an address without a scheme, `user:password@host:5432`: a package's version has no host. */
+const USERINFO =
+  /(?<![\w.%+-])[\w.%+-]{1,100}:[^\s/@"']{1,200}@(?=[a-z][\w.-]*(?::\d{2,5}\b|[/(]))/gi
 
 /** Matches a name up to its value, as in `name=`, `name: ` and `"name":`, escaped or not. */
 function assigned(names: string): string {
@@ -59,6 +71,7 @@ export function createFailureRedactor() {
       )
       // URLs may carry userinfo, signed query parameters, or credentials in the path.
       .replace(/(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/[^\s<>"']+/gi, REDACTED)
+      .replace(USERINFO, `${REDACTED}@`)
       // Headers whose value has spaces and several parts: unless quoted, it ends with the line.
       .replace(
         new RegExp(`${assigned("authorization|cookie")}(?:${QUOTED}|[^\\r\\n]+)`, "gi"),

@@ -124,6 +124,14 @@ describe("a failed run's last line", () => {
     "Authorization: Token hunter2",
     "Cookie: theme=dark; session=hunter2",
     "Set-Cookie: a=b; session=hunter2",
+    "credentials=hunter2",
+    "tokens: hunter2",
+    'password="a\\"b hunter2"',
+    'password="C:\\my dir hunter2\\"',
+    'password="ab hunter2',
+    JSON.stringify({ body: '{"password":"ab hunter2"}' }),
+    "app:hunter2@db.example.com:5432/orders",
+    "app:hunter2@tcp(db:3306)/orders",
   ])("holds no credential of %p", async (message) => {
     const { host, fail, lines } = setUp()
     fail(new Error(`${message}\nThe request failed`))
@@ -145,9 +153,12 @@ describe("a failed run's last line", () => {
     expect(performance.now() - startedAt).toBeLessThan(2_000)
   })
 
-  test("keeps what only looks like one", async () => {
+  test.each([
+    "Row 1,204: primary key 'k-1' and foreign key: orders.id do not match",
+    "max_tokens: 64000 is over 32000 for this model",
+    "npm:react@18.2.0/index.js is missing, ask grace@example.com",
+  ])("keeps what only looks like one: %p", async (message) => {
     const { host, fail, lines } = setUp()
-    const message = "Row 1,204: primary key 'k-1' and foreign key: orders.id do not match"
     fail(new Error(message))
     await flushSixbErrors(host)
     expect((await lines())[0]?.message).toBe(message)
