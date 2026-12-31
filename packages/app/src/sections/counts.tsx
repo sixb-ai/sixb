@@ -15,7 +15,7 @@ import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import {
-  connectorsToReconnect,
+  connectorsAtFault,
   isFailing,
   isSyncAtFault,
   isSyncFailing,
@@ -89,8 +89,9 @@ function CountBadge({ holds, failing = 0, running = 0 }: PageCount) {
 const dotClass = "size-1.5 shrink-0 rounded-full"
 
 /**
- * What the navigation says beside each page, by its path. A count this person may not read is left
- * out, and nothing is read for someone who may not open the Console.
+ * What the navigation says beside each page, by its path. A failure is marked where it is, not on
+ * each page it shows on: a sync's under Syncs, not under the dataset it writes. A count this person
+ * may not read is left out, and nothing is read for someone who may not open the Console.
  */
 function usePageCounts(enabled: boolean): Readonly<Record<string, PageCount>> {
   const open = { enabled, retry: false, staleTime: 30_000 } as const
@@ -112,8 +113,9 @@ function usePageCounts(enabled: boolean): Readonly<Record<string, PageCount>> {
   const pipelineDay = useRunDay("pipeline", open)
   const projectionDay = useRunDay("projection", open)
   const workflowDay = useRunDay("workflow", open)
+  const webhookDay = useRunDay("webhook", open)
 
-  const connectorsSignedOut = connectorsToReconnect(syncs ?? []).size
+  const connectorsFailing = connectorsAtFault(connectors ?? [], syncs ?? [], webhookDay).length
   const projections = projectionLists && Object.values(projectionLists).flat()
   const pipelinesFailing = countWhere(pipelines, pipelineDay, isFailing)
   const projectionsFailing = countWhere(projections, projectionDay, isFailing)
@@ -124,12 +126,12 @@ function usePageCounts(enabled: boolean): Readonly<Record<string, PageCount>> {
       running: active?.runs.filter((run) => run.status === "running").length,
       failing:
         countWhere(syncs, syncDay, isSyncAtFault) +
-        connectorsSignedOut +
+        connectorsFailing +
         pipelinesFailing +
         projectionsFailing +
         workflowsFailing,
     },
-    "/console/connectors": { holds: connectors?.length, failing: connectorsSignedOut },
+    "/console/connectors": { holds: connectors?.length, failing: connectorsFailing },
     "/console/syncs": { holds: syncs?.length, failing: countWhere(syncs, syncDay, isSyncFailing) },
     "/console/datasets": { holds: datasets?.length },
     "/console/pipelines": { holds: pipelines?.length, failing: pipelinesFailing },

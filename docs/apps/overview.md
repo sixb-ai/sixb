@@ -283,8 +283,8 @@ in any provider of your layout that it needs.
 
 The Console opens on the **Overview**. **Needs attention** lists what failed the last time it ran,
 with its error and since when; runs that take much longer than they usually do; and connectors with
-an account to reconnect. **Running** lists every run under way or queued. An action's failures are
-only counted in the last 24 hours, as whoever applied it saw the error.
+an account to reconnect or a webhook that fails. **Running** lists every run under way or queued. An
+action's failures are only counted in the last 24 hours, as whoever applied it saw the error.
 
 **Cancel run** stops a sync, a pipeline, a projection or a workflow that is queued or under way, from
 the Overview, the list's panel or its own page. It says first what stays of the run's work. See

@@ -493,7 +493,22 @@ describe("the Console's own page", () => {
           ],
         ],
         [listPipelinesQueryKey(), []],
-        [listConnectorsQueryKey(), [{ id: "outlook" }, { id: "crm" }]],
+        [
+          listConnectorsQueryKey(),
+          [
+            { id: "outlook", webhooks: [] },
+            { id: "crm", webhooks: [{ id: "deals" }, { id: "people" }] },
+            { id: "erp", webhooks: [{ id: "orders" }] },
+          ],
+        ],
+        [
+          getRunDayQueryKey({ query: { kind: "webhook" } }),
+          {
+            from: "2026-12-29T12:00:00.000Z",
+            to: "2026-12-30T12:00:00.000Z",
+            definitions: [failingDay("crm/deals"), failingDay("crm/people")],
+          },
+        ],
         [
           getRunDayQueryKey({ query: { kind: "sync" } }),
           {
@@ -514,9 +529,10 @@ describe("the Console's own page", () => {
         ?.parentElement?.querySelector('[data-slot="sidebar-menu-badge"]')?.textContent
 
     // The two syncs that wait on one connector are one thing to mend, though their runs failed.
-    expect(badge("overview")).toBe("2 running23 failing3")
+    expect(badge("overview")).toBe("2 running24 failing4")
     expect(badge("syncs")).toBe("4 failing5")
-    expect(badge("connectors")).toBe("1 failing2")
+    // An account that signed out on one, and on another two webhooks.
+    expect(badge("connectors")).toBe("2 failing3")
     expect(badge("pipelines")).toBe("0")
     // Neither loaded nor failing, so nothing is said.
     expect(badge("workflows")).toBeUndefined()

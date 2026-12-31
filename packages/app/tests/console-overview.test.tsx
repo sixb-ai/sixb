@@ -100,9 +100,17 @@ const days: Record<string, readonly object[]> = {
     }),
     day("sync-google-mail", { failed: 1, failing: { since: ago(20), inARow: 1 } }),
   ],
+  webhook: [
+    day("github/push", { failed: 1, failing: { since: ago(5), inARow: 1 } }),
+    day("github/release"),
+  ],
 }
 
 const project = {
+  "/api/connectors": [
+    { id: "google", type: "google", syncIds: [], webhooks: [] },
+    { id: "github", type: "github", syncIds: [], webhooks: [{ id: "push" }, { id: "release" }] },
+  ],
   "/api/syncs": [
     sync("sync-mercury-customers", { latestRun: failed("mercury") }),
     sync("sync-github-files"),
@@ -173,17 +181,18 @@ function rows(view: ReturnType<typeof renderOverview>, heading: RegExp) {
   return within(section as HTMLElement).getAllByRole("listitem")
 }
 
-test("lists what fails first, then late runs and accounts that signed out", async () => {
+test("lists what fails first, then late runs and the connectors at fault", async () => {
   const view = renderOverview(project)
   await waitFor(() => view.getByText(/3 in a row since/))
 
   const attention = rows(view, /^Needs attention/).map((row) => row.textContent)
-  expect(attention).toHaveLength(4)
+  expect(attention).toHaveLength(5)
   expect(attention[0]).toContain("invoicesNo such columnPipelineSince")
   expect(attention[1]).toContain("mercury / customersMercury answered 401Sync3 in a row since")
   expect(attention[2]).toContain("github / filesUsually 1mSyncRunning 1h 30m")
   // One connector, not each of its syncs, whatever failed on the accounts that signed out.
   expect(attention[3]).toContain("google2 accounts")
+  expect(attention[4]).toContain("github1 webhook failing")
 })
 
 test("lists every run under way, with how far it is", async () => {
@@ -227,6 +236,7 @@ test("a row opens its panel on the page, and the arrow keys pass one listed twic
 test("a project with nothing wrong and nothing running says so", async () => {
   const quiet = {
     ...project,
+    "/api/connectors": [],
     "/api/syncs": [sync("sync-mercury-invoices")],
     "/api/pipelines": [],
     "/api/runs/active": { runs: [], total: 0 },
@@ -255,13 +265,14 @@ test("a day that did not load for one kind leaves the others, and says so", asyn
   const view = renderOverview({ ...project, noDay: "pipeline" })
   await waitFor(() => view.getByText(/3 in a row since/))
   await waitFor(() => view.getByText("The last 24 hours could not be loaded."))
-  expect(rows(view, /^Needs attention/)).toHaveLength(4)
+  expect(rows(view, /^Needs attention/)).toHaveLength(5)
 })
 
 test("what failed and runs again still needs attention", async () => {
   const again = { id: "run-again", status: "running", startedAt: ago(1) }
   const view = renderOverview({
     ...project,
+    "/api/connectors": [],
     "/api/syncs": [sync("sync-mercury-customers", { latestRun: again })],
     "/api/pipelines": [],
   })

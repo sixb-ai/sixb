@@ -131,6 +131,18 @@ describe("where data comes from and goes", () => {
     )
   })
 
+  // Regression proof: walk the whole way below each output to choose one, and this takes minutes.
+  test("is found at once through a long line of pipelines", () => {
+    const long: DataFlow = {
+      syncs: [],
+      pipelines: Array.from({ length: 40 }, (_, index) =>
+        pipeline(`p${index}`, [[[`d${index}`], `d${index + 1}`]])
+      ),
+      projections: [projection("deals", "d40", "Deal")],
+    }
+    expect(chainThrough(long, "dataset", "d0")).toHaveLength(83)
+  })
+
   test("names a pipeline once around a dataset between its steps", () => {
     expect(line(chainThrough(flow, "dataset", "work.joined"))).toBe(
       `${whole} +1 > pipeline clean-deals > dataset work.joined > dataset clean.deals +1 > projection deals (never) > objectType Deal`

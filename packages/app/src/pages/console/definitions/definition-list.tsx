@@ -792,7 +792,7 @@ function Figures({ item, narrow = false }: { readonly item: Entry; readonly narr
     )
   }
   if (active) {
-    const usualMs = item.day?.usualMs
+    const { usualMs } = active
     return (
       <span
         title={

@@ -35,7 +35,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   smaller window, a menu on a phone. It looks the same in every project, and leads back to the page
   you came from. Settings stays inside your app. See [Console](docs/apps/overview.md#console).
 - The Console opens on an **Overview**: what fails and since when, what runs now and how long it
-  usually takes, and the last 24 hours. The sidebar marks each page where something fails.
+  usually takes, and the last 24 hours. The sidebar marks the page of whatever
+  fails.
 - Connectors, syncs, datasets, pipelines, projections, workflows and actions are lists by folder, each
   beside its last 24 hours of runs. Filter one to what runs or fails. Select a row to see its error,
   its latest runs and its logs without leaving the list.

@@ -1,5 +1,5 @@
-import type { ListSyncsResponse } from "@sixb/client"
-import type { DefinitionDay } from "./run-day"
+import type { ListConnectorsResponse, ListSyncsResponse } from "@sixb/client"
+import type { DefinitionDay, RunDay } from "./run-day"
 
 type Sync = ListSyncsResponse[number]
 
@@ -39,15 +39,38 @@ export function isSyncAtFault(
   return signedOut ? (sync.accounts?.failing ?? 0) > 0 : isSyncFailing(sync, day)
 }
 
-/** The connectors with accounts that signed out, and how many each has. */
-export function connectorsToReconnect(
-  syncs: readonly Pick<Sync, "accounts" | "connector">[]
-): ReadonlyMap<string, number> {
-  const connectors = new Map<string, number>()
-  for (const { accounts, connector } of syncs) {
-    const lost = accounts?.needsReconnecting ?? 0
-    // Its syncs run on the same accounts, so they are not added up.
-    if (lost > 0) connectors.set(connector.id, Math.max(lost, connectors.get(connector.id) ?? 0))
-  }
+/** What a webhook's runs are listed under. */
+export function webhookRunId(connectorId: string, webhookId: string): string {
+  return `${connectorId}/${webhookId}`
+}
+
+/** What is wrong with a connector itself, whatever its syncs do. */
+export interface ConnectorFaults {
+  readonly id: string
+  /** How many of its accounts signed out. */
+  readonly signedOut: number
+  readonly failingWebhooks: number
+}
+
+/** The connectors at fault. A sync that fails is listed as itself. */
+export function connectorsAtFault(
+  connectors: ListConnectorsResponse,
+  syncs: readonly Pick<Sync, "accounts" | "connector">[],
+  webhookDay: RunDay
+): readonly ConnectorFaults[] {
   return connectors
+    .map(({ id, webhooks }) => ({
+      id,
+      // Its syncs run on the same accounts, so they are not added up.
+      signedOut: Math.max(
+        0,
+        ...syncs
+          .filter((sync) => sync.connector.id === id)
+          .map((sync) => sync.accounts?.needsReconnecting ?? 0)
+      ),
+      failingWebhooks: webhooks.filter(
+        (webhook) => webhookDay.byId.get(webhookRunId(id, webhook.id))?.failing
+      ).length,
+    }))
+    .filter(({ signedOut, failingWebhooks }) => signedOut + failingWebhooks > 0)
 }
