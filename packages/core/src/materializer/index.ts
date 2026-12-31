@@ -94,7 +94,6 @@ export {
   createCommitIdentity,
   createEventId,
   createLinkScopeFingerprint,
-  createProjectionTelemetryIdempotencyKey,
   createRequestHash,
   createRuntimeIdempotencyKey,
   createRuntimeTelemetryIdempotencyKey,

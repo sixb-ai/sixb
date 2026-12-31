@@ -99242,7 +99242,7 @@
                     },
                     "canCancel": {
                       "type": "boolean",
-                      "description": "Whether you may cancel these runs: that takes managing the project's source."
+                      "description": "Whether you may cancel these runs, and retry them: that takes managing the project's source."
                     }
                   },
                   "required": ["runs", "hasMore", "total", "canCancel"],
@@ -100641,6 +100641,704 @@
         }
       }
     },
+    "/api/projection-runs/{runId}/retry": {
+      "post": {
+        "summary": "Retry a projection run that failed or was cancelled",
+        "description": "Applies the same dataset version once more, as a new run, which it answers with. Takes managing the project's source, as cancelling one does. Only the projection's latest run is retried: any other answers 409.",
+        "tags": ["Projection Runs"],
+        "operationId": "retryProjectionRun",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "executionId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "cancelled",
+                            "superseded"
+                          ]
+                        },
+                        "attempt": {
+                          "type": "number"
+                        },
+                        "progress": {
+                          "type": "object",
+                          "properties": {
+                            "sourceRowsRead": {
+                              "type": "number"
+                            },
+                            "sourceRowsSkipped": {
+                              "type": "number"
+                            },
+                            "sourceChangesRead": {
+                              "type": "number"
+                            }
+                          },
+                          "required": ["sourceRowsRead", "sourceRowsSkipped"],
+                          "additionalProperties": false
+                        },
+                        "queuedAt": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "finishedAt": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "internal.unexpected",
+                                "runtime.cancelled",
+                                "queue.enqueue_failed",
+                                "projection.execution_failed",
+                                "storage.unavailable"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "maxLength": 4096
+                            },
+                            "retryable": {
+                              "type": "boolean"
+                            },
+                            "at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "details": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            },
+                            "httpStatus": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "redacted": {
+                              "type": "boolean",
+                              "enum": [true]
+                            },
+                            "truncated": {
+                              "type": "boolean",
+                              "enum": [true]
+                            }
+                          },
+                          "required": ["code", "message", "retryable", "at"],
+                          "additionalProperties": false
+                        },
+                        "identity": {
+                          "type": "object",
+                          "properties": {
+                            "projectionId": {
+                              "type": "string"
+                            },
+                            "datasetVersion": {
+                              "type": "object",
+                              "properties": {
+                                "datasetId": {
+                                  "type": "string"
+                                },
+                                "versionId": {
+                                  "type": "string"
+                                },
+                                "createdAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["datasetId", "versionId", "createdAt"],
+                              "additionalProperties": false
+                            },
+                            "ontologyRevision": {
+                              "type": "string"
+                            },
+                            "projectionRevision": {
+                              "type": "string"
+                            },
+                            "ownershipHash": {
+                              "type": "string"
+                            },
+                            "projectionKind": {
+                              "type": "string",
+                              "enum": ["object"]
+                            },
+                            "protocol": {
+                              "type": "string",
+                              "enum": ["replacement"]
+                            }
+                          },
+                          "required": [
+                            "projectionId",
+                            "datasetVersion",
+                            "ontologyRevision",
+                            "projectionRevision",
+                            "ownershipHash",
+                            "projectionKind",
+                            "protocol"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "target": {
+                          "type": "object",
+                          "properties": {
+                            "objectTypeId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["objectTypeId"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "projectId",
+                        "executionId",
+                        "status",
+                        "attempt",
+                        "progress",
+                        "queuedAt",
+                        "identity",
+                        "target"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "executionId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "cancelled",
+                            "superseded"
+                          ]
+                        },
+                        "attempt": {
+                          "type": "number"
+                        },
+                        "progress": {
+                          "type": "object",
+                          "properties": {
+                            "sourceRowsRead": {
+                              "type": "number"
+                            },
+                            "sourceRowsSkipped": {
+                              "type": "number"
+                            },
+                            "sourceChangesRead": {
+                              "type": "number"
+                            }
+                          },
+                          "required": ["sourceRowsRead", "sourceRowsSkipped"],
+                          "additionalProperties": false
+                        },
+                        "queuedAt": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "finishedAt": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "internal.unexpected",
+                                "runtime.cancelled",
+                                "queue.enqueue_failed",
+                                "projection.execution_failed",
+                                "storage.unavailable"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "maxLength": 4096
+                            },
+                            "retryable": {
+                              "type": "boolean"
+                            },
+                            "at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "details": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            },
+                            "httpStatus": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "redacted": {
+                              "type": "boolean",
+                              "enum": [true]
+                            },
+                            "truncated": {
+                              "type": "boolean",
+                              "enum": [true]
+                            }
+                          },
+                          "required": ["code", "message", "retryable", "at"],
+                          "additionalProperties": false
+                        },
+                        "identity": {
+                          "type": "object",
+                          "properties": {
+                            "projectionId": {
+                              "type": "string"
+                            },
+                            "datasetVersion": {
+                              "type": "object",
+                              "properties": {
+                                "datasetId": {
+                                  "type": "string"
+                                },
+                                "versionId": {
+                                  "type": "string"
+                                },
+                                "createdAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["datasetId", "versionId", "createdAt"],
+                              "additionalProperties": false
+                            },
+                            "ontologyRevision": {
+                              "type": "string"
+                            },
+                            "projectionRevision": {
+                              "type": "string"
+                            },
+                            "ownershipHash": {
+                              "type": "string"
+                            },
+                            "projectionKind": {
+                              "type": "string",
+                              "enum": ["link"]
+                            },
+                            "protocol": {
+                              "type": "string",
+                              "enum": ["replacement"]
+                            }
+                          },
+                          "required": [
+                            "projectionId",
+                            "datasetVersion",
+                            "ontologyRevision",
+                            "projectionRevision",
+                            "ownershipHash",
+                            "projectionKind",
+                            "protocol"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "target": {
+                          "type": "object",
+                          "properties": {
+                            "sourceObjectTypeId": {
+                              "type": "string"
+                            },
+                            "targetObjectTypeId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["sourceObjectTypeId", "targetObjectTypeId"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "projectId",
+                        "executionId",
+                        "status",
+                        "attempt",
+                        "progress",
+                        "queuedAt",
+                        "identity",
+                        "target"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "executionId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "cancelled",
+                            "superseded"
+                          ]
+                        },
+                        "attempt": {
+                          "type": "number"
+                        },
+                        "progress": {
+                          "type": "object",
+                          "properties": {
+                            "sourceRowsRead": {
+                              "type": "number"
+                            },
+                            "sourceRowsSkipped": {
+                              "type": "number"
+                            },
+                            "sourceChangesRead": {
+                              "type": "number"
+                            }
+                          },
+                          "required": ["sourceRowsRead", "sourceRowsSkipped"],
+                          "additionalProperties": false
+                        },
+                        "queuedAt": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "finishedAt": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "internal.unexpected",
+                                "runtime.cancelled",
+                                "queue.enqueue_failed",
+                                "projection.execution_failed",
+                                "storage.unavailable"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "maxLength": 4096
+                            },
+                            "retryable": {
+                              "type": "boolean"
+                            },
+                            "at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "details": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            },
+                            "httpStatus": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "redacted": {
+                              "type": "boolean",
+                              "enum": [true]
+                            },
+                            "truncated": {
+                              "type": "boolean",
+                              "enum": [true]
+                            }
+                          },
+                          "required": ["code", "message", "retryable", "at"],
+                          "additionalProperties": false
+                        },
+                        "identity": {
+                          "type": "object",
+                          "properties": {
+                            "projectionId": {
+                              "type": "string"
+                            },
+                            "datasetVersion": {
+                              "type": "object",
+                              "properties": {
+                                "datasetId": {
+                                  "type": "string"
+                                },
+                                "versionId": {
+                                  "type": "string"
+                                },
+                                "createdAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["datasetId", "versionId", "createdAt"],
+                              "additionalProperties": false
+                            },
+                            "ontologyRevision": {
+                              "type": "string"
+                            },
+                            "projectionRevision": {
+                              "type": "string"
+                            },
+                            "ownershipHash": {
+                              "type": "string"
+                            },
+                            "projectionKind": {
+                              "type": "string",
+                              "enum": ["telemetry"]
+                            },
+                            "protocol": {
+                              "type": "string",
+                              "enum": ["telemetry"]
+                            }
+                          },
+                          "required": [
+                            "projectionId",
+                            "datasetVersion",
+                            "ontologyRevision",
+                            "projectionRevision",
+                            "ownershipHash",
+                            "projectionKind",
+                            "protocol"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "target": {
+                          "type": "object",
+                          "properties": {
+                            "objectTypeId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["objectTypeId"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "projectId",
+                        "executionId",
+                        "status",
+                        "attempt",
+                        "progress",
+                        "queuedAt",
+                        "identity",
+                        "target"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Response for status 501",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/webhook-runs": {
       "get": {
         "summary": "List webhook run history",
@@ -101070,9 +101768,13 @@
                               },
                               "inARow": {
                                 "type": "number"
+                              },
+                              "runId": {
+                                "type": "string",
+                                "description": "The last of them, whose logs say why."
                               }
                             },
-                            "required": ["since", "inARow"],
+                            "required": ["since", "inARow", "runId"],
                             "additionalProperties": false,
                             "description": "Absent when the latest run to end did not fail."
                           },

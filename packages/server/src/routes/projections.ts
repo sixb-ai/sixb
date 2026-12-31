@@ -6,6 +6,7 @@ import type {
   SourceEditConflictResolution,
   TelemetryProjectionDefinition,
 } from "@sixb/core"
+import { ProjectionRunRetryError, ProjectionValidationError } from "@sixb/core"
 import type { ProjectionRunRecord } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { requireRequestSixb } from "../auth/scope"
@@ -290,6 +291,57 @@ export function registerProjectionRoutes(app: Elysia, host: SixbHostView) {
             "Takes managing the project's source, since a projection runs by itself. What the run saved so far stays, and the projection's next run brings the rest. One that has saved it all answers 409.",
           tags: [OPENAPI_TAGS.projectionRuns.name],
           operationId: "cancelProjectionRun",
+          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
+        },
+      }
+    )
+    .post(
+      "/api/projection-runs/:runId/retry",
+      async (context) => {
+        const { params, set } = context
+        const sixb = requireRequestSixb(context)
+        try {
+          if (!host.storage.projectionRuns) {
+            return unconfiguredStorageResponse(set, "Projection run storage")
+          }
+
+          const retried = await sixb.projections.runs.retry(params.runId)
+          if (!retried) {
+            set.status = 404
+            return { error: "Projection run not found" }
+          }
+
+          set.status = 202
+          return serializeProjectionRun(retried)
+        } catch (error) {
+          // The other says that the lake no longer holds the run's version.
+          if (
+            error instanceof ProjectionRunRetryError ||
+            error instanceof ProjectionValidationError
+          ) {
+            set.status = 409
+            return { error: error.message }
+          }
+
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        params: ProjectionRunParamsSchema,
+        response: {
+          202: ProjectionRunSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          501: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Retry a projection run that failed or was cancelled",
+          description:
+            "Applies the same dataset version once more, as a new run, which it answers with. Takes managing the project's source, as cancelling one does. Only the projection's latest run is retried: any other answers 409.",
+          tags: [OPENAPI_TAGS.projectionRuns.name],
+          operationId: "retryProjectionRun",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
       }

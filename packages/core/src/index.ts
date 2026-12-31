@@ -1201,6 +1201,7 @@ export {
   ObjectNotFoundError,
   OntologyNotFoundError,
   OntologyValidationError,
+  ProjectionRunRetryError,
   ProjectionValidationError,
   RuntimeError,
   SixbHost,

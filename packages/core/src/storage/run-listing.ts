@@ -16,6 +16,7 @@ export type RunSpanStatus =
 
 /** When one run ran and how it ended, without the rest of its record. */
 export interface RunSpan {
+  readonly id: string
   /** What ran, such as a sync. A webhook is named with its connector: `github/push`. */
   readonly definitionId: string
   /** The account the run read, on a sync of an OAuth connector. */

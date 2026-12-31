@@ -17,6 +17,8 @@ import type {
 import type { CancelRunResult } from "../storage/run-claim"
 import type { RunSpan } from "../storage/run-listing"
 import type { ProjectionDefinitionCatalog } from "./registry"
+import type { ProjectionRunDispatchPort } from "./run-dispatch"
+import { retryProjectionRun } from "./run-retry"
 import type {
   LinkProjectionDefinition,
   ObjectProjectionDefinition,
@@ -41,7 +43,14 @@ export interface ProjectionRunsRuntime {
    * caller may not see.
    */
   cancel(runId: string): Promise<CancelRunResult<ProjectionRunRecord> | null>
-  /** Whether the caller may cancel the runs they see. */
+  /**
+   * Applies the dataset version of the projection's latest run once more, when that run failed or
+   * was cancelled: a dataset that does not change brings no other. It takes the grant `cancel`
+   * does, and answers with the new run. Throws `ProjectionRunRetryError` for any other run, and
+   * answers null for one the caller may not see.
+   */
+  retry(runId: string): Promise<ProjectionRunRecord | null>
+  /** Whether the caller may cancel the runs they see, and retry them. */
   canCancel(): boolean
 }
 
@@ -56,7 +65,8 @@ export interface ProjectionsRuntime {
 
 export function createProjectionsRuntime(
   runtime: SixbRuntimeContext,
-  source: ProjectionDefinitionCatalog
+  source: ProjectionDefinitionCatalog,
+  dispatcher: ProjectionRunDispatchPort
 ): ProjectionsRuntime {
   const authority = resolveRuntimeAuthorizationForProject(runtime)
   const listVisible = <TProjection extends ProjectionDefinition>(
@@ -130,6 +140,14 @@ export function createProjectionsRuntime(
 
         assertAuthorized(runtime, { kind: "source.manage" })
         return cancelProjectionRun(runtime, run)
+      },
+      retry: async (runId) => {
+        const runs = runtime.storage.projectionRuns
+        const run = await getRun(runId)
+        if (!run || !runs) return null
+
+        assertAuthorized(runtime, { kind: "source.manage" })
+        return retryProjectionRun({ runs, projections: source, dispatcher, run })
       },
       canCancel: () => isRuntimeAllowed(runtime, { kind: "source.manage" }),
       list: (input = {}) => {

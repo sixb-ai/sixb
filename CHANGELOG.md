@@ -55,6 +55,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 - **Cancel run** stops a sync, a pipeline or a projection, as it already did a workflow: from the
   Overview, the list's panel or the run's page. A run that is already saving its rows finishes. In code
   and over HTTP too ([Cancel a run](docs/syncs/overview.md#cancel-a-run)).
+- **Run again** applies a projection's dataset version once more after a run that failed or was
+  cancelled, even when the dataset does not change. Also as `sixb.projections.runs.retry(runId)` and
+  `POST /api/projection-runs/:runId/retry`.
+- Searching objects or members for a text with a comma works. It answered 422.
 - **Console › Schedules** lists what starts work, on a timer or on an event, with when it is next and
   **Run now**. `GET /api/schedules` lists them over HTTP.
 - Logs search and filter over everything they keep, not only the lines on screen: `search`, `levels`,

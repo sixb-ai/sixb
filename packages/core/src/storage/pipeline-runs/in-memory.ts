@@ -360,6 +360,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     return this.matching(input)
       .slice(0, input.limit)
       .map((run) => ({
+        id: run.id,
         definitionId: run.pipelineId,
         ...runSpanTimes(run),
       }))

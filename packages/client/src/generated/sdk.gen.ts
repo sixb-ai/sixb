@@ -651,6 +651,9 @@ import type {
   RetryFailedVectorIndexingData,
   RetryFailedVectorIndexingErrors,
   RetryFailedVectorIndexingResponses,
+  RetryProjectionRunData,
+  RetryProjectionRunErrors,
+  RetryProjectionRunResponses,
   RetryWorkflowRunData,
   RetryWorkflowRunErrors,
   RetryWorkflowRunResponses,
@@ -5739,6 +5742,27 @@ export const cancelProjectionRun = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/projection-runs/{runId}/cancel",
+    ...options,
+  })
+
+/**
+ * Retry a projection run that failed or was cancelled
+ *
+ * Applies the same dataset version once more, as a new run, which it answers with. Takes managing the project's source, as cancelling one does. Only the projection's latest run is retried: any other answers 409.
+ */
+export const retryProjectionRun = <ThrowOnError extends boolean = false>(
+  options: Options<RetryProjectionRunData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    RetryProjectionRunResponses,
+    RetryProjectionRunErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/projection-runs/{runId}/retry",
     ...options,
   })
 

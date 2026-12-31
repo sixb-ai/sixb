@@ -142,6 +142,7 @@ export class InMemoryActionRunStorage implements ActionRunStorage {
       this.matching(input)
         .slice(0, input.limit)
         .map((run) => ({
+          id: run.id,
           definitionId: run.actionId,
           ...runSpanTimes(run),
         }))

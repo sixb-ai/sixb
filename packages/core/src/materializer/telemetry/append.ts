@@ -149,7 +149,10 @@ function prepareProjectionTelemetry(
   })
   const identity = createTimedCommitIdentity({
     projectId: context.projectId,
-    idempotencyKey: createProjectionTelemetryIdempotencyKey(runIdentity, source.batchOrdinal),
+    idempotencyKey: createProjectionTelemetryIdempotencyKey(
+      source.execution.projectionRunId,
+      source.batchOrdinal
+    ),
     // Execution ownership is transient: a reclaimed delivery retains the same request hash.
     normalizedCallerIntent: projectionTelemetryCallerIntent(input, source, inputPointCount),
     now: context.clock(),

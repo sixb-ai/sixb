@@ -383,6 +383,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       this.matching(input)
         .slice(0, input.limit)
         .map((run) => ({
+          id: run.id,
           definitionId: run.identity.projectionId,
           ...runSpanTimes(run),
         }))

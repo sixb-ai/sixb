@@ -37,6 +37,7 @@ import type { ModelsRuntime } from "../models/generation-types"
 import { createObjectsRuntime, type ObjectsRuntime } from "../objects/execution"
 import { createPipelinesRuntime, type PipelinesRuntime } from "../pipelines/execution"
 import { createProjectionsRuntime, type ProjectionsRuntime } from "../projections/execution"
+import type { ProjectionRunDispatchPort } from "../projections/run-dispatch"
 import { createRunsRuntime, type RunsRuntime } from "../runs/execution"
 import type { SandboxDefinition } from "../sandboxes/configuration"
 import { createSchedulesRuntime, type SchedulesRuntime } from "../schedules/execution"
@@ -108,6 +109,7 @@ export interface SixbDependencies {
   readonly lakeStorage: LakeStorage
   readonly datasetVersionMarkings: DatasetVersionMarkings
   readonly datasetIngest: DatasetIngestRuntime
+  readonly projectionDispatcher: ProjectionRunDispatchPort
 }
 
 export function createBoundSixb<TParams extends Record<string, unknown> = Record<string, unknown>>(
@@ -191,7 +193,11 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     syncConnections
   )
   const pipelines = createPipelinesRuntime(runtime, execution, dependencies.definitions.pipelines)
-  const projections = createProjectionsRuntime(runtime, dependencies.definitions.projections)
+  const projections = createProjectionsRuntime(
+    runtime,
+    dependencies.definitions.projections,
+    dependencies.projectionDispatcher
+  )
   return {
     objects: createObjectsRuntime(runtime, execution, dependencies.blobStorage, {
       projections: dependencies.definitions.projections,

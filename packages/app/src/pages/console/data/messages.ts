@@ -283,13 +283,16 @@ export const en = {
     missing: "When a row disappears",
     missingRemove: "Its object goes, even one created in Sixb",
     missingKeep: "Objects created in Sixb stay",
+    retry: "Run again",
+    retried: "Run started.",
+    retryFailed: "The run could not be started.",
     rowsRead: "Rows read",
     rowsSkipped: (_count: number, formatted: string) => `${formatted} skipped`,
     runWhat: "Projection runs",
     runsDescription:
       "The latest 20, newest first. A run applies its version bit by bit: objects change while it runs.",
     lastRunFailedDescription:
-      "The objects it had already updated keep their new values. A new run updates the rest when the project starts again, or when the dataset changes.",
+      "The objects it had already updated keep their new values. A new run updates the rest when someone runs it again, when the project starts again, or when the dataset changes.",
   },
 } satisfies MessageTree
 
@@ -586,6 +589,9 @@ export const fr: Translation<DataMessages> = {
     missing: "Quand une ligne disparaît",
     missingRemove: "Son objet disparaît, même créé dans Sixb",
     missingKeep: "Les objets créés dans Sixb restent",
+    retry: "Relancer",
+    retried: "Exécution lancée.",
+    retryFailed: "L’exécution n’a pas pu être lancée.",
     rowsRead: "Lignes lues",
     rowsSkipped: (count: number, formatted: string) =>
       plural("fr", count, { one: `${formatted} ignorée`, other: `${formatted} ignorées` }),
@@ -593,7 +599,7 @@ export const fr: Translation<DataMessages> = {
     runsDescription:
       "Les 20 dernières, les plus récentes d’abord. Une exécution applique sa version petit à petit : les objets changent pendant qu’elle tourne.",
     lastRunFailedDescription:
-      "Les objets déjà mis à jour gardent leurs nouvelles valeurs. Une nouvelle exécution mettra le reste à jour au prochain démarrage du projet, ou quand le jeu de données changera.",
+      "Les objets déjà mis à jour gardent leurs nouvelles valeurs. Une nouvelle exécution mettra le reste à jour quand quelqu’un la relancera, au prochain démarrage du projet, ou quand le jeu de données changera.",
   },
 }
 

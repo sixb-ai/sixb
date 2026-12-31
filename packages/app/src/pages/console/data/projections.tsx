@@ -4,15 +4,17 @@ import {
   getProjectionOptions,
   listProjectionRunsOptions,
   listProjectionsOptions,
+  retryProjectionRunMutation,
   useEvents,
 } from "@sixb/client/hooks"
-import { useQuery } from "@tanstack/react-query"
-import { Activity, ArrowRight, Box, Layers, Link2 } from "lucide-react"
+import { Button } from "@sixb/ui/components"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Activity, ArrowRight, Box, Layers, Link2, Loader2, RotateCw } from "lucide-react"
 import { type ComponentType, type ReactNode, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { folderBack } from "../../folders"
 import { datasetHref, projectionHref } from "../../routes"
-import { DetailFallback, SectionPage } from "../../section-page"
+import { DetailFallback, notify, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
   Facts,
@@ -35,7 +37,7 @@ import {
   useNumbers,
   useRunStatusLabels,
 } from "../../section-ui"
-import { CancelRunButton, isCancellable } from "../definitions/cancel-run"
+import { CancelRunButton, isCancellable, refreshRuns } from "../definitions/cancel-run"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
 import { useDefinitionMessages } from "../definitions/messages"
@@ -138,6 +140,7 @@ export function ProjectionPanel({ projection }: { readonly projection: Projectio
   return (
     <DefinitionPanel
       open={{ label: open.projection, href: projectionHref(projectionId) }}
+      action={<RetryProjectionButton runs={runs.data} variant="outline" />}
       facts={[
         {
           label: messages.fills,
@@ -150,6 +153,44 @@ export function ProjectionPanel({ projection }: { readonly projection: Projectio
     >
       <WhereItSits kind="projection" id={projectionId} inPanel />
     </DefinitionPanel>
+  )
+}
+
+/**
+ * Applies a projection's latest run again when it failed or was cancelled: it starts by itself only
+ * when its dataset changes, and what that run left out waits until then.
+ */
+function RetryProjectionButton({
+  runs,
+  variant,
+}: {
+  readonly runs: ListProjectionRunsResponse | undefined
+  readonly variant?: "outline"
+}) {
+  const messages = useDataMessages().projections
+  const queryClient = useQueryClient()
+  const retry = useMutation({
+    ...retryProjectionRunMutation(),
+    onSuccess: () => notify.success(messages.retried),
+    onError: (error) => notify.error(apiErrorMessage(error, messages.retryFailed)),
+    onSettled: () => refreshRuns(queryClient, "projection"),
+  })
+  const latest = runs?.runs.find((run) => run.status !== "superseded")
+  if (!runs?.canCancel || (latest?.status !== "failed" && latest?.status !== "cancelled")) {
+    return null
+  }
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      disabled={retry.isPending}
+      onClick={() => retry.mutate({ path: { runId: latest.id } })}
+    >
+      {retry.isPending ? <Loader2 className="animate-spin" /> : <RotateCw />}
+      {messages.retry}
+    </Button>
   )
 }
 
@@ -228,6 +269,7 @@ export function ConsoleProjectionPage() {
       back={back}
       icon={<IconTile icon={kindIcons[kind]} size="lg" />}
       title={humanize(projection.id)}
+      actions={<RetryProjectionButton runs={runsQuery.data} />}
       meta={
         <>
           {latestRun ? (

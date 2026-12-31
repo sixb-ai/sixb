@@ -100,7 +100,7 @@ import { createVectorIndexingRuntime } from "../objects/vectors/indexing"
 import { VectorIndexingDispatcher } from "../objects/vectors/indexing-dispatch"
 import { registerVectorIndexingRuntime } from "../objects/vectors/indexing-runtime"
 import type { PipelineDefinition } from "../pipelines/types"
-import { registerProjectionRegistry } from "../projections/internal"
+import { ProjectionRunDispatcher, registerProjectionRegistry } from "../projections/internal"
 import type { ProjectionDefinition } from "../projections/types"
 import type { SandboxFactory } from "../sandboxes"
 import {
@@ -661,6 +661,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       lakeStorage: this.lakeStorage,
       datasetVersionMarkings: this.datasetVersionMarkings,
       datasetIngest: this.datasetIngest,
+      projectionDispatcher: new ProjectionRunDispatcher(this),
     }
   }
 }

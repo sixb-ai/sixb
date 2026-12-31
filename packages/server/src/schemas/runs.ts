@@ -66,7 +66,11 @@ const DefinitionRunDaySchema = z.object({
     .optional()
     .describe("The middle duration of the runs that succeeded. Absent under three of them."),
   failing: z
-    .object({ since: z.string(), inARow: z.number() })
+    .object({
+      since: z.string(),
+      inARow: z.number(),
+      runId: z.string().describe("The last of them, whose logs say why."),
+    })
     .optional()
     .describe("Absent when the latest run to end did not fail."),
   latest: z

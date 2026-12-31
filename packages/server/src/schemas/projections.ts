@@ -174,5 +174,7 @@ export const ProjectionRunListResponseSchema = z.object({
   total: z.number(),
   canCancel: z
     .boolean()
-    .describe("Whether you may cancel these runs: that takes managing the project's source."),
+    .describe(
+      "Whether you may cancel these runs, and retry them: that takes managing the project's source."
+    ),
 })

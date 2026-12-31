@@ -24,6 +24,8 @@ export interface DefinitionRunDay {
     /** When the first of the failures in a row started, or the first of this day. */
     readonly since: Date
     readonly inARow: number
+    /** The last of them, whose logs say why. */
+    readonly runId: string
   }
   /** The run that started last. */
   readonly latest: Pick<RunSpan, "status" | "startedAt" | "finishedAt">
@@ -94,16 +96,20 @@ function groupBy<TKey>(
 
 function failuresInARow(oldestFirst: readonly RunSpan[]): DefinitionRunDay["failing"] {
   let failing: DefinitionRunDay["failing"]
+  let last: RunSpan | undefined
   for (const runs of groupBy(oldestFirst, (run) => run.connectionId).values()) {
     // A cancelled or superseded run says nothing about whether the next one works.
     const ended = runs.filter((run) => run.status === "succeeded" || run.status === "failed")
     const latest = ended.slice(ended.map((run) => run.status).lastIndexOf("succeeded") + 1)
     const [first] = latest
-    if (!first) continue
+    const newest = latest.at(-1)
+    if (!first || !newest) continue
 
+    if (!last || newest.startedAt > last.startedAt) last = newest
     failing = {
       since: failing && failing.since < first.startedAt ? failing.since : first.startedAt,
       inARow: Math.max(failing?.inARow ?? 0, latest.length),
+      runId: last.id,
     }
   }
   return failing

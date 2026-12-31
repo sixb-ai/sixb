@@ -162,6 +162,7 @@ export class InMemoryWebhookRunStorage implements WebhookRunStorage {
     return this.matching(input)
       .slice(0, input.limit)
       .map((run) => ({
+        id: run.id,
         definitionId: `${run.connectorId}/${run.webhookId}`,
         ...runSpanTimes(run),
       }))

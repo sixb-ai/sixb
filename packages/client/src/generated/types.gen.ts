@@ -34230,7 +34230,7 @@ export type ListProjectionRunsResponses = {
     hasMore: boolean
     total: number
     /**
-     * Whether you may cancel these runs: that takes managing the project's source.
+     * Whether you may cancel these runs, and retry them: that takes managing the project's source.
      */
     canCancel: boolean
   }
@@ -34678,6 +34678,232 @@ export type CancelProjectionRunResponses = {
 export type CancelProjectionRunResponse =
   CancelProjectionRunResponses[keyof CancelProjectionRunResponses]
 
+export type RetryProjectionRunData = {
+  body?: never
+  path: {
+    runId: string
+  }
+  query?: never
+  url: "/api/projection-runs/{runId}/retry"
+}
+
+export type RetryProjectionRunErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+  }
+}
+
+export type RetryProjectionRunError = RetryProjectionRunErrors[keyof RetryProjectionRunErrors]
+
+export type RetryProjectionRunResponses = {
+  /**
+   * Response for status 202
+   */
+  202:
+    | {
+        id: string
+        projectId: string
+        executionId: string
+        status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
+        attempt: number
+        progress: {
+          sourceRowsRead: number
+          sourceRowsSkipped: number
+          sourceChangesRead?: number
+        }
+        queuedAt: string
+        startedAt?: string
+        finishedAt?: string
+        error?: {
+          code:
+            | "internal.unexpected"
+            | "runtime.cancelled"
+            | "queue.enqueue_failed"
+            | "projection.execution_failed"
+            | "storage.unavailable"
+          message: string
+          retryable: boolean
+          at: string
+          /**
+           * Any JSON-compatible value.
+           */
+          details?:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          httpStatus?: number
+          redacted?: true
+          truncated?: true
+        }
+        identity: {
+          projectionId: string
+          datasetVersion: {
+            datasetId: string
+            versionId: string
+            createdAt: string
+          }
+          ontologyRevision: string
+          projectionRevision: string
+          ownershipHash: string
+          projectionKind: "object"
+          protocol: "replacement"
+        }
+        target: {
+          objectTypeId: string
+        }
+      }
+    | {
+        id: string
+        projectId: string
+        executionId: string
+        status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
+        attempt: number
+        progress: {
+          sourceRowsRead: number
+          sourceRowsSkipped: number
+          sourceChangesRead?: number
+        }
+        queuedAt: string
+        startedAt?: string
+        finishedAt?: string
+        error?: {
+          code:
+            | "internal.unexpected"
+            | "runtime.cancelled"
+            | "queue.enqueue_failed"
+            | "projection.execution_failed"
+            | "storage.unavailable"
+          message: string
+          retryable: boolean
+          at: string
+          /**
+           * Any JSON-compatible value.
+           */
+          details?:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          httpStatus?: number
+          redacted?: true
+          truncated?: true
+        }
+        identity: {
+          projectionId: string
+          datasetVersion: {
+            datasetId: string
+            versionId: string
+            createdAt: string
+          }
+          ontologyRevision: string
+          projectionRevision: string
+          ownershipHash: string
+          projectionKind: "link"
+          protocol: "replacement"
+        }
+        target: {
+          sourceObjectTypeId: string
+          targetObjectTypeId: string
+        }
+      }
+    | {
+        id: string
+        projectId: string
+        executionId: string
+        status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "superseded"
+        attempt: number
+        progress: {
+          sourceRowsRead: number
+          sourceRowsSkipped: number
+          sourceChangesRead?: number
+        }
+        queuedAt: string
+        startedAt?: string
+        finishedAt?: string
+        error?: {
+          code:
+            | "internal.unexpected"
+            | "runtime.cancelled"
+            | "queue.enqueue_failed"
+            | "projection.execution_failed"
+            | "storage.unavailable"
+          message: string
+          retryable: boolean
+          at: string
+          /**
+           * Any JSON-compatible value.
+           */
+          details?:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          httpStatus?: number
+          redacted?: true
+          truncated?: true
+        }
+        identity: {
+          projectionId: string
+          datasetVersion: {
+            datasetId: string
+            versionId: string
+            createdAt: string
+          }
+          ontologyRevision: string
+          projectionRevision: string
+          ownershipHash: string
+          projectionKind: "telemetry"
+          protocol: "telemetry"
+        }
+        target: {
+          objectTypeId: string
+        }
+      }
+}
+
+export type RetryProjectionRunResponse =
+  RetryProjectionRunResponses[keyof RetryProjectionRunResponses]
+
 export type ListWebhookRunsData = {
   body?: never
   path?: never
@@ -34845,6 +35071,10 @@ export type GetRunDayResponses = {
       failing?: {
         since: string
         inARow: number
+        /**
+         * The last of them, whose logs say why.
+         */
+        runId: string
       }
       /**
        * The run that started last.

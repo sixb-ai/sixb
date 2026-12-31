@@ -51,7 +51,7 @@ describe("a definition's state", () => {
   })
 
   test("keeps failing while the next run is under way, and from before the day", () => {
-    const failing = { since: at("09:00"), inARow: 3 }
+    const failing = { since: at("09:00"), inARow: 3, runId: "run" }
     expect(state(day([mark("running", "11:58")], { failing }), true)).toMatchObject({
       failing: { since: new Date(at("09:00")) },
       active: { status: "running" },
@@ -101,7 +101,7 @@ test("a dataset's day is that of all that writes it", () => {
   })
   const hourly = day([mark("succeeded", "01:05", "01:20"), mark("succeeded", "09:00", "09:10")], {
     definitionId: "hourly",
-    failing: { since: at("08:00"), inARow: 1 },
+    failing: { since: at("08:00"), inARow: 1, runId: "run" },
     latest: { status: "failed", startedAt: at("10:00") },
   })
 
@@ -132,13 +132,13 @@ test("a merged day keeps what is late, and the oldest of its failures", () => {
   const quick = day([mark("running", "11:00")], {
     definitionId: "quick",
     usualMs: 60_000,
-    failing: { since: at("11:30"), inARow: 1 },
+    failing: { since: at("11:30"), inARow: 1, runId: "run" },
   })
   // It runs longer, as it always does.
   const slow = day([mark("running", "10:00")], {
     definitionId: "slow",
     usualMs: 3 * 60 * 60_000,
-    failing: { since: at("02:00"), inARow: 9 },
+    failing: { since: at("02:00"), inARow: 9, runId: "run" },
   })
   const source = { byId: new Map(), behindMs: 0, pending: false, failed: false }
   const both = mergedRunDay([source], [{ id: "crm", days: [quick, slow] }]).byId.get("crm")

@@ -124,6 +124,7 @@ async function createScene(grants?: Partial<GrantIndex>) {
     get: (path: string) => call(path),
     cancel: (kind: "sync" | "pipeline" | "projection", id = `${kind}-run`) =>
       call(`${kind}-runs/${id}/cancel`, "POST"),
+    retry: (id: string) => call(`projection-runs/${id}/retry`, "POST"),
   }
 }
 
@@ -216,5 +217,20 @@ describe("cancelling a run", () => {
       projections: true,
     })
     expect(await manager.cancel("projection")).toMatchObject({ status: 200 })
+  })
+})
+
+// What a retry does is the projection worker's to prove (`retry-run.test.ts`).
+describe("retrying a projection run", () => {
+  test("takes the grant that cancels it, and a run that did not succeed", async () => {
+    const viewer = await createScene({ "view:object": new Set([Order.id]) })
+    expect(await viewer.retry("projection-run")).toMatchObject({ status: 403 })
+
+    const { retry } = await createScene()
+    expect(await retry("projection-run")).toMatchObject({
+      status: 409,
+      body: { error: expect.stringContaining("it is queued") },
+    })
+    expect(await retry("missing")).toMatchObject({ status: 404 })
   })
 })
