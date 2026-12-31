@@ -117,11 +117,14 @@ export const ContextMeter = memo(function ContextMeter({
           )}
         >
           <ContextRing share={reading.share} condensing={condensing} />
-          {/* The share in figures: a ring alone, nearly empty, reads as a loading spinner. */}
+          {/*
+            The share in figures: a ring alone, nearly empty, reads as a loading spinner. Only the
+            narrowest composer drops it, to keep its controls on one row.
+          */}
           <span
             aria-hidden="true"
             className={cn(
-              "text-[12.5px] font-medium tabular-nums text-muted-foreground",
+              "text-[12.5px] font-medium tabular-nums text-muted-foreground @max-[17rem]/composer:hidden",
               "group-data-[tone=near]/meter:text-amber-700 group-data-[tone=over]/meter:text-red-600",
               "dark:group-data-[tone=near]/meter:text-amber-400 dark:group-data-[tone=over]/meter:text-red-400"
             )}

@@ -199,9 +199,32 @@ describe("Composer dictation", () => {
       layout.resize()
       expect(expanded()).toBe(true)
 
-      room = 180
+      room = 220
       layout.resize()
       expect(expanded()).toBe(false)
+    } finally {
+      layout.restore()
+    }
+  })
+
+  // Removal proof: compare the room itself in `textWraps`, without `SEND_ROOM_PX`; the empty box
+  // stays on one row, then folds at the first letter as send appears.
+  test("the first letter typed keeps the box's shape as send appears", () => {
+    const send = () => document.querySelector('[aria-label="Send message"]')
+    const layout = composerLayout(() => (send() ? 148 : 190))
+
+    try {
+      const { recognizer } = fakeRecognizer()
+      const view = renderComposer({ dictation: recognizer, placeholder: "Ask anything" })
+      const expanded = () =>
+        view.input().closest(".sixb-composer-surface")?.hasAttribute("data-expanded")
+      expect(send() === null).toBe(true)
+      expect(expanded()).toBe(true)
+
+      type(view, "H")
+      layout.resize()
+      expect(send() === null).toBe(false)
+      expect(expanded()).toBe(true)
     } finally {
       layout.restore()
     }
