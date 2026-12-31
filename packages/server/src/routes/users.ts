@@ -12,6 +12,7 @@ import {
   UserParamsSchema,
 } from "../schemas/users"
 import { handleRouteError } from "../utils/http"
+import { queryText } from "../utils/query-text"
 
 export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
   return app
@@ -42,6 +43,7 @@ export function registerUserRoutes(app: Elysia, _host: SixbHostView) {
         }
       },
       {
+        transform: queryText("search"),
         query: ListUsersQuerySchema,
         response: {
           200: ListUsersResponseSchema,

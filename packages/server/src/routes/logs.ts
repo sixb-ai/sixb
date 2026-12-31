@@ -12,6 +12,7 @@ import {
   LogsResponseSchema,
 } from "../schemas/logs"
 import { handleRouteError, toIsoString } from "../utils/http"
+import { queryText } from "../utils/query-text"
 
 const QUARTER_HOUR_MS = 15 * 60_000
 const DAY_MS = 24 * 60 * 60_000
@@ -57,6 +58,7 @@ export function registerLogRoutes(app: Elysia, _host: SixbHostView) {
       }
     },
     {
+      transform: queryText("search"),
       query: LogsQuerySchema,
       response: {
         200: LogsResponseSchema,
@@ -99,6 +101,7 @@ function registerLogDayRoute(app: Elysia) {
       }
     },
     {
+      transform: queryText("search"),
       query: LogDayQuerySchema,
       response: { 200: LogDayResponseSchema, 403: ErrorResponseSchema },
       detail: {
