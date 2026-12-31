@@ -290,12 +290,12 @@ only counted in the last 24 hours, as whoever applied it saw the error.
 the Overview, the list's panel or its own page. It says first what stays of the run's work. See
 [Cancel a run](../syncs/overview.md#cancel-a-run).
 
-Syncs, datasets, pipelines, projections, workflows, actions and schedules are listed by the folders
-their files are in, each beside its runs of the last 24 hours. A dataset shows the runs of what writes
-it, and a schedule the runs of what it starts, whatever started them. Filter
-a list to what is running or failing. Select a row to open a panel beside the list, with the error,
-the latest runs and their logs; the arrow keys go to the next row. The panel is in the address, so a
-link opens it.
+Connectors, syncs, datasets, pipelines, projections, workflows, actions and schedules are listed by
+the folders their files are in, each beside its runs of the last 24 hours. A connector shows the
+runs of its syncs and its webhook deliveries, a dataset the runs of what writes it, and a schedule
+the runs of what it starts, whatever started them. Filter a list to what is running or failing.
+Select a row to open a panel beside the list, with the error, the latest runs and their logs; the
+arrow keys go to the next row. The panel is in the address, so a link opens it.
 
 Each run sits with what ran: a sync's on its sync, a pipeline's on its pipeline, a projection's on
 its projection and a webhook delivery on its connector. A workflow or action run opens its own page,

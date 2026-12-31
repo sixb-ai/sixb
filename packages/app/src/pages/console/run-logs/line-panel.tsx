@@ -432,6 +432,6 @@ function useSourceLink({ kind, id, definitionId }: SixbLogLine["context"]["run"]
   if (kind === "projection") return { label: open.projection, href: projectionHref(definitionId) }
   const [connector] = definitionId.split("/")
   return kind === "webhook" && connector
-    ? { label: messages.openConnector, href: connectorHref(connector) }
+    ? { label: open.connector, href: connectorHref(connector) }
     : undefined
 }

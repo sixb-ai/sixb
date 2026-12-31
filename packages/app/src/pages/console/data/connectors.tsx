@@ -1,14 +1,17 @@
-import { client } from "@sixb/client"
+import { client, type ListConnectorsResponse, type ListSyncsResponse } from "@sixb/client"
 import {
   getConnectorOptions,
   listConnectorsOptions,
   listSyncsOptions,
   listWebhookRunsOptions,
 } from "@sixb/client/hooks"
+import { useLocale } from "@sixb/ui/lib/i18n"
 import { useQuery } from "@tanstack/react-query"
-import { Cable, ChevronRight, RefreshCw, Webhook } from "lucide-react"
+import { Cable, RefreshCw, Webhook } from "lucide-react"
+import { useMemo } from "react"
 import { useParams } from "react-router-dom"
-import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
+import { ConsolePanelSection } from "../../../shell/console-panel"
+import { folderBack } from "../../folders"
 import { connectorHref, syncHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
@@ -31,77 +34,226 @@ import {
   useFormat,
   useNumbers,
 } from "../../section-ui"
+import { age, useNow } from "../definitions/clock"
+import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
+import {
+  DefinitionPanel,
+  LatestRuns,
+  PANEL_RUNS,
+  PanelDefinition,
+  PanelNote,
+  pollRuns,
+} from "../definitions/definition-panel"
+import { connectorsToReconnect, isSyncAtFault, isSyncFailing } from "../definitions/failing"
+import { useDefinitionMessages } from "../definitions/messages"
+import { mergedRunDay, type RunDay, useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock, TrailingSkeleton } from "../skeletons"
 import { ConnectorAccountsSection, SyncStatusPill, SyncTimeMeta } from "./accounts"
+import { useSyncLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
 import { ConnectorIcon } from "./shared"
+import { accountsProblem } from "./syncs"
 
-/** Console › Connectors: the services this project reads from. */
+/** Console › Connectors: the services this project reads from, on the day of their syncs and webhooks. */
 export function ConsoleConnectorsPage() {
   const messages = useDataMessages()
+  const definitions = useDefinitionMessages()
+  const locale = useLocale()
+  const numbers = useNumbers()
+  useSyncLiveUpdates()
+  const syncDay = useRunDay("sync")
+  const webhookDay = useRunDay("webhook")
   const connectorsQuery = useQuery({ ...listConnectorsOptions(), retry: false })
-  const browser = useFolderBrowser({
-    items: connectorsQuery.data ?? noItems,
-    title: messages.connectors.title,
-    description: messages.connectors.description,
-  })
+  const syncsQuery = useQuery({ ...listSyncsOptions(), retry: false })
+  const connectors = connectorsQuery.data
+  const syncs = syncsQuery.data
+  const day = useMemo(
+    () =>
+      mergedRunDay(
+        [syncDay, webhookDay],
+        (connectors ?? []).map(({ id, syncIds, webhooks }) => ({
+          id,
+          days: [
+            ...syncIds.map((syncId) => syncDay.byId.get(syncId)),
+            ...webhooks.map((webhook) => webhookDay.byId.get(webhookRunId(id, webhook.id))),
+          ],
+        }))
+      ),
+    [connectors, syncDay, webhookDay]
+  )
+  const now = useNow() + day.behindMs
+  const toReconnect = connectorsToReconnect(syncs ?? [])
+
+  const items =
+    syncs &&
+    connectors?.map((connector): DefinitionItem => {
+      const { id, folder, type, syncIds, webhooks } = connector
+      const own = syncs.filter((sync) => sync.connector.id === id)
+      const signedOut = toReconnect.get(id) ?? 0
+      const failingSyncs = own.filter((sync) => isSyncAtFault(sync, syncDay.byId.get(sync.id)))
+      const failingWebhooks = webhooks.filter(
+        (webhook) => webhookDay.byId.get(webhookRunId(id, webhook.id))?.failing
+      )
+      const problem =
+        signedOut > 0
+          ? messages.syncs.needReconnecting(signedOut)
+          : failingSyncs.length > 0
+            ? messages.connectors.failingSyncs(failingSyncs.length)
+            : failingWebhooks.length > 0
+              ? messages.connectors.failingWebhooks(failingWebhooks.length)
+              : undefined
+      const lastRanAt = [
+        day.byId.get(id)?.latest.startedAt,
+        ...own.map(({ latestRun }) => latestRun?.startedAt ?? latestRun?.queuedAt),
+      ]
+        .filter((at) => at !== undefined)
+        .sort()
+        .at(-1)
+      return {
+        id,
+        folder,
+        keywords: [type, ...syncIds, ...webhooks.map((webhook) => webhook.id)],
+        icon: { key: type, mark: <ConnectorIcon type={type} size="sm" /> },
+        failing: problem !== undefined,
+        problem,
+        lastRanAt,
+        figures: [
+          numbers.count(syncIds.length),
+          lastRanAt && age(now - new Date(lastRanAt).getTime(), locale),
+        ],
+        brief: messages.connectors.syncCount(syncIds.length),
+        never: syncIds.length === 0 ? messages.connectors.noSyncsTitle : definitions.neverRun,
+        panel: (
+          <ConnectorPanel
+            connector={connector}
+            syncs={own}
+            signedOut={signedOut}
+            syncDay={syncDay}
+            webhookDay={webhookDay}
+          />
+        ),
+      }
+    })
 
   return (
-    <SectionPage section="console" page="connectors" {...browser.frame}>
-      {connectorsQuery.isSuccess && connectorsQuery.data.length > 0 ? (
-        <FolderContents browser={browser} rootLabel={messages.connectors.title}>
-          {(connectors) => (
-            <Panel>
-              {connectors.map((connector) => (
-                <PanelRow
-                  key={connector.id}
-                  href={connectorHref(connector.id)}
-                  leading={<ConnectorIcon type={connector.type} />}
-                  title={<span className="truncate">{humanize(connector.id)}</span>}
-                  meta={
-                    <>
-                      <span className="font-mono text-xs">{connector.type}</span>
-                      <MetaDot />
-                      <span>{messages.connectors.syncCount(connector.syncIds.length)}</span>
-                      {connector.webhooks.length > 0 ? (
-                        <>
-                          <MetaDot />
-                          <span>{messages.connectors.webhookCount(connector.webhooks.length)}</span>
-                        </>
-                      ) : null}
-                    </>
-                  }
-                  trailing={<ChevronRight className="size-4 text-muted-foreground/60" />}
-                />
+    <DefinitionList
+      page="connectors"
+      kind="connector"
+      title={messages.connectors.title}
+      columns={[messages.connectors.columns.syncs, messages.connectors.columns.lastRun]}
+      items={items}
+      error={connectorsQuery.error ?? syncsQuery.error}
+      day={day}
+      empty={{
+        icon: Cable,
+        title: messages.connectors.emptyTitle,
+        description: messages.connectors.emptyDescription,
+      }}
+    />
+  )
+}
+
+/** What a webhook's runs are listed under. */
+function webhookRunId(connectorId: string, webhookId: string): string {
+  return `${connectorId}/${webhookId}`
+}
+
+function ConnectorPanel({
+  connector: { id, type, webhooks },
+  syncs,
+  signedOut,
+  syncDay,
+  webhookDay,
+}: {
+  readonly connector: ListConnectorsResponse[number]
+  readonly syncs: ListSyncsResponse
+  /** How many of its accounts signed out. */
+  readonly signedOut: number
+  readonly syncDay: RunDay
+  readonly webhookDay: RunDay
+}) {
+  const messages = useDataMessages()
+  const { open } = useDefinitionMessages()
+  const numbers = useNumbers()
+  const webhookDays = webhooks.map((webhook) => webhookDay.byId.get(webhookRunId(id, webhook.id)))
+  const deliveries = useQuery({
+    ...listWebhookRunsOptions({
+      query: { connectorId: id, limit: PANEL_RUNS, order: "desc" },
+    }),
+    enabled: webhooks.length > 0,
+    retry: false,
+    refetchInterval: pollRuns,
+  })
+  // Its syncs run on the same accounts, but may not all have run on each.
+  const accounts = Math.max(0, ...syncs.map((sync) => sync.accounts?.total ?? 0))
+
+  return (
+    <DefinitionPanel
+      open={{ label: open.connector, href: connectorHref(id) }}
+      facts={[
+        {
+          label: messages.connectors.type,
+          value: <span className="font-mono text-xs">{type}</span>,
+        },
+        ...(accounts > 0
+          ? [
+              {
+                label: messages.connectors.accountsTitle,
+                value: (
+                  <>
+                    {numbers.count(accounts)}
+                    {signedOut > 0 ? (
+                      <span className="block text-red-600 dark:text-red-400">
+                        {messages.syncs.needReconnecting(signedOut)}
+                      </span>
+                    ) : null}
+                  </>
+                ),
+              },
+            ]
+          : []),
+      ]}
+    >
+      {syncs.length > 0 ? (
+        <ConsolePanelSection title={messages.connectors.syncsTitle}>
+          <ul className="-mx-2">
+            {syncs.map((sync) => (
+              <PanelDefinition
+                key={sync.id}
+                id={sync.id}
+                href={syncHref(sync.id)}
+                day={syncDay.byId.get(sync.id)}
+                failing={isSyncFailing(sync, syncDay.byId.get(sync.id))}
+                problem={accountsProblem(sync.accounts, messages)}
+              />
+            ))}
+          </ul>
+        </ConsolePanelSection>
+      ) : null}
+      {webhooks.length > 0 ? (
+        <>
+          <ConsolePanelSection title={messages.connectors.webhooksTitle}>
+            <ul className="-mx-2">
+              {webhooks.map((webhook, index) => (
+                <PanelDefinition key={webhook.id} id={webhook.id} day={webhookDays[index]} />
               ))}
-            </Panel>
-          )}
-        </FolderContents>
-      ) : (
-        <Panel>
-          {connectorsQuery.isPending ? (
-            <PanelSkeleton
-              rows={3}
-              interactive
-              trailing={<TrailingSkeleton pill={false} chevron />}
-            />
-          ) : connectorsQuery.isError ? (
-            <PanelEmpty
-              tone="error"
-              icon={Cable}
-              title={messages.connectors.title}
-              description={apiErrorMessage(connectorsQuery.error, messages.common.loadFailed)}
-            />
-          ) : (
-            <PanelEmpty
-              icon={Cable}
-              title={messages.connectors.emptyTitle}
-              description={messages.connectors.emptyDescription}
-            />
-          )}
-        </Panel>
-      )}
-    </SectionPage>
+            </ul>
+          </ConsolePanelSection>
+          <ConsolePanelSection title={messages.connectors.deliveriesTitle}>
+            {deliveries.data?.runs.length === 0 ? (
+              <PanelNote>{messages.connectors.deliveriesEmptyTitle}</PanelNote>
+            ) : (
+              <LatestRuns
+                page={deliveries.data}
+                error={deliveries.error}
+                total={webhookDays.reduce((total, day) => total + (day?.total ?? 0), 0)}
+                name={webhooks.length > 1 ? (run) => run.webhookId : undefined}
+              />
+            )}
+          </ConsolePanelSection>
+        </>
+      ) : null}
+    </DefinitionPanel>
   )
 }
 

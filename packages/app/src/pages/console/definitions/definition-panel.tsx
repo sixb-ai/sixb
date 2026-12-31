@@ -26,7 +26,13 @@ import { LatestLogs } from "../run-logs/one-run"
 import { type CancellableKind, CancelRunButton, isCancellable } from "./cancel-run"
 import { clockTime, Elapsed, formatSpan } from "./clock"
 import { useDefinitionMessages } from "./messages"
-import { DAY_MS, DAY_REFRESH_MS, type DefinitionDay, type DefinitionState } from "./run-day"
+import {
+  DAY_MS,
+  DAY_REFRESH_MS,
+  type DefinitionDay,
+  type DefinitionState,
+  definitionState,
+} from "./run-day"
 
 /** The row a panel is open on, from its list. */
 interface OpenDefinition {
@@ -58,8 +64,8 @@ interface PanelRun {
   readonly error?: { readonly code: string; readonly message: string }
 }
 
-interface RunsPage {
-  readonly runs: readonly PanelRun[]
+interface RunsPage<TRun extends PanelRun = PanelRun> {
+  readonly runs: readonly TRun[]
 }
 
 interface DefinitionPanelProps {
@@ -180,8 +186,6 @@ export function DefinitionPanel({
             page={runs.data}
             error={runs.error}
             total={day?.total}
-            now={now}
-            behindMs={behindMs}
             href={runHref}
             cancel={
               // One run has its button at the top.
@@ -230,21 +234,20 @@ function Failing({
   )
 }
 
-function LatestRuns({
+export function LatestRuns<TRun extends PanelRun>({
   page,
   error,
   total,
-  now,
-  behindMs,
+  name,
   href,
   cancel,
 }: {
-  readonly page: RunsPage | undefined
+  readonly page: RunsPage<TRun> | undefined
   readonly error: unknown
   /** How many ran in the last 24 hours. */
   readonly total: number | undefined
-  readonly now: number
-  readonly behindMs: number
+  /** What ran, when these are of several definitions. */
+  readonly name?: (run: TRun) => string
   readonly href?: (runId: string) => string
   /** What cancels one that has not ended, at the end of its row. */
   readonly cancel?: (runId: string) => ReactNode
@@ -254,6 +257,7 @@ function LatestRuns({
   const statusLabels: Record<string, string> = useRunStatusLabels()
   const numbers = useNumbers()
   const locale = useLocale()
+  const { now, behindMs } = useOpenDefinition()
 
   if (!page) {
     if (!error) return <RunsSkeleton />
@@ -277,7 +281,12 @@ function LatestRuns({
           const row = (
             <>
               <i aria-hidden className={cn("size-[7px] rounded-full", dotClass(run.status))} />
-              <span className="truncate tabular-nums">{clockTime(began, now, locale)}</span>
+              <span className="truncate tabular-nums">
+                {clockTime(began, now, locale)}
+                {name ? (
+                  <span className="ml-2 font-mono text-xs text-muted-foreground">{name(run)}</span>
+                ) : null}
+              </span>
               <span className="text-muted-foreground">
                 {statusLabels[run.status] ?? run.status}
               </span>
@@ -324,7 +333,78 @@ function LatestRuns({
   )
 }
 
-function PanelNote({ children }: { readonly children: ReactNode }) {
+/** Another definition on a panel, such as a sync on its connector's, with a word when it needs one. */
+export function PanelDefinition({
+  id,
+  href,
+  kind,
+  day,
+  failing = day?.failing !== undefined,
+  problem,
+}: {
+  readonly id: string
+  /** Its own page, for what has one. */
+  readonly href?: string
+  /** What it is, on a panel of several kinds. */
+  readonly kind?: string
+  readonly day: DefinitionDay | undefined
+  /** When its day alone does not say. */
+  readonly failing?: boolean
+  readonly problem?: string
+}) {
+  const messages = useDefinitionMessages()
+  const { now } = useOpenDefinition()
+  const state = definitionState(day, failing, now)
+  const [dot, word] = state.failing
+    ? ["bg-red-600 dark:bg-red-400", problem ?? messages.failing]
+    : state.active?.status === "running"
+      ? ["bg-blue-500 motion-safe:animate-pulse dark:bg-blue-400", messages.running]
+      : ["bg-foreground/35", undefined]
+  const rowClass = cn(
+    "grid h-8 items-center gap-x-3 rounded-md px-2 text-[0.8125rem] max-md:h-10",
+    kind ? "grid-cols-[7px_4rem_minmax(0,1fr)_auto]" : "grid-cols-[7px_minmax(0,1fr)_auto]"
+  )
+  const row = (
+    <>
+      <i aria-hidden className={cn("size-[7px] rounded-full", dot)} />
+      {kind ? <span className="truncate text-xs text-muted-foreground">{kind}</span> : null}
+      <span className="truncate font-mono text-xs">{id}</span>
+      {word ? (
+        <span
+          className={cn(
+            "text-xs",
+            state.failing ? "text-red-600 dark:text-red-400" : "text-blue-600 dark:text-blue-400"
+          )}
+        >
+          {word}
+        </span>
+      ) : null}
+    </>
+  )
+
+  return (
+    <li>
+      {href ? (
+        <Link
+          to={href}
+          title={id}
+          className={cn(
+            rowClass,
+            "outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring"
+          )}
+        >
+          {row}
+        </Link>
+      ) : (
+        <div title={id} className={rowClass}>
+          {row}
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function PanelNote({ children }: { readonly children: ReactNode }) {
   return <p className="mt-1 text-[0.8125rem] leading-5 text-muted-foreground">{children}</p>
 }
 

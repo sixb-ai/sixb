@@ -23,16 +23,10 @@ export function PillSkeleton() {
 }
 
 /** What ends a `PanelRow`: its status pill, and the chevron of a row that opens a page. */
-export function TrailingSkeleton({
-  pill = true,
-  chevron = false,
-}: {
-  readonly pill?: boolean
-  readonly chevron?: boolean
-}) {
+export function TrailingSkeleton({ chevron = false }: { readonly chevron?: boolean }) {
   return (
     <>
-      {pill ? <PillSkeleton /> : null}
+      <PillSkeleton />
       {chevron ? <ChevronRight aria-hidden className="size-4 text-muted-foreground/60" /> : null}
     </>
   )

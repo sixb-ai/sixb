@@ -36,9 +36,9 @@ Sixb packages are versioned independently. Each release entry names the packages
   you came from. Settings stays inside your app. See [Console](docs/apps/overview.md#console).
 - The Console opens on an **Overview**: what fails and since when, what runs now and how long it
   usually takes, and the last 24 hours. The sidebar marks each page where something fails.
-- Syncs, datasets, pipelines, projections, workflows and actions are lists by folder, each beside its
-  last 24 hours of runs. Filter one to what runs or fails. Select a row to see its error, its latest
-  runs and its logs without leaving the list.
+- Connectors, syncs, datasets, pipelines, projections, workflows and actions are lists by folder, each
+  beside its last 24 hours of runs. Filter one to what runs or fails. Select a row to see its error,
+  its latest runs and its logs without leaving the list.
 - `GET /api/runs/active` lists every run under way, and `GET /api/runs/day` how the last 24 hours went
   for each sync, pipeline, projection, workflow, action or webhook.
 - **Object types › Map** replaces the Console's Graph: every type under the one it belongs to, in an

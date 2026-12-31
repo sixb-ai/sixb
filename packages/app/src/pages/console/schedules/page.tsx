@@ -21,15 +21,13 @@ import { apiErrorMessage, useNumbers } from "../../section-ui"
 import { usePipelineLiveUpdates, useSyncLiveUpdates } from "../data/live-updates"
 import { age, clockTime } from "../definitions/clock"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
-import { DefinitionPanel, useOpenDefinition } from "../definitions/definition-panel"
-import { useDefinitionMessages } from "../definitions/messages"
 import {
-  DAY_REFRESH_MS,
-  definitionState,
-  mergedRunDay,
-  type RunDay,
-  useRunDay,
-} from "../definitions/run-day"
+  DefinitionPanel,
+  PanelDefinition,
+  useOpenDefinition,
+} from "../definitions/definition-panel"
+import { useDefinitionMessages } from "../definitions/messages"
+import { DAY_REFRESH_MS, mergedRunDay, type RunDay, useRunDay } from "../definitions/run-day"
 import { useWorkflowLiveUpdates } from "../ontology/hooks/workflow-live-updates"
 import { describeCron } from "./cron"
 import { type ScheduleMessages, useScheduleMessages } from "./messages"
@@ -121,6 +119,7 @@ function SchedulePanel({
 }) {
   const messages = useScheduleMessages()
   const locale = useLocale()
+  const { kinds } = useDefinitionMessages()
   const { now } = useOpenDefinition()
 
   return (
@@ -147,11 +146,12 @@ function SchedulePanel({
         ) : (
           <ul className="-mx-2">
             {starts.map((start) => (
-              <StartRow
+              <PanelDefinition
                 key={`${start.kind}:${start.id}`}
-                start={start}
-                day={days[start.kind]}
-                now={now}
+                id={start.id}
+                href={startHrefs[start.kind](start.id)}
+                kind={kinds[start.kind]}
+                day={days[start.kind].byId.get(start.id)}
               />
             ))}
           </ul>
@@ -165,50 +165,6 @@ const startHrefs: Record<Start["kind"], (id: string) => string> = {
   sync: syncHref,
   pipeline: pipelineHref,
   workflow: workflowHref,
-}
-
-/** Something the schedule starts, with a word when its latest run needs one. */
-function StartRow({
-  start: { kind, id },
-  day,
-  now,
-}: {
-  readonly start: Start
-  readonly day: RunDay
-  readonly now: number
-}) {
-  const messages = useDefinitionMessages()
-  const itsDay = day.byId.get(id)
-  const { failing, active } = definitionState(itsDay, itsDay?.failing !== undefined, now)
-  const [dot, word] = failing
-    ? ["bg-red-600 dark:bg-red-400", messages.failing]
-    : active?.status === "running"
-      ? ["bg-blue-500 motion-safe:animate-pulse dark:bg-blue-400", messages.running]
-      : ["bg-foreground/35", undefined]
-
-  return (
-    <li>
-      <Link
-        to={startHrefs[kind](id)}
-        title={id}
-        className="grid h-8 grid-cols-[7px_4rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 text-[0.8125rem] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring max-md:h-10"
-      >
-        <i aria-hidden className={cn("size-[7px] rounded-full", dot)} />
-        <span className="truncate text-xs text-muted-foreground">{messages.kinds[kind]}</span>
-        <span className="truncate font-mono text-xs">{id}</span>
-        {word ? (
-          <span
-            className={cn(
-              "text-xs",
-              failing ? "text-red-600 dark:text-red-400" : "text-blue-600 dark:text-blue-400"
-            )}
-          >
-            {word}
-          </span>
-        ) : null}
-      </Link>
-    </li>
-  )
 }
 
 function CronTime({ expression }: { readonly expression: string }) {
