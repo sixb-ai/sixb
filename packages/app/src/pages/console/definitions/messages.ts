@@ -67,7 +67,7 @@ export const en = {
       pipeline:
         "Steps that are done keep what they wrote. The step under way writes nothing, and the steps after it do not run.",
       projection:
-        "Objects it has already updated keep their new values. The rest are updated when the dataset next changes.",
+        "Objects it has already updated keep their new values. The rest are updated when you run it again, or when the dataset next changes.",
       workflow: "Steps that are done stay done. The runs it started stop too.",
     },
     dismiss: "Keep running",
@@ -148,7 +148,7 @@ export const fr: Translation<typeof en> = {
       pipeline:
         "Les étapes terminées gardent ce qu’elles ont écrit. L’étape en cours n’écrit rien, et les suivantes ne s’exécutent pas.",
       projection:
-        "Les objets déjà mis à jour gardent leurs nouvelles valeurs. Les autres le seront au prochain changement du jeu de données.",
+        "Les objets déjà mis à jour gardent leurs nouvelles valeurs. Les autres le seront quand vous la relancerez, ou au prochain changement du jeu de données.",
       workflow:
         "Les étapes terminées restent faites. Les exécutions qu’elle a lancées s’arrêtent aussi.",
     },

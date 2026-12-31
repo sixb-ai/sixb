@@ -15,7 +15,7 @@ export {
   isTelemetryProjectionDefinition,
 } from "./builders"
 // ── Errors ──────────────────────────────────────────────────
-export { ProjectionValidationError } from "./errors"
+export { ProjectionRunRetryError, ProjectionValidationError } from "./errors"
 export type { ProjectionDefinitionCatalog, ProjectionRegistryOptions } from "./registry"
 export { ProjectionRegistry } from "./registry"
 // ── Types ────────────────────────────────────────────────────

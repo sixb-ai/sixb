@@ -19,6 +19,7 @@ const projectId = "run-span-contract"
 const at = (minute: number) => new Date(Date.UTC(2100, 0, 1, 9, minute))
 
 interface ListedRun {
+  readonly id: string
   readonly status: RunSpanStatus
   readonly queuedAt?: Date
   readonly startedAt?: Date
@@ -30,6 +31,7 @@ function spanOf(run: ListedRun, definitionId: string): RunSpan {
   const startedAt = run.startedAt ?? run.queuedAt
   if (!startedAt) throw new Error("A listed run has a start or a queue time.")
   return {
+    id: run.id,
     definitionId,
     status: run.status,
     startedAt,
@@ -74,12 +76,18 @@ export function runRunSpanStorageContractSuite<TStorage extends Storage>(
         const ended = await runs.getById({ projectId, id: "ended" })
         const orders = spanOf(ended!, "orders")
         const ada = {
+          id: "ada",
           definitionId: "inbox",
           connectionId: "conn_ada",
           status: "queued",
           startedAt: at(1),
         } as const
-        const grace = { ...ada, connectionId: "conn_grace", startedAt: at(2) } as const
+        const grace = {
+          ...ada,
+          id: "grace",
+          connectionId: "conn_grace",
+          startedAt: at(2),
+        } as const
 
         expect(await runs.listSpans({ projectId })).toEqual([grace, ada, orders])
         expect(await runs.listSpans({ projectId, limit: 1 })).toEqual([grace])
@@ -112,7 +120,7 @@ export function runRunSpanStorageContractSuite<TStorage extends Storage>(
           listed.map((run) => spanOf(run, run.pipelineId))
         )
         expect(await runs.listSpans({ projectId, pipelineIds: ["report"] })).toEqual([
-          { definitionId: "report", status: "queued", startedAt: at(1) },
+          { id: "queued", definitionId: "report", status: "queued", startedAt: at(1) },
         ])
       }))
 
@@ -142,11 +150,13 @@ export function runRunSpanStorageContractSuite<TStorage extends Storage>(
         }
 
         const order = {
+          id: "Order",
           definitionId: "Order-projection",
           status: "queued",
           startedAt: at(0),
         } as const
         const customer = {
+          id: "Customer",
           definitionId: "Customer-projection",
           status: "queued",
           startedAt: at(1),
@@ -199,6 +209,7 @@ export function runRunSpanStorageContractSuite<TStorage extends Storage>(
           finishedAt: at(2),
         })
         const ship = {
+          id: "ship",
           definitionId: "ship",
           status: "succeeded",
           startedAt: at(1),
@@ -223,7 +234,12 @@ export function runRunSpanStorageContractSuite<TStorage extends Storage>(
           requestBodyBytes: 12,
           requestBodySha256: "0".repeat(64),
         })
-        const push = { definitionId: "github/push", status: "running", startedAt: at(1) } as const
+        const push = {
+          id: "delivery",
+          definitionId: "github/push",
+          status: "running",
+          startedAt: at(1),
+        } as const
 
         expect(await runs.listSpans({ projectId })).toEqual([push])
         expect(await runs.listSpans({ projectId, connectorId: "gitlab" })).toEqual([])

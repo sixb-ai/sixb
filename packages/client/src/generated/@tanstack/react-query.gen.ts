@@ -222,6 +222,7 @@ import {
   restoreArtifact,
   retryAgentRun,
   retryFailedVectorIndexing,
+  retryProjectionRun,
   retryWorkflowRun,
   revokeArtifactLink,
   revokeAuthAccessToken,
@@ -878,6 +879,9 @@ import type {
   RetryFailedVectorIndexingData,
   RetryFailedVectorIndexingError,
   RetryFailedVectorIndexingResponse,
+  RetryProjectionRunData,
+  RetryProjectionRunError,
+  RetryProjectionRunResponse,
   RetryWorkflowRunData,
   RetryWorkflowRunError,
   RetryWorkflowRunResponse,
@@ -8681,6 +8685,35 @@ export const cancelProjectionRunMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await cancelProjectionRun({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Retry a projection run that failed or was cancelled
+ *
+ * Applies the same dataset version once more, as a new run, which it answers with. Takes managing the project's source, as cancelling one does. Only the projection's latest run is retried: any other answers 409.
+ */
+export const retryProjectionRunMutation = (
+  options?: Partial<Options<RetryProjectionRunData>>
+): UseMutationOptions<
+  RetryProjectionRunResponse,
+  RetryProjectionRunError,
+  Options<RetryProjectionRunData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    RetryProjectionRunResponse,
+    RetryProjectionRunError,
+    Options<RetryProjectionRunData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await retryProjectionRun({
         ...options,
         ...fnOptions,
         throwOnError: true,

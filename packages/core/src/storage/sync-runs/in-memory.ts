@@ -278,6 +278,7 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     return this.matching(input)
       .slice(0, input.limit)
       .map((run) => ({
+        id: run.id,
         definitionId: run.syncId,
         ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
         ...runSpanTimes(run),

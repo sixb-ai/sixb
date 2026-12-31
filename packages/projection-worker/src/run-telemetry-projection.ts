@@ -175,16 +175,21 @@ async function countAppliedRows(input: {
   return Math.min(...writers.map((writer) => writer.telemetryCheckpoint.nextRowOffset))
 }
 
-/** Whether `writer` read an earlier version of the dataset `run` reads, under its definition. */
+/**
+ * Whether `writer` read the dataset `run` reads, under its definition: an earlier version of it, or
+ * the same one, which a run that was cancelled or failed leaves to its retry.
+ */
 function readsAlike(writer: ProjectionRunRecord, run: ProjectionRunRecord): boolean {
   const read = writer.identity
   const reads = run.identity
+  const isSameVersion = read.datasetVersion.versionId === reads.datasetVersion.versionId
+
   return (
     read.ontologyRevision === reads.ontologyRevision &&
     read.projectionRevision === reads.projectionRevision &&
     read.ownershipHash === reads.ownershipHash &&
     read.datasetVersion.datasetId === reads.datasetVersion.datasetId &&
-    read.datasetVersion.createdAt < reads.datasetVersion.createdAt
+    (isSameVersion || read.datasetVersion.createdAt < reads.datasetVersion.createdAt)
   )
 }
 

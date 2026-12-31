@@ -16,7 +16,7 @@ import {
   AlertDialogTitle,
   Button,
 } from "@sixb/ui/components"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query"
 import { CircleStop, Loader2 } from "lucide-react"
 import { useState } from "react"
 import { notify } from "../../section-page"
@@ -38,6 +38,16 @@ const shownBy: Record<CancellableKind, readonly string[]> = {
   pipeline: ["getPipeline", "listPipelines", "listPipelineRuns", "getPipelineRun"],
   projection: ["getProjection", "listProjections", "listProjectionRuns"],
   workflow: ["getWorkflow", "listWorkflows", "listWorkflowRuns", "getWorkflowRun"],
+}
+
+/** Reads again whatever shows a kind's runs, once one of them was started or stopped. */
+export async function refreshRuns(client: QueryClient, kind: CancellableKind): Promise<void> {
+  await Promise.all(
+    [
+      { _id: "getRunDay", query: { kind } },
+      ...["listActiveRuns", ...shownBy[kind]].map((_id) => ({ _id })),
+    ].map((key) => client.invalidateQueries({ queryKey: [key] }))
+  )
 }
 
 export function isCancellable(status: string): boolean {
@@ -76,12 +86,7 @@ export function CancelRunButton({
     },
     onSettled: async () => {
       setAsking(false)
-      await Promise.all(
-        [
-          { _id: "getRunDay", query: { kind } },
-          ...["listActiveRuns", ...shownBy[kind]].map((_id) => ({ _id })),
-        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))
-      )
+      await refreshRuns(queryClient, kind)
     },
   })
   const icon = cancel.isPending ? <Loader2 className="animate-spin" /> : <CircleStop />

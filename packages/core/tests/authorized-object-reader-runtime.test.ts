@@ -102,12 +102,11 @@ describe("AuthorizedObjectReader runtime binding", () => {
       createWorkflowsRuntime(runtime, scope.execution, source),
       createSyncsRuntime(runtime, scope.execution, source),
       createPipelinesRuntime(runtime, scope.execution, source),
-      createProjectionsRuntime(runtime, {
-        ...source,
-        listObjects: trap,
-        listLinks: trap,
-        listTelemetry: trap,
-      }),
+      createProjectionsRuntime(
+        runtime,
+        { ...source, listObjects: trap, listLinks: trap, listTelemetry: trap },
+        { dispatch: trap }
+      ),
       createSchedulesRuntime(runtime, {
         schedules: source,
         syncs: source,

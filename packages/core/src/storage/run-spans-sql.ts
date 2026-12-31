@@ -17,6 +17,7 @@ const SPAN_COLUMNS = {
 export type RunSpanTable = keyof typeof SPAN_COLUMNS
 
 export interface RunSpanRow {
+  readonly id: string
   readonly definition_id: string
   readonly connection_id: string | null
   readonly status: RunSpanStatus
@@ -29,6 +30,7 @@ export function selectRunSpans(tableName: RunSpanTable, whereClauses: readonly s
   const columns = SPAN_COLUMNS[tableName]
   return `
     SELECT
+      id,
       ${columns.definition} AS definition_id,
       ${"connection" in columns ? columns.connection : "NULL"} AS connection_id,
       status,
@@ -42,6 +44,7 @@ export function selectRunSpans(tableName: RunSpanTable, whereClauses: readonly s
 
 export function rowToRunSpan(row: RunSpanRow): RunSpan {
   return {
+    id: row.id,
     definitionId: row.definition_id,
     ...(row.connection_id === null ? {} : { connectionId: row.connection_id }),
     status: row.status,

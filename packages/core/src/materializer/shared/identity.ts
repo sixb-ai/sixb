@@ -10,10 +10,7 @@ export {
 
 import { MaterializationValidationError } from "../../materialization/errors"
 import { createCommitId, createRequestHash, sha256Canonical } from "../../materialization/identity"
-import type {
-  EffectiveLinkSnapshot,
-  ProjectionMaterializationIdentity,
-} from "../../materialization/model"
+import type { EffectiveLinkSnapshot } from "../../materialization/model"
 import { compareLinkRefs } from "../../materialization/refs"
 
 export function createActionIdempotencyKey(runId: string): string {
@@ -22,27 +19,6 @@ export function createActionIdempotencyKey(runId: string): string {
 
 export function createRuntimeIdempotencyKey(requestId: string): string {
   return `runtime:${requestId}`
-}
-
-type TelemetryMaterializationIdentity = Extract<
-  ProjectionMaterializationIdentity,
-  { readonly protocol: "telemetry" }
->
-
-function projectionIdentityTuple(
-  input: TelemetryMaterializationIdentity
-): readonly [string, string, string, string, string, string, string, string, string] {
-  return [
-    input.projectionId,
-    input.projectionKind,
-    input.protocol,
-    input.datasetVersion.datasetId,
-    input.datasetVersion.versionId,
-    input.datasetVersion.createdAt,
-    input.ontologyRevision,
-    input.projectionRevision,
-    input.ownershipHash,
-  ]
 }
 
 /** The commit that ends a run. Two runs may apply one version, so each names its own commits. */
@@ -62,14 +38,12 @@ export function createRuntimeTelemetryIdempotencyKey(requestId: string): string 
   return `telemetry:runtime:${requestId}`
 }
 
+/** One batch of a telemetry run. A retry reads the version again, in batches of its own. */
 export function createProjectionTelemetryIdempotencyKey(
-  identity: TelemetryMaterializationIdentity,
+  projectionRunId: string,
   batchOrdinal: number
 ): string {
-  return `telemetry:projection:${sha256Canonical([
-    ...projectionIdentityTuple(identity),
-    batchOrdinal,
-  ])}`
+  return `telemetry:projection:${projectionRunId}:${batchOrdinal}`
 }
 
 export interface CommitIdentity {

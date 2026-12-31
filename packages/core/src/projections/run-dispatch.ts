@@ -35,6 +35,11 @@ export interface ProjectionRunDispatchInput {
    * reason does not start over again and again.
    */
   readonly restart?: boolean
+  /**
+   * Runs the version again because someone asked, whether its run failed or was cancelled, by a
+   * person included.
+   */
+  readonly retry?: boolean
 }
 
 export interface ProjectionRunDispatchResult {
@@ -92,9 +97,10 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
     // dispatch each version. Only admitProjectionRun creates a run, once the lake confirms its
     // version, and the run id hashes that version's dataset, id and creation time. An existing run
     // therefore needs no lake read.
-    const { existing, nextRunId } = await this.findRun(identity, input.restart ?? false)
+    const again = input.restart || input.retry
+    const { existing, nextRunId } = await this.findRun(identity, again ?? false)
     if (existing) await assertExistingRun(this.dependencies.storage, existing, identity)
-    if (existing && !(input.restart && hasEnded(existing))) {
+    if (existing && !(again && hasEnded(existing))) {
       return dispatchResult({ run: existing, created: false })
     }
 
@@ -103,7 +109,7 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
       projectId: this.dependencies.id,
       source: { projectionId: input.projectionId },
     })
-    if (existing && !mayRunAgain(existing, source)) {
+    if (existing && !(input.retry ? mayRetry(existing) : mayRunAgain(existing, source))) {
       return dispatchResult({ run: existing, created: false })
     }
 
@@ -178,6 +184,11 @@ function mayRunAgain(run: ProjectionRunRecord, source: OntologySourceRecord | nu
     source.applying !== null ||
     source.datasetVersion.versionId === run.identity.datasetVersion.versionId
   )
+}
+
+/** Whether someone may ask for a run again: it ended without all it was for. */
+export function mayRetry(run: ProjectionRunRecord): boolean {
+  return run.status === "failed" || run.status === "cancelled"
 }
 
 /** Whether the source holds this very version, under this very definition, and nothing else. */

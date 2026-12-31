@@ -198,6 +198,8 @@ one of them comes first.
   fenced write. It says nothing: the run did not fail, and its lease was not lost.
 - A cancel by a person carries `requested` in its failure's details. The `triggers` pass does not run
   such a pipeline again for what had changed by then. A run the sweeper ended does run again.
+- A projection has no other way to start, so a cancelled run can be retried
+  (`projections/run-retry.ts`).
 
 ### One run of a sync or a pipeline at a time
 

@@ -866,6 +866,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return this.matching(input)
       .slice(0, input.limit)
       .map((run) => ({
+        id: run.id,
         definitionId: run.workflowId,
         ...runSpanTimes(run),
       }))

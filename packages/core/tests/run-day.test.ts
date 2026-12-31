@@ -33,6 +33,7 @@ function span(
   connectionId?: string
 ): RunSpan {
   return {
+    id: `${definitionId}-${connectionId ? `${connectionId}-` : ""}${from}`,
     definitionId,
     status,
     startedAt: at(from),
@@ -100,7 +101,11 @@ describe("a definition's day", () => {
       span("orders", "running", "13:00"),
     ]
 
-    expect(summarizeRunDay(failures)[0]?.failing).toEqual({ since: at("10:00"), inARow: 2 })
+    expect(summarizeRunDay(failures)[0]?.failing).toEqual({
+      since: at("10:00"),
+      inARow: 2,
+      runId: "orders-11:00",
+    })
     expect(
       summarizeRunDay([...failures, span("orders", "succeeded", "14:00", "14:01")])[0]
     ).not.toHaveProperty("failing")
@@ -113,7 +118,7 @@ describe("a definition's day", () => {
       span("mail", "succeeded", "10:02", "10:03", "grace"),
     ])
 
-    expect(day?.failing).toEqual({ since: at("09:00"), inARow: 2 })
+    expect(day?.failing).toEqual({ since: at("09:00"), inARow: 2, runId: "mail-ada-10:00" })
   })
 })
 

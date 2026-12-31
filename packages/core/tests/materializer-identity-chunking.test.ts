@@ -1,28 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import type { ProjectionMaterializationIdentity } from "../src/materialization/model"
 import { chunkBySize } from "../src/materializer/shared/chunking"
 import {
   createCommitId,
   createCommitIdentity,
-  createProjectionTelemetryIdempotencyKey,
   createTimedCommitIdentity,
   sha256Canonical,
   timestampCommitIdentity,
 } from "../src/materializer/shared/identity"
-
-const projectionIdentity = {
-  projectionId: "projection:a",
-  projectionKind: "object",
-  protocol: "replacement",
-  datasetVersion: {
-    datasetId: "dataset:b",
-    versionId: "version:c",
-    createdAt: "2026-01-02T03:04:05.000Z",
-  },
-  ontologyRevision: "ontology:d",
-  projectionRevision: "projection:e",
-  ownershipHash: "ownership:f",
-} satisfies ProjectionMaterializationIdentity
 
 describe("materializer identity", () => {
   test("adds commit time only when explicitly requested", () => {
@@ -55,41 +39,6 @@ describe("materializer identity", () => {
     })
     expect(() => timestampCommitIdentity(identity, new Date("invalid"))).toThrow(
       "Materialization commit time must be a valid date."
-    )
-  })
-
-  test("hashes projection telemetry by full identity and batch ordinal only", () => {
-    const withTransportFields = {
-      ...projectionIdentity,
-      projectionKind: "telemetry" as const,
-      protocol: "telemetry" as const,
-      batchOrdinal: 7,
-      executionToken: "token-one",
-      deliveryAttempt: 1,
-    }
-    const key = createProjectionTelemetryIdempotencyKey(
-      withTransportFields,
-      withTransportFields.batchOrdinal
-    )
-    const withOtherTransportFields = {
-      ...withTransportFields,
-      executionToken: "token-two",
-      deliveryAttempt: 2,
-    }
-
-    expect(key).toMatch(/^telemetry:projection:[0-9a-f]{64}$/)
-    expect(key).toBe(
-      createProjectionTelemetryIdempotencyKey(
-        withOtherTransportFields,
-        withOtherTransportFields.batchOrdinal
-      )
-    )
-    expect(key).not.toBe(createProjectionTelemetryIdempotencyKey(withTransportFields, 8))
-    expect(key).not.toBe(
-      createProjectionTelemetryIdempotencyKey(
-        { ...withTransportFields, projectionRevision: "projection:other" },
-        withTransportFields.batchOrdinal
-      )
     )
   })
 })
