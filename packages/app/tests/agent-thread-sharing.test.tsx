@@ -270,10 +270,18 @@ function api(scenario: Scenario, requests: string[]) {
     if (url.pathname === "/api/users") {
       if (!scenario.directory) return Response.json({ error: "[Sixb] Forbidden." }, { status: 403 })
       const search = (url.searchParams.get("search") ?? "").toLowerCase()
-      const found = scenario.directory.filter((user) =>
-        `${user.displayName} ${user.email}`.toLowerCase().includes(search)
+      const status = url.searchParams.get("status")
+      const found = scenario.directory.filter(
+        (user) =>
+          `${user.displayName} ${user.email}`.toLowerCase().includes(search) &&
+          (status === null || user.status === status)
       )
-      return Response.json({ users: found, hasMore: false, total: found.length })
+      const limit = Number(url.searchParams.get("limit") ?? 50)
+      return Response.json({
+        users: found.slice(0, limit),
+        hasMore: found.length > limit,
+        total: found.length,
+      })
     }
     if (url.pathname === "/api/artifacts") return Response.json({ artifacts: [] })
     if (url.pathname === "/api/files") return Response.json(screenshotRef, { status: 201 })
@@ -638,12 +646,19 @@ describe("sharing", () => {
     expect(dialog.getByRole("button", { name: "Share with 2 people" })).toBeDefined()
   })
 
-  // Removal proof: drop the directory search from usePeopleSuggestions, or `exclude` from it.
+  // Removal proof: drop the directory search from usePeopleSuggestions, `exclude` from it, or the
+  // status it asks for: people who have not signed in then fill the page, and hide the colleague.
   test("with the member directory, a name finds a colleague, who is added by id", async () => {
     const chloe = { id: "usr_chloe", email: "chloe.petit@example.com", displayName: "Chloe Petit" }
     const { view, requests } = renderChat("alice", {
       thread: thread({ participants: [] }),
       directory: [
+        ...Array.from({ length: 6 }, (_, index) => ({
+          id: `usr_pending_${index}`,
+          email: `chloe.${index}@example.com`,
+          displayName: `Chloe Pending ${index}`,
+          status: "pending",
+        })),
         { ...users.alice, status: "active" },
         { ...chloe, status: "active" },
       ],
