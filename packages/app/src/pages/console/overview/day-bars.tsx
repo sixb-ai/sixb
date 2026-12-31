@@ -6,7 +6,7 @@ import { DAY_MS, type RunMark } from "../definitions/run-day"
 const BARS = 96
 const BAR_MS = DAY_MS / BARS
 
-export interface DayBar {
+interface DayBar {
   readonly runs: number
   readonly failed: number
   /** Runs that have not ended, all in the last bar: they are a matter of now. */

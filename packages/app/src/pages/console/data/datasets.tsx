@@ -43,7 +43,7 @@ import { ChevronLeft, ChevronRight, Columns3, Database, Info, Search } from "luc
 import { type ReactNode, useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
 import { folderBack } from "../../folders"
-import { datasetHref, pipelineHref } from "../../routes"
+import { datasetHref, pipelineHref, projectionHref, syncHref } from "../../routes"
 import { DetailFallback, SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import {
   apiErrorMessage,
@@ -61,7 +61,7 @@ import {
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
 import { DefinitionPanel, PANEL_RUNS, pollRuns } from "../definitions/definition-panel"
 import { useDefinitionMessages } from "../definitions/messages"
-import { mergeDays, type RunDay, useRunDay } from "../definitions/run-day"
+import { mergedRunDay, useRunDay } from "../definitions/run-day"
 import { MetaSkeleton, SkeletonBlock } from "../skeletons"
 import { useDatasetLiveUpdates, usePipelineLiveUpdates, useSyncLiveUpdates } from "./live-updates"
 import { useDataMessages } from "./messages"
@@ -106,24 +106,22 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
   const syncs = useRunDay("sync")
   const pipelines = useRunDay("pipeline")
   const { data, error } = useQuery({ ...listDatasetsOptions(), retry: false })
-  const day = useMemo<RunDay>(
-    () => ({
-      behindMs: syncs.behindMs,
-      pending: syncs.pending || pipelines.pending,
-      failed: syncs.failed || pipelines.failed,
-      byId: new Map(
-        data?.flatMap(({ id, syncIds, targetPipelineIds }) => {
-          const itsDay = mergeDays(id, [
+  const day = useMemo(
+    () =>
+      mergedRunDay(
+        [syncs, pipelines],
+        (data ?? []).map(({ id, syncIds, targetPipelineIds }) => ({
+          id,
+          days: [
             ...syncIds.map((syncId) => syncs.byId.get(syncId)),
             ...targetPipelineIds.map((pipelineId) => pipelines.byId.get(pipelineId)),
-          ])
-          return itsDay ? [[id, itsDay] as const] : []
-        })
+          ],
+        }))
       ),
-    }),
     [data, syncs, pipelines]
   )
-  const items = data?.map(({ id, folder, schema, latestVersion }): DefinitionItem => {
+  const items = data?.map((dataset): DefinitionItem => {
+    const { id, folder, schema, latestVersion } = dataset
     const rows = latestVersion?.rowCount
     return {
       id,
@@ -133,7 +131,7 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
       brief: latestVersion
         ? messages.common.rows(rows ?? 0, numbers.count(rows))
         : messages.datasets.declared,
-      never: "",
+      panel: <DatasetPanel dataset={dataset} />,
     }
   })
 
@@ -152,19 +150,18 @@ function DatasetTables({ views }: { readonly views: ReactNode }) {
         title: messages.datasets.emptyTitle,
         description: messages.datasets.emptyDescription,
       }}
-      panel={(id) => <DatasetPanel dataset={data?.find((dataset) => dataset.id === id)} />}
     />
   )
 }
 
-function DatasetPanel({ dataset }: { readonly dataset: ListDatasetsResponse[number] | undefined }) {
+function DatasetPanel({ dataset }: { readonly dataset: ListDatasetsResponse[number] }) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
   const format = useFormat()
   const numbers = useNumbers()
   // Its runs are those of the first of what writes it.
-  const syncId = dataset?.syncIds[0]
-  const pipelineId = syncId === undefined ? dataset?.targetPipelineIds[0] : undefined
+  const syncId = dataset.syncIds[0]
+  const pipelineId = syncId === undefined ? dataset.targetPipelineIds[0] : undefined
   const shown = { retry: false, refetchInterval: pollRuns }
   const syncRuns = useQuery({
     ...listSyncRunsOptions({ query: { syncId, limit: PANEL_RUNS, order: "desc" } }),
@@ -176,7 +173,6 @@ function DatasetPanel({ dataset }: { readonly dataset: ListDatasetsResponse[numb
     enabled: pipelineId !== undefined,
     ...shown,
   })
-  if (!dataset) return null
 
   const { latestVersion } = dataset
   return (
@@ -348,21 +344,12 @@ function DatasetDetail({ datasetId }: { readonly datasetId: string }) {
 
   // A pipeline's target is the dataset it writes; a dataset it reads is one of its sources.
   const writtenBy = [
-    ...dataset.syncIds.map((id) => ({ id, href: `/console/syncs/${encodeURIComponent(id)}` })),
-    ...dataset.targetPipelineIds.map((id) => ({
-      id,
-      href: `/console/pipelines/${encodeURIComponent(id)}`,
-    })),
+    ...dataset.syncIds.map((id) => ({ id, href: syncHref(id) })),
+    ...dataset.targetPipelineIds.map((id) => ({ id, href: pipelineHref(id) })),
   ]
   const readBy = [
-    ...dataset.sourcePipelineIds.map((id) => ({
-      id,
-      href: `/console/pipelines/${encodeURIComponent(id)}`,
-    })),
-    ...dataset.projectionIds.map((id) => ({
-      id,
-      href: `/console/projections/${encodeURIComponent(id)}`,
-    })),
+    ...dataset.sourcePipelineIds.map((id) => ({ id, href: pipelineHref(id) })),
+    ...dataset.projectionIds.map((id) => ({ id, href: projectionHref(id) })),
   ]
   const facts = [
     ...(dataset.description

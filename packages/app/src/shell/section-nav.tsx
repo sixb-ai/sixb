@@ -9,7 +9,6 @@ import { ChevronLeft } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { useAppMessages } from "../locale"
-import { useSectionPages } from "../sections/counts"
 import { useCurrentSection, useRegisterSectionNav } from "../sections/sections"
 import { NavItems } from "./nav-items"
 
@@ -28,7 +27,6 @@ export function SectionNav({ fallback = null, backHref = "/" }: SectionNavProps)
   useRegisterSectionNav()
   const messages = useAppMessages().sections
   const section = useCurrentSection()
-  const pages = useSectionPages(section?.id)
 
   if (!section) return fallback
 
@@ -48,7 +46,7 @@ export function SectionNav({ fallback = null, backHref = "/" }: SectionNavProps)
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
-      <NavItems items={pages} />
+      <NavItems items={section.pages} />
     </>
   )
 }

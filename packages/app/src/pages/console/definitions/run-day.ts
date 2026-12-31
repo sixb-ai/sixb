@@ -39,7 +39,7 @@ export function useRunDay(kind: RunKind, { enabled = true } = {}): RunDay {
 }
 
 /** Several definitions' days as one, such as a dataset's from everything that writes it. */
-export function mergeDays(
+function mergeDays(
   id: string,
   each: readonly (DefinitionDay | undefined)[]
 ): DefinitionDay | undefined {
@@ -54,6 +54,27 @@ export function mergeDays(
     failing: days.find((day) => day.failing)?.failing,
     latest: days.map((day) => day.latest).reduce((a, b) => (b.startedAt > a.startedAt ? b : a)),
     marks: [...mergeMarks(days.flatMap((day) => day.marks))],
+  }
+}
+
+/** The day of items that do not run themselves, each from the definitions whose runs are its own. */
+export function mergedRunDay(
+  sources: readonly RunDay[],
+  items: readonly {
+    readonly id: string
+    readonly days: readonly (DefinitionDay | undefined)[]
+  }[]
+): RunDay {
+  return {
+    byId: new Map(
+      items.flatMap(({ id, days }) => {
+        const day = mergeDays(id, days)
+        return day ? [[id, day] as const] : []
+      })
+    ),
+    behindMs: sources[0]?.behindMs ?? 0,
+    pending: sources.some((day) => day.pending),
+    failed: sources.some((day) => day.failed),
   }
 }
 

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { useDefinitionMessages } from "../definitions/messages"
 import type { OpenPanel } from "../definitions/open-panel"
 import { LineRow } from "./line-row"
 import { groupLines, type LineGroup, lineId, parseLineId } from "./lines"
@@ -240,7 +241,7 @@ const Item = memo(function Item({
   readonly rowProps: OpenPanel["rowProps"]
   readonly nameRun: ReturnType<typeof useRunNames>
 }) {
-  const { kinds } = useLogMessages()
+  const { kinds } = useDefinitionMessages()
   const [line] = group.lines
   const { run } = line.context
   return (
@@ -279,8 +280,9 @@ function dayOf(date: Date): string {
   return date.toDateString()
 }
 
+/** The list's rows of lines, without the days that head them. */
 function rowsOf(list: HTMLElement): readonly HTMLElement[] {
-  return Array.from(list.children).filter((row) => row instanceof HTMLElement)
+  return Array.from(list.querySelectorAll<HTMLElement>("[data-key]"))
 }
 
 /** The row a line is in. */

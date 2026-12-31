@@ -12,8 +12,8 @@ const PERSISTENCE_KEY = "sixb.app.agent-dock.v1"
 
 /**
  * The project's agent beside every page, collapsed until opened. It stays out of Home and the
- * agent's own pages, which are conversations already, out of shared links, and out of a project
- * with no agent.
+ * agent's own pages, which are conversations already, out of the Console, out of shared links, and
+ * out of a project with no agent.
  */
 export function AgentDock() {
   const messages = useAppMessages().agent

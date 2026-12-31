@@ -557,7 +557,6 @@ export function PanelEmpty({
   )
 }
 
-/** Segmented tabs in a panel's toolbar, each with a count. */
 /**
  * A page's own tabs, under its title: what the page shows, not a filter of what it lists.
  * `underline` runs along a rule; `segmented` sits on a gray track, for a page whose tabs are

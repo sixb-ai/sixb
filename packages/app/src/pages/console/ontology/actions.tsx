@@ -112,13 +112,18 @@ function ActionList() {
   const figures = useRunFigures(day)
   const { data, error } = useQuery({ ...listActionsOptions(), retry: false })
 
-  const items = data?.map(({ id, folder, description, objectTypeId }): DefinitionItem => ({
-    id,
-    folder,
-    keywords: [humanizeIdentifier(id), description ?? "", objectTypeId ?? "global"],
-    ...figures.of(id, day.byId.get(id)?.latest ?? null),
+  const items = data?.map((action): DefinitionItem => ({
+    id: action.id,
+    folder: action.folder,
+    keywords: [
+      humanizeIdentifier(action.id),
+      action.description ?? "",
+      action.objectTypeId ?? "global",
+    ],
+    ...figures.of(action.id, day.byId.get(action.id)?.latest ?? null),
     // Only its day is known, not whether it ran before.
-    never: "",
+    never: undefined,
+    panel: <ActionPanel action={action} />,
   }))
 
   const requested = data?.find((action) => action.id === params.get(REQUEST_PARAM))
@@ -141,7 +146,6 @@ function ActionList() {
         title: messages.emptyTitle,
         description: messages.emptyDescription,
       }}
-      panel={(id) => <ActionPanel action={data?.find((action) => action.id === id)} />}
     >
       {shown.current ? (
         <ActionRequestDialog
@@ -164,19 +168,16 @@ function ActionList() {
   )
 }
 
-function ActionPanel({ action }: { action: ActionCatalogItem | undefined }) {
+function ActionPanel({ action }: { readonly action: ActionCatalogItem }) {
   const [, setParams] = useSearchParams()
   const location = useLocation()
   const { allRuns } = useDefinitionMessages()
   const messages = useActionMessages()
-  const actionId = action?.id ?? ""
   const runs = useQuery({
-    ...listActionRunsOptions({ query: { actionId, limit: PANEL_RUNS, order: "desc" } }),
-    enabled: action !== undefined,
+    ...listActionRunsOptions({ query: { actionId: action.id, limit: PANEL_RUNS, order: "desc" } }),
     retry: false,
     refetchInterval: pollRuns,
   })
-  if (!action) return null
 
   const request = () =>
     setParams(

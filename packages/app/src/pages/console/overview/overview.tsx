@@ -69,7 +69,6 @@ interface Watched {
   readonly panel: ReactNode
 }
 
-const NOW_EVERY_MS = 30_000
 const ACTIVE_EVERY_MS = 5000
 /** How many rows a section shows before the rest of them are asked for. */
 const SHOWN = 8
@@ -81,7 +80,7 @@ export function ConsoleOverviewPage() {
   const { openId, close, rowProps } = useOpenPanel()
   const days = useDays()
   const { behindMs } = days.sync
-  const now = useNow(NOW_EVERY_MS) + behindMs
+  const now = useNow() + behindMs
   const { watched, connectors, pending, incomplete } = useWatched(days, now)
   const active = useQuery({
     ...listActiveRunsOptions(),
@@ -116,12 +115,12 @@ export function ConsoleOverviewPage() {
           {pending ? (
             <RowsSkeleton />
           ) : incomplete && attention.length === 0 ? null : (
-            <Rows empty={messages.nothingWrong}>{attention}</Rows>
+            <Rows empty={definitionMessages.nothingFailing}>{attention}</Rows>
           )}
         </Section>
 
         <Section
-          title={messages.running}
+          title={definitionMessages.running}
           count={runs.filter((run) => run.status === "running").length}
         >
           {active.isPending ? (
@@ -129,7 +128,7 @@ export function ConsoleOverviewPage() {
           ) : active.isError && !active.data ? (
             <Warning>{messages.unavailable}</Warning>
           ) : (
-            <Rows empty={messages.nothingRunning} total={active.data?.total}>
+            <Rows empty={definitionMessages.nothingRunning} total={active.data?.total}>
               {runs.map((run) => (
                 <RunningRow
                   key={`${run.kind}:${run.id}`}
@@ -151,7 +150,10 @@ export function ConsoleOverviewPage() {
         {Object.values(days).every((day) => day.failed) ? null : <LastDay days={days} now={now} />}
       </div>
       {opened ? (
-        <OpenDefinitionContext.Provider value={{ ...opened, now, behindMs, close }}>
+        <OpenDefinitionContext.Provider
+          key={opened.key}
+          value={{ ...opened, now, behindMs, close }}
+        >
           {opened.panel}
         </OpenDefinitionContext.Provider>
       ) : null}
@@ -266,7 +268,7 @@ function FailingRow({
   readonly rowProps: RowProps
 }) {
   const messages = useOverviewMessages()
-  const { since } = useDefinitionMessages()
+  const { kinds, since } = useDefinitionMessages()
   const locale = useLocale()
   const time = clockTime(new Date(failingSince(item)), now, locale)
   const inARow = item.day?.failing?.inARow ?? 1
@@ -274,7 +276,7 @@ function FailingRow({
   return (
     <Row
       tone="bad"
-      kind={messages.kinds[item.kind]}
+      kind={kinds[item.kind]}
       name={<DefinitionName item={item} rowProps={rowProps} />}
       message={item.latestRun?.error?.message ?? item.problem ?? messages.lastRunFailed}
       aside={inARow > 1 ? messages.inARow(inARow, time) : since(time)}
@@ -293,20 +295,19 @@ function LateRow({
   readonly behindMs: number
   readonly rowProps: RowProps
 }) {
-  const messages = useOverviewMessages()
-  const { usually } = useDefinitionMessages()
+  const { kinds, running, usually } = useDefinitionMessages()
   const { active } = item.state
   if (!active) return null
 
   return (
     <Row
       tone="warn"
-      kind={messages.kinds[item.kind]}
+      kind={kinds[item.kind]}
       name={<DefinitionName item={item} rowProps={rowProps} />}
       message={item.day?.usualMs === undefined ? null : usually(formatSpan(item.day.usualMs))}
       aside={
         <>
-          {messages.runningFor} <Elapsed since={active.since} behindMs={behindMs} />
+          {running} <Elapsed since={active.since} behindMs={behindMs} />
         </>
       }
     />
@@ -315,11 +316,12 @@ function LateRow({
 
 function ConnectorRow({ id, accounts }: { readonly id: string; readonly accounts: number }) {
   const messages = useOverviewMessages()
+  const { kinds } = useDefinitionMessages()
   const { accountsNeedReconnecting } = useDataMessages().syncButton
   return (
     <Row
       tone="warn"
-      kind={messages.kinds.connector}
+      kind={kinds.connector}
       name={
         <Link to={connectorHref(id)} className={nameLinkClass}>
           {id}
@@ -350,6 +352,7 @@ function RunningRow({
   readonly rowProps: RowProps
 }) {
   const messages = useOverviewMessages()
+  const { kinds } = useDefinitionMessages()
   const statusLabels = useRunStatusLabels()
   const numbers = useNumbers()
   const since = new Date(run.startedAt)
@@ -365,7 +368,7 @@ function RunningRow({
   return (
     <Row
       tone={run.status === "running" ? (late ? "warn" : "live") : "quiet"}
-      kind={messages.kinds[run.kind]}
+      kind={kinds[run.kind]}
       name={
         item ? (
           <DefinitionName item={item} rowProps={rowProps} />
@@ -618,7 +621,7 @@ const dayGridClass =
 /** One line for each kind of thing that runs, as busy as it was, on the day the lists share. */
 function LastDay({ days, now }: { readonly days: Record<RunKind, RunDay>; readonly now: number }) {
   const messages = useOverviewMessages()
-  const { runs } = useDefinitionMessages()
+  const { lists, runs } = useDefinitionMessages()
   const numbers = useNumbers()
   const actions = useQuery({ ...listActionsOptions(), retry: false }).data
   const kinds = (Object.keys(listHrefs) as RunKind[]).flatMap((kind) => {
@@ -686,7 +689,7 @@ function LastDay({ days, now }: { readonly days: Record<RunKind, RunDay>; readon
                   "gap-y-1.5 py-2 text-[0.8125rem] leading-5 outline-none hover:bg-foreground/[0.02] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 )}
               >
-                <span className="truncate">{messages.lists[kind]}</span>
+                <span className="truncate">{lists[kind]}</span>
                 <DayBars
                   marks={marks}
                   now={now}

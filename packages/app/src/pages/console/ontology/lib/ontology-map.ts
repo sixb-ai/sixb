@@ -20,7 +20,7 @@ export interface MapType {
 }
 
 /** One link between two types. A link that may reach several types has an edge for each. */
-export interface MapEdge {
+interface MapEdge {
   readonly from: string
   /** `undefined` when the link may reach any type. */
   readonly to: string | undefined
@@ -237,7 +237,7 @@ function singular(word: string): string {
 }
 
 /** Whether a link's name says more than the type it reaches: `Person` to Person does not. */
-export function linkNameSaysMore(label: string, target: string): boolean {
+function linkNameSaysMore(label: string, target: string): boolean {
   const name = label.toLowerCase().replaceAll("-", " ")
   const type = target.toLowerCase().replaceAll("-", " ")
   return name !== type && name !== `${type}s` && !type.endsWith(` ${name}`)

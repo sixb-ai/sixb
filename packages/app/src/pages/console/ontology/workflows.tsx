@@ -29,6 +29,7 @@ export function ConsoleWorkflowsPage() {
     folder: workflow.folder,
     keywords: workflowKeywords(workflow),
     ...figures.of(workflow.id, workflow.latestRun),
+    panel: <WorkflowPanel workflow={workflow} />,
   }))
 
   return (
@@ -45,7 +46,6 @@ export function ConsoleWorkflowsPage() {
         title: messages.noneTitle,
         description: messages.noneDescription,
       }}
-      panel={(id) => <WorkflowPanel workflow={data?.find((workflow) => workflow.id === id)} />}
     >
       {/* A deploy that removed the last workflow leaves its runs to cancel all the same. */}
       <RemovedWorkflowRuns />
@@ -54,24 +54,21 @@ export function ConsoleWorkflowsPage() {
 }
 
 /** A workflow beside a list. */
-export function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary | undefined }) {
+export function WorkflowPanel({ workflow }: { readonly workflow: WorkflowSummary }) {
   const messages = useDataMessages()
   const { open } = useDefinitionMessages()
-  const workflowId = workflow?.id ?? ""
+  const workflowId = workflow.id
   const runs = useQuery({
     ...listWorkflowRunsOptions({ query: { workflowId, limit: PANEL_RUNS, order: "desc" } }),
-    enabled: workflow !== undefined,
     retry: false,
     refetchInterval: pollRuns,
   })
-  if (!workflow) return null
 
   return (
     <DefinitionPanel
       open={{ label: open.workflow, href: workflowHref(workflowId) }}
       action={
         <RequestWorkflowRunDialog
-          key={workflowId}
           workflow={workflow}
           trigger={{ variant: "outline", size: "sm" }}
         />

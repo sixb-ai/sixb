@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import {
   arrangeAreas,
   buildOntologyMap,
-  linkNameSaysMore,
   mapNeighbours,
   type MapNode,
   mapPhrase,
@@ -140,10 +139,24 @@ describe("the ontology map", () => {
   })
 
   test("names a link only when that says more than the type it reaches", () => {
-    expect(linkNameSaysMore("Organization", "Organization")).toBe(false)
-    expect(linkNameSaysMore("Threads", "Thread")).toBe(false)
-    expect(linkNameSaysMore("Request", "Signature Request")).toBe(false)
-    expect(linkNameSaysMore("Client contact", "Person")).toBe(true)
+    const types = [
+      type("Person", undefined),
+      type("Thread", undefined),
+      type("SignatureRequest", undefined),
+      type("Contract", undefined, {
+        person: "Person",
+        clientContact: "Person",
+        threads: "Thread",
+        request: "SignatureRequest",
+      }),
+    ]
+    const names = new Map(types.map((each) => [each.id, each.name]))
+    const near = mapNeighbours(buildOntologyMap(types), names, "Contract")
+    expect([...near].map(([id, link]) => [id, link.names])).toEqual([
+      ["Person", ["Client contact"]],
+      ["Thread", []],
+      ["SignatureRequest", []],
+    ])
   })
 
   test("says which way a type's links point, and names those that say more than the type", () => {

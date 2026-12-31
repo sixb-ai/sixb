@@ -17,7 +17,6 @@ export const en = {
   runNow: "Run now",
   started: "Schedule started.",
   runFailed: "The schedule could not be run.",
-  kinds: { sync: "Sync", pipeline: "Pipeline", workflow: "Workflow" },
   cron: {
     everyMinutes: (count: number) =>
       plural("en", count, { one: "Every minute", other: `Every ${count} minutes` }),
@@ -67,7 +66,6 @@ export const fr: Translation<ScheduleMessages> = {
   runNow: "Lancer maintenant",
   started: "Planification lancée.",
   runFailed: "Impossible de lancer la planification.",
-  kinds: { sync: "Synchro", pipeline: "Pipeline", workflow: "Workflow" },
   cron: {
     everyMinutes: (count: number) =>
       plural("fr", count, { one: "Chaque minute", other: `Toutes les ${count} minutes` }),

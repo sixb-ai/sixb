@@ -222,6 +222,8 @@ describe("Logs", () => {
       await view.findByText("Seeing logs takes can.observe(project.logs) in one of your roles.")
     ).toBeDefined()
     expect(sockets?.opened.length ?? 0).toBe(opened)
+    // The day did not load either, which is not a day without warnings.
+    expect(view.getByRole("tab", { name: "Warnings" })).toBeDefined()
     view.unmount()
     queryClient.clear()
   })

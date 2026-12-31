@@ -23,7 +23,6 @@ import {
 import { useDefinitionMessages } from "../pages/console/definitions/messages"
 import { type RunDay, useRunDay } from "../pages/console/definitions/run-day"
 import type { NavEntry, NavItem } from "../shell/nav-items"
-import type { AppSectionId } from "./catalog"
 import { useSections } from "./sections"
 
 /** What the navigation says beside a page. */
@@ -36,20 +35,20 @@ interface PageCount {
 }
 
 /**
- * The section's pages this person may open, as its navigation lists them: each with its count, and
+ * The Console's pages this person may open, as its navigation lists them: each with its count, and
  * a mark where something fails.
  */
-export function useSectionPages(id: AppSectionId | undefined): readonly NavEntry[] {
-  const section = useSections().find((candidate) => candidate.id === id)
-  const counts = usePageCounts(section?.id)
-  if (!section) return []
+export function useConsolePages(): readonly NavEntry[] {
+  const pages = useSections().find((section) => section.id === "console")?.pages
+  const counts = usePageCounts(pages !== undefined)
+  if (!pages) return []
 
   const counted = (item: NavItem): NavItem => {
     const count = counts[item.href]
     const says = count && (count.holds !== undefined || count.failing || count.running)
     return says ? { ...item, badge: <CountBadge {...count} /> } : item
   }
-  return section.pages.map((entry): NavEntry =>
+  return pages.map((entry): NavEntry =>
     "group" in entry ? { ...entry, items: entry.items.map(counted) } : counted(entry)
   )
 }
@@ -90,11 +89,11 @@ function CountBadge({ holds, failing = 0, running = 0 }: PageCount) {
 const dotClass = "size-1.5 shrink-0 rounded-full"
 
 /**
- * What a section's navigation says beside its pages, by page path. Read only while that section is
- * open; a count this person may not read is left out.
+ * What the navigation says beside each page, by its path. A count this person may not read is left
+ * out, and nothing is read for someone who may not open the Console.
  */
-function usePageCounts(section: AppSectionId | undefined): Readonly<Record<string, PageCount>> {
-  const open = { enabled: section === "console", retry: false, staleTime: 30_000 } as const
+function usePageCounts(enabled: boolean): Readonly<Record<string, PageCount>> {
+  const open = { enabled, retry: false, staleTime: 30_000 } as const
   // Someone who stays on a page still sees what begins to fail elsewhere.
   const watched = { ...open, refetchInterval: 60_000 } as const
   const types = useQuery({ ...listObjectTypesOptions(), ...open }).data
@@ -113,7 +112,6 @@ function usePageCounts(section: AppSectionId | undefined): Readonly<Record<strin
   const pipelineDay = useRunDay("pipeline", open)
   const projectionDay = useRunDay("projection", open)
   const workflowDay = useRunDay("workflow", open)
-  if (section !== "console") return {}
 
   const projections = projectionLists && Object.values(projectionLists).flat()
   const pipelinesFailing = countWhere(pipelines, pipelineDay, isFailing)

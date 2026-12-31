@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Cable, ChevronRight, RefreshCw, Webhook } from "lucide-react"
 import { useParams } from "react-router-dom"
 import { folderBack, FolderContents, noItems, useFolderBrowser } from "../../folders"
+import { connectorHref, syncHref } from "../../routes"
 import { DetailFallback, SectionPage } from "../../section-page"
 import {
   apiErrorMessage,
@@ -54,7 +55,7 @@ export function ConsoleConnectorsPage() {
               {connectors.map((connector) => (
                 <PanelRow
                   key={connector.id}
-                  href={`/console/connectors/${encodeURIComponent(connector.id)}`}
+                  href={connectorHref(connector.id)}
                   leading={<ConnectorIcon type={connector.type} />}
                   title={<span className="truncate">{humanize(connector.id)}</span>}
                   meta={
@@ -202,7 +203,7 @@ export function ConsoleConnectorPage() {
             syncs.map((sync) => (
               <PanelRow
                 key={sync.id}
-                href={`/console/syncs/${encodeURIComponent(sync.id)}`}
+                href={syncHref(sync.id)}
                 leading={<IconTile icon={RefreshCw} />}
                 title={<span className="truncate">{humanize(sync.id)}</span>}
                 meta={

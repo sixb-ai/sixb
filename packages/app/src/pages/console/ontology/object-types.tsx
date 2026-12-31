@@ -10,7 +10,7 @@ import { objectTypeHref } from "../../routes"
 import { SectionPage } from "../../section-page"
 import { apiErrorMessage, PageTabs, PanelEmpty, SkeletonText } from "../../section-ui"
 import { CountSkeleton, SkeletonBlock } from "../skeletons"
-import { CollectionToolbar } from "./components/collection-toolbar"
+import { CollectionSearchInput } from "./components/collection-toolbar"
 import { LetterAvatar } from "./components/common"
 import { humanizeIdentifier } from "./lib/labels"
 import { ObjectTypesMap } from "./map"
@@ -82,13 +82,13 @@ function ObjectTypesList({ views }: { readonly views: ReactNode }) {
       {...browser.frame}
     >
       <div className="-mt-4 flex flex-col">
-        <CollectionToolbar
-          search={{
-            value: search,
-            placeholder: "Search types, fields, folders, or links...",
-            onChange: setSearch,
-          }}
-        />
+        <div className="sticky top-0 z-30 flex bg-background/92 py-2 backdrop-blur-xl supports-[backdrop-filter]:bg-background/82">
+          <CollectionSearchInput
+            value={search}
+            placeholder="Search types, fields, folders, or links..."
+            onChange={setSearch}
+          />
+        </div>
         {typesQuery.isPending ? (
           <TypeListSkeleton />
         ) : typesQuery.isError ? (

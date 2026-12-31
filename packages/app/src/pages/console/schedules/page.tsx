@@ -5,7 +5,7 @@ import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CalendarClock, Loader2, Play } from "lucide-react"
-import { useContext, useMemo } from "react"
+import { useMemo } from "react"
 import { Link } from "react-router-dom"
 import { ConsolePanelSection } from "../../../shell/console-panel"
 import {
@@ -21,12 +21,12 @@ import { apiErrorMessage, useNumbers } from "../../section-ui"
 import { usePipelineLiveUpdates, useSyncLiveUpdates } from "../data/live-updates"
 import { age, clockTime } from "../definitions/clock"
 import { type DefinitionItem, DefinitionList } from "../definitions/definition-list"
-import { DefinitionPanel, OpenDefinitionContext } from "../definitions/definition-panel"
+import { DefinitionPanel, useOpenDefinition } from "../definitions/definition-panel"
 import { useDefinitionMessages } from "../definitions/messages"
 import {
   DAY_REFRESH_MS,
   definitionState,
-  mergeDays,
+  mergedRunDay,
   type RunDay,
   useRunDay,
 } from "../definitions/run-day"
@@ -59,25 +59,22 @@ export function ConsoleSchedulesPage() {
     refetchInterval: DAY_REFRESH_MS,
   })
   const { sync, pipeline, workflow } = days
-  const day = useMemo<RunDay>(
-    () => ({
-      behindMs: sync.behindMs,
-      pending: sync.pending || pipeline.pending || workflow.pending,
-      failed: sync.failed || pipeline.failed || workflow.failed,
-      byId: new Map(
-        data?.flatMap(({ id, starts }) => {
-          const itsDay = mergeDays(
-            id,
-            starts.map((start) => ({ sync, pipeline, workflow })[start.kind].byId.get(start.id))
-          )
-          return itsDay ? [[id, itsDay] as const] : []
-        })
+  const day = useMemo(
+    () =>
+      mergedRunDay(
+        [sync, pipeline, workflow],
+        (data ?? []).map(({ id, starts }) => ({
+          id,
+          days: starts.map((start) =>
+            ({ sync, pipeline, workflow })[start.kind].byId.get(start.id)
+          ),
+        }))
       ),
-    }),
     [data, sync, pipeline, workflow]
   )
 
-  const items = data?.map(({ id, folder, trigger, starts, nextAt }): DefinitionItem => {
+  const items = data?.map((schedule): DefinitionItem => {
+    const { id, folder, trigger, starts, nextAt } = schedule
     const next = nextAt && age(new Date(nextAt).getTime() - dataUpdatedAt - day.behindMs, locale)
     return {
       id,
@@ -92,7 +89,7 @@ export function ConsoleSchedulesPage() {
         trigger.type === "event" ? messages.onEvent : (next ?? "—"),
       ],
       brief: next && messages.nextIn(next),
-      never: "",
+      panel: <SchedulePanel schedule={schedule} days={days} />,
     }
   })
 
@@ -111,29 +108,24 @@ export function ConsoleSchedulesPage() {
         title: messages.emptyTitle,
         description: messages.emptyDescription,
       }}
-      panel={(id) => (
-        <SchedulePanel schedule={data?.find((schedule) => schedule.id === id)} days={days} />
-      )}
     />
   )
 }
 
 function SchedulePanel({
-  schedule,
+  schedule: { id, trigger, starts, nextAt, canRun },
   days,
 }: {
-  readonly schedule: Schedule | undefined
+  readonly schedule: Schedule
   readonly days: StartDays
 }) {
   const messages = useScheduleMessages()
   const locale = useLocale()
-  const now = useContext(OpenDefinitionContext)?.now ?? Date.now()
-  if (!schedule) return null
+  const { now } = useOpenDefinition()
 
-  const { id, trigger, starts, nextAt, canRun } = schedule
   return (
     <DefinitionPanel
-      action={canRun ? <RunScheduleButton key={id} scheduleId={id} /> : undefined}
+      action={canRun ? <RunScheduleButton scheduleId={id} /> : undefined}
       facts={[
         ...(trigger.type === "cron"
           ? [
@@ -171,7 +163,7 @@ function SchedulePanel({
 
 const startHrefs: Record<Start["kind"], (id: string) => string> = {
   sync: syncHref,
-  pipeline: (id) => pipelineHref(id),
+  pipeline: pipelineHref,
   workflow: workflowHref,
 }
 
@@ -185,7 +177,6 @@ function StartRow({
   readonly day: RunDay
   readonly now: number
 }) {
-  const { kinds } = useScheduleMessages()
   const messages = useDefinitionMessages()
   const itsDay = day.byId.get(id)
   const { failing, active } = definitionState(itsDay, itsDay?.failing !== undefined, now)
@@ -203,7 +194,7 @@ function StartRow({
         className="grid h-8 grid-cols-[7px_4rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 text-[0.8125rem] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring max-md:h-10"
       >
         <i aria-hidden className={cn("size-[7px] rounded-full", dot)} />
-        <span className="truncate text-xs text-muted-foreground">{kinds[kind]}</span>
+        <span className="truncate text-xs text-muted-foreground">{messages.kinds[kind]}</span>
         <span className="truncate font-mono text-xs">{id}</span>
         {word ? (
           <span
