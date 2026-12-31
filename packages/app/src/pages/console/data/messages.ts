@@ -56,12 +56,16 @@ export const en = {
   },
   connectors: {
     title: "Connectors",
-    description: "The services this project reads from and receives webhooks from.",
     emptyTitle: "No connectors",
     emptyDescription: "Define one in connectors/ to read from a service.",
     syncCount: (count: number) => plural("en", count, { one: "1 sync", other: `${count} syncs` }),
-    webhookCount: (count: number) =>
-      plural("en", count, { one: "1 webhook", other: `${count} webhooks` }),
+    failingSyncs: (count: number) =>
+      plural("en", count, { one: "1 sync failing", other: `${count} syncs failing` }),
+    failingWebhooks: (count: number) =>
+      plural("en", count, { one: "1 webhook failing", other: `${count} webhooks failing` }),
+    /** The list's two figures, in columns too narrow for a long word. */
+    columns: { syncs: "Syncs", lastRun: "Last run" },
+    type: "Type",
     oauth: "Connects with OAuth",
     accountsTitle: "Accounts",
     accountsDescription: "Each connected account, and how its syncs last ran.",
@@ -346,13 +350,16 @@ export const fr: Translation<DataMessages> = {
   },
   connectors: {
     title: "Connecteurs",
-    description: "Les services que ce projet lit et dont il reçoit des webhooks.",
     emptyTitle: "Aucun connecteur",
     emptyDescription: "Définissez-en un dans connectors/ pour lire un service.",
     syncCount: (count: number) =>
       plural("fr", count, { one: "1 synchronisation", other: `${count} synchronisations` }),
-    webhookCount: (count: number) =>
-      plural("fr", count, { one: "1 webhook", other: `${count} webhooks` }),
+    failingSyncs: (count: number) =>
+      plural("fr", count, { one: "1 synchro en échec", other: `${count} synchros en échec` }),
+    failingWebhooks: (count: number) =>
+      plural("fr", count, { one: "1 webhook en échec", other: `${count} webhooks en échec` }),
+    columns: { syncs: "Synchros", lastRun: "Dernière" },
+    type: "Type",
     oauth: "Se connecte avec OAuth",
     accountsTitle: "Comptes",
     accountsDescription: "Chaque compte connecté, et le dernier passage de ses synchronisations.",

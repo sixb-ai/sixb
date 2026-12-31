@@ -12,6 +12,7 @@ import {
   listAuthMembersQueryKey,
   listAuthServiceAccountsQueryKey,
   listAuthSessionsQueryKey,
+  listConnectorsQueryKey,
   listPipelinesQueryKey,
   listSyncsQueryKey,
   objectCountOptions,
@@ -492,6 +493,7 @@ describe("the Console's own page", () => {
           ],
         ],
         [listPipelinesQueryKey(), []],
+        [listConnectorsQueryKey(), [{ id: "outlook" }, { id: "crm" }]],
         [
           getRunDayQueryKey({ query: { kind: "sync" } }),
           {
@@ -514,6 +516,7 @@ describe("the Console's own page", () => {
     // The two syncs that wait on one connector are one thing to mend, though their runs failed.
     expect(badge("overview")).toBe("2 running23 failing3")
     expect(badge("syncs")).toBe("4 failing5")
+    expect(badge("connectors")).toBe("1 failing2")
     expect(badge("pipelines")).toBe("0")
     // Neither loaded nor failing, so nothing is said.
     expect(badge("workflows")).toBeUndefined()

@@ -113,6 +113,7 @@ function usePageCounts(enabled: boolean): Readonly<Record<string, PageCount>> {
   const projectionDay = useRunDay("projection", open)
   const workflowDay = useRunDay("workflow", open)
 
+  const connectorsSignedOut = connectorsToReconnect(syncs ?? []).size
   const projections = projectionLists && Object.values(projectionLists).flat()
   const pipelinesFailing = countWhere(pipelines, pipelineDay, isFailing)
   const projectionsFailing = countWhere(projections, projectionDay, isFailing)
@@ -123,12 +124,12 @@ function usePageCounts(enabled: boolean): Readonly<Record<string, PageCount>> {
       running: active?.runs.filter((run) => run.status === "running").length,
       failing:
         countWhere(syncs, syncDay, isSyncAtFault) +
-        connectorsToReconnect(syncs ?? []).size +
+        connectorsSignedOut +
         pipelinesFailing +
         projectionsFailing +
         workflowsFailing,
     },
-    "/console/connectors": { holds: connectors?.length },
+    "/console/connectors": { holds: connectors?.length, failing: connectorsSignedOut },
     "/console/syncs": { holds: syncs?.length, failing: countWhere(syncs, syncDay, isSyncFailing) },
     "/console/datasets": { holds: datasets?.length },
     "/console/pipelines": { holds: pipelines?.length, failing: pipelinesFailing },

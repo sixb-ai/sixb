@@ -51,6 +51,7 @@ export const en = {
   inARow: (count: number, time: string) => `${count} runs in a row, since ${time}`,
   moreInDay: (_count: number, formatted: string) => `${formatted} more in 24 hours`,
   open: {
+    connector: "Open connector",
     sync: "Open sync",
     pipeline: "Open pipeline",
     projection: "Open projection",
@@ -132,6 +133,7 @@ export const fr: Translation<typeof en> = {
       other: `${formatted} autres en 24 heures`,
     }),
   open: {
+    connector: "Ouvrir le connecteur",
     sync: "Ouvrir la synchronisation",
     pipeline: "Ouvrir le pipeline",
     projection: "Ouvrir la projection",
