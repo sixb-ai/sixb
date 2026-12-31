@@ -424,6 +424,17 @@ describe("persistence", () => {
     expect(boxd.calls).not.toContain("wake machine-9")
   })
 
+  // Regression proof: drop `mayNeedCredentials` from `resume` in src/boxd-sandbox-factory.ts.
+  test("resume needs the run's credentials when the source may have an auth", async () => {
+    const source = { type: "git", url: "https://example.com/app.git" } as const
+    const auth = { authorize: () => Promise.reject(new Error("must not authorize")) }
+    for (const options of [{ source: { ...source, auth } }, { resolve: () => ({ source }) }]) {
+      await expect(factory(new FakeBoxd(), options).resume(name)).rejects.toThrow(
+        "execution-prepared"
+      )
+    }
+  })
+
   test("resume takes session options only", async () => {
     const error = await factory(new FakeBoxd())
       .resume(name, { persistence: { name } } as never)

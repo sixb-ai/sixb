@@ -732,14 +732,22 @@ describe("GitHub OAuth workspace auth", () => {
     expect(await theBots()).toBe(bot.grant)
     expect(unconnected.calls).toHaveLength(0)
 
+    // Nor does an account they connected meanwhile fail it. Regression proof: test only
+    // `isNotConnected` in githubOAuth.
+    for (const code of ["connector.authorization_required", "connector.provider_unavailable"]) {
+      unconnected.refuse(code)
+      expect(await theBots()).toBe(bot.grant)
+    }
+    unconnected.refuse(undefined)
+
     // Their next run is theirs.
     expect((await unconnected.run()()).env).toEqual(USER_IDENTITY)
 
-    // Someone suspended meanwhile loses the bot's access too.
-    unconnected.refuse("connector.authorization_invalid")
-    expect(await theBots().catch((error: unknown) => error)).toMatchObject({
-      code: "connector.authorization_invalid",
-    })
+    // Someone suspended meanwhile loses the bot's access too, as when nobody can tell.
+    for (const code of ["connector.authorization_invalid", "internal.unexpected"]) {
+      unconnected.refuse(code)
+      expect(await theBots().catch((error: unknown) => error)).toMatchObject({ code })
+    }
   })
 
   test("a connected person works as themselves, and a project's connection never falls back", async () => {
@@ -748,7 +756,7 @@ describe("GitHub OAuth workspace auth", () => {
     expect((await oauthFixture(options).authorize()).env).toEqual(USER_IDENTITY)
 
     const project = oauthFixture({
-      ...options,
+      fallback: bot.auth,
       owner: "project",
       tokenRefused: "connector.not_found",
     })
@@ -841,5 +849,14 @@ describe("GitHub OAuth workspace auth", () => {
     expect(() => githubOAuth({ connector: OAUTH_CONNECTOR, whenNotConnected: "fallback" })).toThrow(
       "requires a fallback"
     )
+    // Its fallback would never be used.
+    expect(() =>
+      githubOAuth({
+        connector: OAUTH_CONNECTOR,
+        owner: "project",
+        fallback: botAccess().auth,
+        whenNotConnected: "fallback",
+      })
+    ).toThrow('not owner: "project"')
   })
 })

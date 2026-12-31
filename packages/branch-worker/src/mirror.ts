@@ -80,9 +80,9 @@ export class BranchMirror {
     const reason = (error instanceof Error ? error.message : String(error))
       .replace(/^\[\w+\] /, "")
       .replace(/\.$/, "")
-    const hint = this.source.auth
-      ? ""
-      : " A private repository needs `source.auth`, such as `githubApp(...)`."
+    const http = isHttp(this.url)
+    const needs = `${http ? "" : "an HTTPS URL and "}\`source.auth\`, such as \`githubApp(...)\``
+    const hint = this.source.auth && http ? "" : ` A private repository needs ${needs}.`
     return `Could not read the branches of ${this.url}, so none ends with its remote branch: ${reason}.${hint}`
   }
 
@@ -95,11 +95,15 @@ export class BranchMirror {
   /** The remote's heads: each branch's commit, by name. */
   private async remoteHeads(signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
     const credentials = await this.authorize(signal)
-    const env = credentials ? gitCredentialEnv(this.url, credentials.requests) : {}
-    const result = await git(["ls-remote", "--", this.url, "refs/heads/*"], {
-      env,
-      signal,
-    })
+    let result: string
+    try {
+      const env = credentials ? gitCredentialEnv(this.url, credentials.requests) : {}
+      result = await git(["ls-remote", "--", this.url, "refs/heads/*"], { env, signal })
+    } catch (error) {
+      // The remote may have refused the credential before its expiry: the next check asks again.
+      await this.close()
+      throw error
+    }
 
     const heads = new Map<string, string>()
     for (const line of result.split("\n")) {
@@ -139,7 +143,7 @@ export function gitCredentialEnv(
   url: string,
   credentials: readonly SandboxRequestCredential[]
 ): Record<string, string> {
-  if (!/^https?:/i.test(url)) return {}
+  if (!isHttp(url)) return {}
 
   // As git asks it: the URL may name a user, a default port, or its host in capitals.
   const { origin, pathname } = new URL(url)
@@ -161,6 +165,10 @@ export function gitCredentialEnv(
     GIT_CONFIG_KEY_0: `http.${credential.origin}/.extraHeader`,
     GIT_CONFIG_VALUE_0: `Authorization: ${credential.headers.Authorization}`,
   }
+}
+
+function isHttp(url: string): boolean {
+  return /^https?:/i.test(url)
 }
 
 /** One git command, with a bound, its output. */

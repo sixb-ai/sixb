@@ -32,7 +32,8 @@ Sixb packages are versioned independently. Each release entry names the packages
   It works in a project without a sandbox, and never uses the GitHub account of someone who created a
   branch.
 - Deleting a git branch deletes its copies when `source` is a private GitHub repository. GitHub
-  refused every read of one ("Duplicate header"), so they stayed until they went unused for 7 days.
+  refused every read of one ("Duplicate header"), so they stayed: a person's until it went unused for
+  7 days, a deployed preview's until the preview was taken down.
 - `githubApp()` sets a GitHub App up once: pass it to a connector's `auth.app`, and as the `auth` of
   the project's `source` and of a sandbox's. Import it, and `githubOAuth()`, from `@sixb/connector-github`. The
   `@sixb/connector-github/sandbox` import keeps working.
@@ -42,8 +43,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 ### Upgrade notes
 
 - If `source` in `sixb.config.ts` names a private repository, add `auth` to it: the sandbox's `auth`
-  no longer reads it. Until you do, branches still run, but the copies of a deleted git branch stay until they
-  go unused for 7 days, and the Console doesn't say when a preview is behind.
+  no longer reads it. Until you do, branches still run, but the copies of a deleted git branch stay: a
+  person's until it goes unused for 7 days, a deployed preview's until you take the preview down. The
+  Console also doesn't say when a preview is behind.
 - Opening the connection of a suspended member fails with `connector.authorization_invalid` instead
   of `connector.not_found`, so code that turns to another account for a person who has none doesn't
   do it for them. It says so whether or not they had connected one. A connector the project doesn't

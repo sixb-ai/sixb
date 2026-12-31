@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
-import { SandboxError, SandboxNotRunningError, SandboxRequestRefusedError } from "@sixb/core"
+import { param, SandboxError, SandboxNotRunningError, SandboxRequestRefusedError } from "@sixb/core"
 import { runSandboxFileReadsContractSuite } from "@sixb/core/testing"
 import { APIError } from "@vercel/sandbox"
 import type {
@@ -770,7 +770,15 @@ describe("VercelSandboxFactory", () => {
       },
     })
     await expect(factory.resume("private-repository")).rejects.toThrow("execution-prepared")
+
+    // Regression proof: look only at the static `source` in `resume`.
+    const resolved = new VercelSandboxFactory({
+      params: { client: param("string") },
+      resolve: () => ({ source: { type: "git", url: "https://example.com/app.git" } }),
+    })
+    await expect(resolved.resume("private-repository")).rejects.toThrow("execution-prepared")
   })
+
   test("prepares static source and setup once through Sixb, never native cloning", async () => {
     const client = new FakeVercelClient()
     let received: Parameters<VercelCreateSandbox>[0] | undefined

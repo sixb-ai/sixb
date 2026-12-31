@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { rename } from "node:fs/promises"
 import {
   InMemoryBlobStorage,
   InMemoryBroker,
@@ -28,6 +29,8 @@ async function setup(
   options: {
     /** The source's `auth`: what it is asked, and it throws to refuse. */
     readonly authorized?: (input: SandboxSourceAuthInput) => void
+    /** A credential it gave was let go. */
+    readonly revoked?: () => void
     /** The agents' sandboxes, whose access is their own. */
     readonly sandboxes?: SandboxFactory
     /** The repository production names, when not the one on disk. */
@@ -44,7 +47,7 @@ async function setup(
     ontology: [],
     source: {
       repository: options.source ?? repository.path,
-      ...(authorized ? { auth: sourceAuth(authorized) } : {}),
+      ...(authorized ? { auth: sourceAuth(authorized, options.revoked) } : {}),
     },
     ...(options.sandboxes ? { sandboxes: options.sandboxes } : {}),
     storage,
@@ -170,11 +173,36 @@ describe("the read of the remote", () => {
     expect(said.mock.calls).toEqual([
       [
         expect.stringMatching(
-          /^\[SixbBranchWorker\] Could not read the branches of \/no\/such\/repository\.git, so none ends with its remote branch: git ls-remote failed: .+\. A private repository needs `source\.auth`, such as `githubApp\(\.\.\.\)`\.$/s
+          /^\[SixbBranchWorker\] Could not read the branches of \/no\/such\/repository\.git, so none ends with its remote branch: git ls-remote failed: .+\. A private repository needs an HTTPS URL and `source\.auth`, such as `githubApp\(\.\.\.\)`\.$/s
         ),
       ],
     ])
     expect((await copy())?.wanted).toBe("kept")
+  })
+
+  // `githubApp()` takes HTTPS URLs only: naming it alone sends an SSH remote's owner to a second
+  // failure. Nothing here reaches a network: the auth refuses first, or nothing listens on port 1.
+  test.each([
+    ["git@git.example.com:acme/shop.git", "an", "needs an HTTPS URL and `source.auth`"],
+    ["https://127.0.0.1:1/acme/shop.git", "no", "needs `source.auth`"],
+    ["https://127.0.0.1:1/acme/shop.git", "an", "its remote branch: Refused."],
+  ])("says what a private repository at %s with %s auth needs", async (source, auth, said) => {
+    const refuse = () => {
+      throw new Error("[Auth] Refused.")
+    }
+    const { check, open } = await setup({
+      source,
+      ...(auth === "an" ? { authorized: refuse } : {}),
+    })
+    await open("feature/a")
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(async () => errors.mockRestore())
+
+    await check()
+
+    const message: string = errors.mock.calls[0]![0]
+    expect(message).toContain(said)
+    expect(message.includes("A private repository")).toBe(!said.endsWith("Refused."))
   })
 
   // The project's own access, whoever made the branches: nobody asks for this read. Guard check:
@@ -238,6 +266,30 @@ describe("the read of the remote", () => {
 
     expect(authorized).toBe(1)
   })
+
+  // An App installed again, or a revoked token: the credential is dead long before its expiry.
+  // Guard check: drop the `catch` from `remoteHeads` (`mirror.ts`).
+  test("asks for another source credential after a read that failed", async () => {
+    let authorized = 0
+    let revoked = 0
+    const { repository, check, row, open } = await setup({
+      authorized: () => (authorized += 1),
+      revoked: () => (revoked += 1),
+    })
+    await repository.branch("feature/a")
+    await open("feature/a")
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(async () => errors.mockRestore())
+
+    await rename(repository.path, `${repository.path}.away`)
+    await check()
+    await rename(`${repository.path}.away`, repository.path)
+    expect([authorized, revoked]).toEqual([1, 1])
+
+    await check()
+    expect([authorized, revoked]).toEqual([2, 1])
+    expect((await row("feature/a"))?.remoteCommit).toBe(await repository.head("feature/a"))
+  })
 })
 
 describe("the credential git reads with", () => {
@@ -299,14 +351,17 @@ describe("the credential git reads with", () => {
   })
 })
 
-function sourceAuth(authorized: (input: SandboxSourceAuthInput) => void): SandboxSourceAuth {
+function sourceAuth(
+  authorized: (input: SandboxSourceAuthInput) => void,
+  revoked: () => void = () => {}
+): SandboxSourceAuth {
   return {
     async authorize(input) {
       authorized(input)
       return {
         requests: [],
         expiresAt: new Date(Date.now() + 60 * 60_000),
-        revoke: async () => {},
+        revoke: async () => revoked(),
       }
     },
   }

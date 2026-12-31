@@ -40,7 +40,8 @@ export interface GitHubOAuthSandboxOptions {
    * What the run of a person without a connected account does: `"fail"` (the default), so nobody's
    * work silently becomes a bot's, or `"fallback"`, which uses `fallback` for them too. An account
    * that has to be reconnected, or a suspended member's, always fails. A run keeps the identity it
-   * began with, whatever the person connects or disconnects meanwhile.
+   * began with, whatever the person connects or disconnects meanwhile. Only for `owner: "user"`: a
+   * project's connection has no person to stand in for.
    */
   readonly whenNotConnected?: "fail" | "fallback"
 }
@@ -214,7 +215,7 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
   const slot = parseSlot(options.slot)
   const ownerMode = parseOwnerMode(options.owner)
   const fallback = parseFallback(options.fallback)
-  const notConnectedFallback = parseWhenNotConnected(options.whenNotConnected, fallback)
+  const notConnectedFallback = parseWhenNotConnected(options.whenNotConnected, fallback, ownerMode)
 
   // Who each person's run works as, by its signal: a renewal changes the token, not the author of
   // the sandbox's commits.
@@ -252,14 +253,11 @@ export function githubOAuth(options: GitHubOAuthSandboxOptions): SandboxSourceAu
       try {
         parentToken = await connectionToken(connector, selector)
       } catch (error) {
-        if (
-          selector.owner.type !== "user" ||
-          !notConnectedFallback ||
-          began === "person" ||
-          !isNotConnected(error)
-        ) {
-          throw error
-        }
+        // A run that began as the fallback stays it, whatever became of the person's account.
+        const usesFallback =
+          began === "fallback" ? isAccountFailure(error) : !began && isNotConnected(error)
+        if (!notConnectedFallback || !usesFallback) throw error
+
         identities.set(signal, "fallback")
         return notConnectedFallback.authorize(input)
       }
@@ -440,7 +438,8 @@ function parseFallback(value: SandboxSourceAuth | undefined): SandboxSourceAuth 
 /** The access of a person without a connected account: `fallback`, when the project says so. */
 function parseWhenNotConnected(
   value: "fail" | "fallback" | undefined,
-  fallback: SandboxSourceAuth | undefined
+  fallback: SandboxSourceAuth | undefined,
+  owner: "user" | "project"
 ): SandboxSourceAuth | undefined {
   if (value === undefined || value === "fail") return undefined
   if (value !== "fallback") {
@@ -449,6 +448,11 @@ function parseWhenNotConnected(
   if (!fallback) {
     throw new Error('[SixbGitHub] whenNotConnected: "fallback" requires a fallback.')
   }
+  if (owner === "project") {
+    throw new Error(
+      '[SixbGitHub] whenNotConnected: "fallback" is for people\'s connections, not owner: "project".'
+    )
+  }
   return fallback
 }
 
@@ -456,6 +460,21 @@ function parseWhenNotConnected(
 function isNotConnected(error: unknown): boolean {
   const notFound: SixbErrorCode = "connector.not_found"
   return record(error) && error.code === notFound
+}
+
+/**
+ * The person's account is what fails, not the person: the host checks that they are not suspended
+ * before it looks at the account. A failure of that check is no `connector.*` error, so it never
+ * counts as one of these.
+ */
+function isAccountFailure(error: unknown): boolean {
+  const suspended: SixbErrorCode = "connector.authorization_invalid"
+  return (
+    record(error) &&
+    typeof error.code === "string" &&
+    error.code.startsWith("connector.") &&
+    error.code !== suspended
+  )
 }
 
 /**
