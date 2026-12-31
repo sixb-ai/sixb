@@ -2,6 +2,10 @@ import { isSixbApiError } from "@sixb/client"
 import type { LogsBuilder, SixbLogLine } from "@sixb/client/logs"
 
 const PAGE = 200
+/** The most lines a request asks for. */
+const LONGEST_PAGE = 1000
+/** How many lines the list loads by itself. Past them the reader asks for older ones. */
+export const LOADED_ALONE = 10_000
 /** How many lines a reader who follows the latest ones keeps. */
 const KEPT = 2000
 /** And how many it may come to for one who has scrolled down, whose lines stay where they are. */
@@ -32,10 +36,14 @@ export interface LogWindowStore {
   readonly goTo: (time?: Date) => void
   /** Goes again to the place that could not be loaded. */
   readonly retry: () => void
-  readonly loadOlder: () => void
+  /** `lines` is how many it takes to fill the page, where many of them are one row. */
+  readonly loadOlder: (lines?: number) => void
   readonly loadNewer: () => void
-  /** Whether the reader is at the latest lines, so those that scrolled far off can go. */
-  readonly follow: (following: boolean) => void
+  /**
+   * Whether the reader is at the latest lines, so those that scrolled far off can go: all but the
+   * first `needed`, which fill the page.
+   */
+  readonly follow: (following: boolean, needed?: number) => void
 }
 
 const EMPTY: LogWindow = { lines: [], loaded: false, hasOlder: false, hasNewer: false }
@@ -49,6 +57,9 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
   const listeners = new Set<() => void>()
   let current = EMPTY
   let following = true
+  let needed = 0
+  /** How many lines a reader who scrolled away may come to have. */
+  let keptAway = KEPT_AWAY
   let paging = false
   // What an earlier place asked for is no longer wanted.
   let place = 0
@@ -71,15 +82,17 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
     stop = builder.subscribe(
       (line) => {
         // What comes in from here on is loaded once they scroll back up to it.
-        if (!following && current.lines.length >= KEPT_AWAY) {
+        if (!following && current.lines.length >= keptAway) {
           stop?.()
           stop = undefined
           update({ hasNewer: true, connection: undefined })
           return
         }
         const lines = [line, ...current.lines]
-        const kept = following && lines.length > KEPT
-        update(kept ? { lines: lines.slice(0, KEPT), hasOlder: true } : { lines })
+        const kept = Math.max(KEPT, needed + 1)
+        // Not while older ones load: they go on from the last line here.
+        const cut = following && !paging && lines.length > kept
+        update(cut ? { lines: lines.slice(0, kept), hasOlder: true } : { lines })
       },
       {
         ...(afterCursor === undefined ? {} : { afterCursor }),
@@ -152,11 +165,12 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
     },
     goTo: (time) => void goTo(time),
     retry: () => void goTo(asked),
-    loadOlder: () => {
+    loadOlder: (wanted = PAGE) => {
       const beforeCursor = current.lines.at(-1)?.cursor
       if (!current.hasOlder || !beforeCursor) return
       void page(async () => {
-        const { lines, hasMore } = await builder.tail({ beforeCursor, limit: PAGE })
+        const limit = Math.min(LONGEST_PAGE, Math.max(PAGE, Math.ceil(wanted)))
+        const { lines, hasMore } = await builder.tail({ beforeCursor, limit })
         return { lines: [...current.lines, ...[...lines].reverse()], hasOlder: hasMore }
       })
     },
@@ -171,8 +185,10 @@ export function createLogWindow(builder: LogsBuilder): LogWindowStore {
         return { lines: [...[...lines].reverse(), ...current.lines], hasNewer: hasMore }
       })
     },
-    follow: (value) => {
+    follow: (value, count = 0) => {
+      if (following && !value) keptAway = Math.max(KEPT_AWAY, current.lines.length + KEPT)
       following = value
+      needed = count
     },
   }
 }
