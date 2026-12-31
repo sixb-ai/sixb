@@ -852,7 +852,7 @@ describe("agent routes", () => {
     const contentUrl = `http://localhost/api/agent-threads/${createThreadBody.thread.id}/messages/${postMessageBody.run.triggerMessageId}/files/content?path=${encodeURIComponent("/parts/1/fileRef")}`
     const contentResponse = await app.fetch(new Request(contentUrl))
     expect(contentResponse.status).toBe(200)
-    expect(contentResponse.headers.get("content-type")).toBe("text/plain")
+    expect(contentResponse.headers.get("content-type")).toBe("text/plain;charset=utf-8")
     expect(contentResponse.headers.get("content-disposition")).toContain("pipeline.log")
     expect(await contentResponse.text()).toBe("pipeline log contents")
 

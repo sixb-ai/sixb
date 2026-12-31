@@ -16,6 +16,10 @@ describe("file content helpers", () => {
       ["image/png", "image/png", "inline"],
       ["IMAGE/PNG", "image/png", "inline"],
       ["Text/Plain; Charset=UTF-8", "text/plain;charset=UTF-8", "inline"],
+      ["text/plain;charset=windows-1252", "text/plain;charset=windows-1252", "inline"],
+      // What a browser uploads names no charset, and showing it without one garbles its accents.
+      ["text/plain", "text/plain;charset=utf-8", "inline"],
+      ["text/markdown", "text/markdown;charset=utf-8", "inline"],
       ["application/json", "application/json", "inline"],
       ["image/tiff", "image/tiff", "attachment"],
       ["image/svg+xml", "image/svg+xml", "attachment"],

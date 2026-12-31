@@ -280,7 +280,7 @@ describe("run file content routes", () => {
       contentRequest("/api/workflow-runs/workflow_run_1/files/content?path=/output/report")
     )
     expect(topLevelOutput.status).toBe(200)
-    expect(topLevelOutput.headers.get("content-type")).toBe("text/markdown")
+    expect(topLevelOutput.headers.get("content-type")).toBe("text/markdown;charset=utf-8")
     expect(await topLevelOutput.text()).toBe("workflow output")
 
     const output = await app.fetch(
@@ -289,7 +289,7 @@ describe("run file content routes", () => {
       )
     )
     expect(output.status).toBe(200)
-    expect(output.headers.get("content-type")).toBe("text/markdown")
+    expect(output.headers.get("content-type")).toBe("text/markdown;charset=utf-8")
     expect(output.headers.get("content-disposition")).toContain(
       'inline; filename="workflow-output.md"'
     )

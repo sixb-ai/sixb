@@ -333,15 +333,16 @@ function fileContentHeaders(
     (requestedDisposition ?? "inline") === "inline" && INLINE_MEDIA_TYPES.has(baseType)
       ? "inline"
       : "attachment"
+  const contentType = withTextCharset(mediaType, baseType)
   const headers = new Headers()
-  headers.set("content-type", mediaType)
+  headers.set("content-type", contentType)
   headers.set("content-length", stat.sizeBytes.toString())
   headers.set("content-disposition", contentDispositionHeader(disposition, fileNameFor(fileRef)))
   headers.set("content-security-policy", contentSecurityPolicy(baseType))
   // Metadata belongs to the reference, not the blob; changing it must also invalidate caches.
   const representation = JSON.stringify([
     fileRef.digest,
-    mediaType,
+    contentType,
     headers.get("content-disposition"),
   ])
   headers.set("etag", `"sha256:${createHash("sha256").update(representation).digest("hex")}"`)
@@ -352,6 +353,17 @@ function fileContentHeaders(
     headers.set("accept-ranges", "bytes")
   }
   return headers
+}
+
+/**
+ * Names UTF-8 for text a browser shows inline and whose type names no charset, as an uploaded
+ * `.txt` file's does not: a browser guesses otherwise, and shows "é" as "Ã©".
+ */
+function withTextCharset(mediaType: string, baseType: string): string {
+  const shownAsText = baseType.startsWith("text/") && INLINE_MEDIA_TYPES.has(baseType)
+  if (!shownAsText || /;charset=/i.test(mediaType)) return mediaType
+
+  return `${mediaType};charset=utf-8`
 }
 
 function contentSecurityPolicy(baseType: string): string {
