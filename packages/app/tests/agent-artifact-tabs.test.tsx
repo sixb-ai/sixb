@@ -413,6 +413,24 @@ describe("the artifact panel", () => {
     await waitFor(() => expect(view.getByRole("button", { name: /^Regions/ })).toBeTruthy())
     view.unmount()
   })
+
+  test("fills a phone's screen, and goes back to the conversation from its arrow", async () => {
+    // Removal proof: drop `data-fullscreen` from the panel's dialog; touch.css then draws it as a
+    // sheet, inset from the screen's edges.
+    browser.happyDOM.setViewport({ width: 390, height: 844 })
+    const view = renderPanel()
+    await press(view.getByText("Report card"))
+    const dialog = view.getByRole("dialog")
+    expect(dialog.hasAttribute("data-fullscreen")).toBe(true)
+    // On the arrow, focus would open its tooltip over the artifact.
+    expect(document.activeElement === dialog).toBe(true)
+    expect(view.queryByRole("button", { name: "Close" }) === null).toBe(true)
+
+    await press(view.getByRole("button", { name: "Back" }))
+    await waitFor(() => expect(view.queryByRole("dialog") === null).toBe(true))
+    expect(view.getByText("Report card")).toBeTruthy()
+    view.unmount()
+  })
 })
 
 test("a tab the reader left hears no keys pressed on the page", () => {

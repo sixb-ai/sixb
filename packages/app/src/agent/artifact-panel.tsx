@@ -7,7 +7,7 @@ import {
 } from "@sixb/ui/components"
 import { useIsMobile } from "@sixb/ui/hooks"
 import { cn } from "@sixb/ui/lib/utils"
-import { ChevronLeft, X } from "lucide-react"
+import { ArrowLeft, ChevronLeft, X } from "lucide-react"
 import {
   createContext,
   memo,
@@ -25,6 +25,7 @@ import {
 } from "react"
 import { createPortal } from "react-dom"
 import { HeaderButton, type ViewerChrome } from "../artifacts/header-parts"
+import { useArtifactMessages } from "../artifacts/messages"
 import { ArtifactReferencesProvider } from "../artifacts/references/references"
 import { type ArtifactTarget, artifactTargetHref } from "../artifacts/target"
 import { type AgentDraft, AgentDraftContext, ArtifactShownContext } from "../artifacts/view-context"
@@ -347,6 +348,9 @@ export function ArtifactPanelRoot({
         >
           <DialogContent
             showCloseButton={false}
+            // A phone gives an artifact the whole screen, as its own page does.
+            data-fullscreen={isMobile ? "" : undefined}
+            onOpenAutoFocus={isMobile ? focusDialog : undefined}
             onEscapeKeyDown={leaveEscapeToDeck}
             className="flex h-[calc(100dvh-1rem)] max-h-none w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:h-[min(88vh,56rem)] sm:w-[min(92vw,72rem)] sm:max-w-[min(92vw,72rem)]"
           >
@@ -422,6 +426,7 @@ function PanelFrame({
   readonly byKeyRef: RefObject<boolean>
 }) {
   const messages = useAgentMessages().artifacts
+  const { back } = useArtifactMessages().viewer
   const row = useRef<HTMLElement>(null)
   const [actions, setActions] = useState<HTMLElement | null>(null)
   const [narrow, setNarrow] = useState(false)
@@ -452,13 +457,18 @@ function PanelFrame({
         <header
           ref={row}
           className={cn(
-            "@container relative z-10 flex shrink-0 items-center gap-0.5 border-b border-border/60 px-2",
-            // A phone's sheet has its grabber over the row.
-            phone ? "h-14 pt-2" : "h-12"
+            "@container relative z-10 flex shrink-0 items-center gap-0.5 border-b border-border/60",
+            // Full screen on a phone, the row is as the header of an artifact's page.
+            phone ? "h-13 px-2.5" : "h-12 px-2"
           )}
         >
           {phone ? (
-            <PanelTabSwitcher tabs={tabs} threadId={threadId} onOpen={onOpen} />
+            <>
+              <HeaderButton label={back} onClick={onDismiss}>
+                <ArrowLeft />
+              </HeaderButton>
+              <PanelTabSwitcher tabs={tabs} threadId={threadId} onOpen={onOpen} />
+            </>
           ) : (
             <>
               <PanelTabStrip tabs={tabs} narrow={narrow} />
@@ -473,9 +483,11 @@ function PanelFrame({
             </>
           )}
           <div ref={setActions} className="ml-auto flex shrink-0 items-center gap-0.5 pl-1" />
-          <HeaderButton label={messages.close} onClick={onDismiss}>
-            <X />
-          </HeaderButton>
+          {phone ? null : (
+            <HeaderButton label={messages.close} onClick={onDismiss}>
+              <X />
+            </HeaderButton>
+          )}
         </header>
         <div className="relative isolate min-h-0 flex-1">
           {drawnTabs(tabs.state, tabs.drafts).map((target) => {
@@ -489,6 +501,7 @@ function PanelFrame({
                 actions={actions}
                 // A phone's row holds one title, which leaves Share its room.
                 narrow={narrow && !phone}
+                fullScreen={phone}
                 pageLinks={pageLinks}
                 onOpen={onOpen}
                 onRetarget={onRetarget}
@@ -514,6 +527,7 @@ const PanelTabContent = memo(function PanelTabContent({
   shown,
   actions,
   narrow,
+  fullScreen,
   pageLinks,
   onOpen,
   onRetarget,
@@ -526,6 +540,8 @@ const PanelTabContent = memo(function PanelTabContent({
   readonly shown: boolean
   readonly actions: HTMLElement | null
   readonly narrow: boolean
+  /** The panel has the whole screen already: no full page to open. */
+  readonly fullScreen: boolean
   readonly pageLinks: boolean
   readonly onOpen: (target: PanelTarget) => void
   readonly onRetarget: (target: PanelTarget) => void
@@ -537,7 +553,8 @@ const PanelTabContent = memo(function PanelTabContent({
   const element = useRef<HTMLDivElement>(null)
   const focusedRef = useRef<HTMLElement | null>(null)
   const draft = useCallback((ask: AskToDrop | null) => onDraft(key, ask), [onDraft, key])
-  const fullPageHref = target.type === "artifact" && pageLinks ? artifactTargetHref(target) : null
+  const fullPageHref =
+    target.type === "artifact" && pageLinks && !fullScreen ? artifactTargetHref(target) : null
   const chrome = useMemo<ViewerChrome>(
     () => ({
       tab: {
@@ -632,6 +649,12 @@ function SlotContent({
       />
     </div>
   )
+}
+
+/** Opens on the dialog itself: the back arrow, its first control, would show its tooltip. */
+function focusDialog(event: Event): void {
+  event.preventDefault()
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
 }
 
 /**
