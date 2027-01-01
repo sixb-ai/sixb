@@ -5,7 +5,9 @@
  * the operations carry is looked up, deduplicated, and the statuses travel into the synchronous
  * edit pass. There, an operation may only introduce a user that exists and is not suspended. A value the
  * object already held is never re-checked, so suspending a user leaves the objects that reference
- * them writable. Users are never deleted, so a check at write time stays true for existence.
+ * them writable. Nor is one its projection holds: resetting an edit brings that value back, and no
+ * operation carries its id. Users are never deleted, so a check at write time stays true for
+ * existence.
  */
 import type { JsonValue } from "../../json"
 import { MaterializationValidationError } from "../../materialization/errors"
@@ -61,13 +63,13 @@ export async function loadReferencedUsers(
 /**
  * Reject user references an object operation introduces unless the user exists and is not suspended.
  *
- * `before` is the effective object the operation started from; ids it already held under the same
- * property are accepted as they are.
+ * `held` is what the object held before the operation, effective and in its source; ids it already
+ * named under the same property are accepted as they are.
  */
 export function assertIntroducedUserRefs(
   ontology: OntologyRegistry,
   objectTypeId: string,
-  before: Readonly<Record<string, JsonValue>> | undefined,
+  held: readonly (Readonly<Record<string, JsonValue>> | undefined)[],
   after: Readonly<Record<string, JsonValue>>,
   users: ReferencedUsers
 ): void {
@@ -81,14 +83,14 @@ export function assertIntroducedUserRefs(
       new Set()
     )
     if (introduced.size === 0) continue
-    const held = collectUserRefIds(
-      property.schema,
-      before?.[property.id],
-      valueTypesById,
-      new Set()
-    )
+
+    const heldIds = new Set<string>()
+    for (const properties of held) {
+      collectUserRefIds(property.schema, properties?.[property.id], valueTypesById, heldIds)
+    }
+
     for (const id of introduced) {
-      if (held.has(id)) continue
+      if (heldIds.has(id)) continue
       const problem = userReferenceProblem(
         `Property '${objectTypeId}.${property.id}'`,
         id,

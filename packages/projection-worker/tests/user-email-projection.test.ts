@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import {
   col,
   type DatasetRow,
+  defineAction,
   defineDataset,
   defineObjectType,
   defineProjection,
@@ -22,7 +23,7 @@ import {
 } from "@sixb/core/internal/projections"
 import { registerOntologyMutationRuntime } from "@sixb/core/internal/runtime"
 import { shareDatasetVersionMarkings } from "@sixb/core/internal/security"
-import { queueTestProjectionRun, takeTestProjectionRun } from "@sixb/core/testing"
+import { createTestSixb, queueTestProjectionRun, takeTestProjectionRun } from "@sixb/core/testing"
 import { runProjectionJob } from "../src/run-projection-job"
 import type { ProjectionWorkerContext } from "../src/types"
 
@@ -55,12 +56,29 @@ const meetingsByOrganizerId = defineProjection("meetings-by-organizer-id", Meeti
   .fromDataset(meetings)
   .properties({ id: "id", title: "title", organizer: userRef.fromId("organizer_id") })
 
+const takeOver = defineAction("take-over")
+  .on(Meeting)
+  .params({})
+  .edits(({ objects, subject }) => {
+    objects(Meeting)
+      .byId(subject.primaryId)
+      .update({ organizer: userRef("usr_ava") })
+  })
+
+const followSource = defineAction("follow-source")
+  .on(Meeting)
+  .params({})
+  .edits(({ objects, subject }) => {
+    objects(Meeting).byId(subject.primaryId).reset("organizer")
+  })
+
 function fixture(projection = meetingsProjection) {
   const lake = new InMemoryLakeStorage()
   const storage = new InMemoryStorage()
   const host = new SixbHost({
     id: PROJECT_ID,
     ontology: [Meeting],
+    actions: [takeOver, followSource],
     datasets: [meetings],
     projections: [projection],
     broker: new InMemoryBroker(),
@@ -137,7 +155,7 @@ function fixture(projection = meetingsProjection) {
     return meeting?.properties.organizer
   }
 
-  return { storage, join, write, run, organizer }
+  return { host, storage, join, write, run, organizer }
 }
 
 // Red proof: skip the `propertyPlan.members` branch in `collectProperties`; the run fails on the
@@ -219,6 +237,36 @@ test("resolves the rows a later version changes against the members at that run"
   expect(await f.organizer("m1")).toEqual(userRef("usr_cleo"))
   // The delta run reads only changed rows; the unchanged one keeps what its own run resolved.
   expect(await f.organizer("m2")).toBeUndefined()
+})
+
+// Red proof: pass only the effective object to `assertIntroducedUserRefs`; both resets are refused,
+// and the meetings can never follow their source again.
+test("an edit can be reset to the member the source names, suspended or not", async () => {
+  const f = fixture()
+  await f.join("usr_ava", "ava@acme.com")
+  await f.join("usr_ben", "ben@acme.com")
+  await f.join("usr_cleo", "cleo@acme.com")
+  await f.storage.auth.users.updateStatus({
+    projectId: PROJECT_ID,
+    id: "usr_cleo",
+    status: "suspended",
+  })
+  const version = await f.write([
+    { id: "m1", title: "Kickoff", organizer_email: "ben@acme.com" },
+    { id: "m2", title: "Retro", organizer_email: "cleo@acme.com" },
+  ])
+  await f.run(version.versionId)
+  const sixb = createTestSixb(f.host)
+
+  for (const id of ["m1", "m2"]) {
+    await sixb.objects(Meeting).requestAction({ id, action: takeOver, params: {} })
+    expect(await f.organizer(id)).toEqual(userRef("usr_ava"))
+
+    await sixb.objects(Meeting).requestAction({ id, action: followSource, params: {} })
+  }
+
+  expect(await f.organizer("m1")).toEqual(userRef("usr_ben"))
+  expect(await f.organizer("m2")).toEqual(userRef("usr_cleo"))
 })
 
 test("fails the run when the runtime has no member directory", async () => {
