@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test"
 import {
   client,
   type GetActionRunResponse,
@@ -230,6 +230,10 @@ describe("Logs", () => {
 })
 
 describe("Activity", () => {
+  // The visits' dates show their year in any other one.
+  const inTheVisitsYear = () => setSystemTime(new Date("2026-10-08T12:00:00.000Z"))
+  afterEach(() => void setSystemTime())
+
   const visit = {
     id: "visit_1",
     actor: { type: "user", userId: "usr_1" },
@@ -443,6 +447,7 @@ describe("Activity", () => {
   })
 
   test("lists visits by name, opens a visit's timeline, and a user's calendar opens a day", async () => {
+    inTheVisitsYear()
     const requests: string[] = []
     client.setConfig({
       fetch: Object.assign(activityApi(requests), { preconnect: fetch.preconnect }),
@@ -479,6 +484,7 @@ describe("Activity", () => {
   })
 
   test("a visit's timeline filters by kind and links recorded runs and readable objects", async () => {
+    inTheVisitsYear()
     client.setConfig({
       fetch: Object.assign(activityApi([]), { preconnect: fetch.preconnect }),
     })

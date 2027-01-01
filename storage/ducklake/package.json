@@ -47,6 +47,7 @@
     "@sixb/core": "workspace:*"
   },
   "devDependencies": {
+    "@azure/storage-blob": "12.33.0",
     "@sixb/core": "workspace:*",
     "@sixb/orchestrator": "workspace:*",
     "@types/bun": "latest",

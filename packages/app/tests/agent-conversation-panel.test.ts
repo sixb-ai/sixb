@@ -270,7 +270,7 @@ test("the Agent's question takes the composer's place, or waits in the reply for
         toolCallId: "ask",
         toolName: "ask",
         state: "output-available",
-        input: { questions: [{ question: "Which year?", choices: ["2025", "2026"] }] },
+        input: { questions: [{ question: "Which city?", choices: ["Lyon", "Paris"] }] },
         output: { status: "asked" },
       },
     ],
@@ -281,20 +281,20 @@ test("the Agent's question takes the composer's place, or waits in the reply for
   }
   const props = {
     question: {
-      questions: [{ question: "Which year?", choices: ["2025", "2026"], multiple: false }],
+      questions: [{ question: "Which city?", choices: ["Lyon", "Paris"], multiple: false }],
       onAnswer: noop,
       onDismiss: noop,
     },
   }
 
   const answering = renderPanel(props, transcript)
-  expect(answering).toContain("2026")
+  expect(answering).toContain("Paris")
   expect(answering).not.toContain("Waiting for an answer")
 
   const reading = renderPanel({ ...props, readOnly: true }, transcript)
-  expect(reading).not.toContain("2026")
+  expect(reading).not.toContain("Paris")
   expect(reading).toContain("Waiting for an answer")
-  expect(reading).toContain("Which year?")
+  expect(reading).toContain("Which city?")
 })
 
 const noop = () => {}
