@@ -1,10 +1,11 @@
+import { randomBytes } from "node:crypto"
 import { rm } from "node:fs/promises"
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import { S3Client, type S3Options } from "bun"
 import type { DuckDbSecretOptions, DuckLakeStorageOptions } from "../types"
 import { getOptionalString } from "./duckdb-row"
-import type { DuckDbQueryRuntime } from "./duckdb-runtime"
-import { duckLakeMetadataTableName } from "./sql"
+import type { DuckDbQueryRuntime, DuckDbRuntime } from "./duckdb-runtime"
+import { duckLakeMetadataTableName, quoteSqlString } from "./sql"
 
 /** Objects deleted at once when a branch's files go. */
 const DELETE_CONCURRENCY = 16
@@ -32,12 +33,24 @@ export function withTrailingSlash(path: string): string {
  */
 export function siblingRoot(dataPath: string, suffix: string): string {
   const trimmed = dataPath.replace(/\/+$/, "")
-  if (/^[a-z0-9]+:\/\/[^/]+$/i.test(trimmed)) {
+  if (isBucketRoot(trimmed)) {
     throw new LakeStorageError(
-      `[SixbDuckLake] The lake's dataPath '${dataPath}' is a bucket's root. Give it a prefix, such as '${trimmed}/lake/', so its branches' files can sit beside it.`
+      `[SixbDuckLake] The lake's dataPath '${dataPath}' is the root of its bucket or container. Give it a prefix, such as '${trimmed}/lake/', so its branches' files can sit beside it.`
     )
   }
   return `${trimmed}-${suffix}/`
+}
+
+/**
+ * Whether a path, without its last "/", names a whole bucket or container. An Azure path may name
+ * the storage account first, `az://<account>.blob.core.windows.net/<container>`: a sibling of that
+ * would be another container.
+ */
+function isBucketRoot(path: string): boolean {
+  return (
+    /^[a-z0-9]+:\/\/[^/]+$/i.test(path) ||
+    (isAzurePath(path) && /^[a-z]+:\/\/[^/@]+\.[^/@]+\/[^/]+$/i.test(path))
+  )
 }
 
 /**
@@ -47,8 +60,14 @@ export function siblingRoot(dataPath: string, suffix: string): string {
  */
 export async function deleteFilesUnder(
   options: Pick<DuckLakeStorageOptions, "secrets">,
+  runtime: DuckDbRuntime,
   root: string
 ): Promise<void> {
+  if (isAzurePath(root)) {
+    await deleteAzureFilesUnder(runtime, root)
+    return
+  }
+
   const store = objectStoreOf(options, root)
   if (store === undefined) {
     await rm(localPath(root), { recursive: true, force: true })
@@ -70,6 +89,48 @@ export async function deleteFilesUnder(
   }
 }
 
+/**
+ * Has DuckLake delete the files, through DuckDB's own connection to Azure: any credential the lake
+ * runs with works here, a managed identity included. To an empty catalog whose data path is
+ * `root`, every data and delete file there is an orphan, and a lake writes nothing else.
+ *
+ * It runs beside the lake's other work, on a connection of its own: files go one request at a time.
+ */
+async function deleteAzureFilesUnder(runtime: DuckDbRuntime, root: string): Promise<void> {
+  // DuckLake lists `<root>**`: a wildcard in the root would match other directories' files too.
+  if (/[*?[\\]/.test(root)) {
+    throw new LakeStorageError(
+      `[SixbDuckLake] The files under '${root}' were not deleted: a data path on Azure with branches cannot contain *, ?, [ or \\.`
+    )
+  }
+
+  const alias = `sixb_branch_files_${randomBytes(6).toString("hex")}`
+
+  try {
+    await runtime.withConnection(async (connection) => {
+      await connection.run(
+        `ATTACH 'ducklake::memory:' AS ${alias} (DATA_PATH ${quoteSqlString(root)})`
+      )
+      try {
+        await connection.run(
+          `CALL ducklake_delete_orphaned_files(${quoteSqlString(alias)}, cleanup_all => true)`
+        )
+      } finally {
+        await connection.run(`DETACH ${alias}`)
+      }
+    })
+  } catch (error) {
+    throw new LakeStorageError(
+      `[SixbDuckLake] The files under '${root}' are not all deleted; the lake's Azure login needs the right to list and delete blobs there. ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
+    )
+  }
+}
+
+function isAzurePath(path: string): boolean {
+  return /^(az|azure|abfss?):\/\//i.test(path)
+}
+
 const OBJECT_STORES = new Set(["s3", "r2", "gcs", "gs"])
 
 /** The client of the object store a path is in, with the lake's own credentials; none for a local path. */
@@ -80,7 +141,7 @@ function objectStoreOf(
   const scheme = /^([a-z0-9]+):\/\//i.exec(path)?.[1]?.toLowerCase()
   if (scheme !== undefined && scheme !== "file" && !OBJECT_STORES.has(scheme)) {
     throw new LakeStorageError(
-      `[SixbDuckLake] A branch keeps its files on a local data path or on S3, R2 or GCS; '${path}' is neither.`
+      `[SixbDuckLake] A branch keeps its files on a local data path or on S3, R2, GCS or Azure; '${path}' is on none of them.`
     )
   }
 

@@ -7,6 +7,7 @@ import { branchDataPath } from "../src/internal/ducklake-branches"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import { withTrailingSlash } from "../src/internal/lake-files"
 import { duckLakeMetadataTableName } from "../src/internal/sql"
+import { listContainer } from "./azure"
 
 /** A lake whose `branches` is there: every catalog the suites run on branches. */
 export type BranchingDuckLake = DuckLakeStorage & {
@@ -29,7 +30,9 @@ export function listLakeFiles(lake: DuckLakeStorage, branch?: string): Promise<s
   const main = withTrailingSlash(dataPath)
   const root = branch === undefined ? main : branchDataPath(main, branch)
 
-  return root.startsWith("s3://") ? listBucket(new URL(root).pathname.slice(1)) : listLocal(root)
+  if (root.startsWith("s3://")) return listBucket(new URL(root).pathname.slice(1))
+  if (root.startsWith("az://")) return listContainer(new URL(root).pathname.slice(1))
+  return listLocal(root)
 }
 
 /**

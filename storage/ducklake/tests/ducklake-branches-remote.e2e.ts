@@ -7,6 +7,7 @@ import { col, defineDataset } from "@sixb/core"
 import { runLakeBranchesContractSuite } from "@sixb/core/testing"
 import { SQL } from "bun"
 import type { DuckLakeStorage, DuckLakeStorageOptions } from "../src"
+import { AZURE_CONNECTION_STRING, AZURE_CONTAINER, azureConnectionStringAllowing } from "./azure"
 import {
   ageLake,
   type BranchingDuckLake,
@@ -17,11 +18,14 @@ import {
 import { collectRows } from "./test-utils"
 
 // A PostgreSQL catalog branches into a schema beside main's, in the same database. Files stay
-// where main keeps them, on a local path or on S3, and a branch's own go beside main's data path.
+// where main keeps them, on a local path, on S3 or on Azure, and a branch's own go beside main's
+// data path.
+
+type LakeFiles = "local" | "s3" | "azure"
 
 const roots = new WeakMap<BranchingDuckLake, string>()
 
-async function createLake(data: "local" | "s3"): Promise<BranchingDuckLake> {
+async function createLake(data: LakeFiles): Promise<BranchingDuckLake> {
   const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-branches-remote-"))
   const lake = branchingLake(postgresOptions(rootDir, data))
   roots.set(lake, rootDir)
@@ -34,7 +38,7 @@ async function closeLake(lake: BranchingDuckLake): Promise<void> {
   if (rootDir !== undefined) await rm(rootDir, { recursive: true, force: true })
 }
 
-for (const data of ["local", "s3"] as const) {
+for (const data of ["local", "s3", "azure"] as const) {
   runLakeBranchesContractSuite(`DuckLakeStorage postgres catalog, ${data} files, branches`, {
     createStorage: () => createLake(data),
     teardown: closeLake,
@@ -338,6 +342,40 @@ describe("DuckLakeStorage postgres catalog, branches", () => {
     }
   })
 
+  // The catalog goes first: a drop that reported success here would leave the files for good, with
+  // nothing naming them. Red check: catch the error of `ducklake_delete_orphaned_files`.
+  test("on Azure, a drop that may not delete files fails, and finishes once it may", async () => {
+    const main = await createLake("azure")
+    const restricted = branchingLake({
+      ...optionsOf(main),
+      secrets: [{ type: "azure", connectionString: azureConnectionStringAllowing("rl") }],
+    })
+    try {
+      await main.createDataset(people)
+      await main.branches.create("feature/kept")
+      const branch = await main.branches.open("feature/kept")
+      await writePeople(
+        branch,
+        Array.from({ length: 1_000 }, (_, index) => ({ id: `p-${index}`, name: "Ada" }))
+      )
+      await branch.close()
+      const files = await listLakeFiles(main, "feature/kept")
+      expect(files).not.toEqual([])
+
+      const refused = await restricted.branches.drop("feature/kept").catch((error) => error)
+      expect(String(refused)).toContain(
+        "needs the right to list and delete blobs there. Invalid Error: 403"
+      )
+      expect(await listLakeFiles(main, "feature/kept")).toEqual(files)
+
+      await main.branches.drop("feature/kept")
+      expect(await listLakeFiles(main, "feature/kept")).toEqual([])
+    } finally {
+      await restricted.close()
+      await closeLake(main)
+    }
+  })
+
   test("a name whose schema would pass PostgreSQL's 63 bytes still names one branch", async () => {
     const main = await createLake("local")
     try {
@@ -383,9 +421,8 @@ function serverSql(login = { user: "postgres", password: "test" }): SQL {
   })
 }
 
-function postgresOptions(rootDir: string, data: "local" | "s3"): DuckLakeStorageOptions {
+function postgresOptions(rootDir: string, data: LakeFiles): DuckLakeStorageOptions {
   const id = randomUUID().replaceAll("-", "_").slice(0, 12)
-  const bucket = process.env.SIXB_DUCKLAKE_S3_BUCKET ?? "sixb-ducklake"
 
   return {
     catalog: {
@@ -397,22 +434,38 @@ function postgresOptions(rootDir: string, data: "local" | "s3"): DuckLakeStorage
       password: process.env.SIXB_DUCKLAKE_POSTGRES_PASSWORD ?? "test",
       metadataSchema: `lake_${id}`,
     },
-    ...(data === "local"
-      ? { dataPath: join(rootDir, "data") }
-      : {
-          dataPath: `s3://${bucket}/branches-${id}/`,
-          secrets: [
-            {
-              type: "s3",
-              keyId: process.env.SIXB_DUCKLAKE_S3_KEY_ID ?? "sixb",
-              secret: process.env.SIXB_DUCKLAKE_S3_SECRET ?? "sixb-secret",
-              region: "us-east-1",
-              endpoint: process.env.SIXB_DUCKLAKE_S3_ENDPOINT ?? "127.0.0.1:19000",
-              urlStyle: "path",
-              useSsl: false,
-              scope: `s3://${bucket}`,
-            },
-          ],
-        }),
+    ...dataOptions(rootDir, data, id),
+  }
+}
+
+function dataOptions(
+  rootDir: string,
+  data: LakeFiles,
+  id: string
+): Pick<DuckLakeStorageOptions, "dataPath" | "secrets"> {
+  if (data === "local") return { dataPath: join(rootDir, "data") }
+
+  if (data === "azure") {
+    return {
+      dataPath: `az://${AZURE_CONTAINER}/branches-${id}/`,
+      secrets: [{ type: "azure", connectionString: AZURE_CONNECTION_STRING }],
+    }
+  }
+
+  const bucket = process.env.SIXB_DUCKLAKE_S3_BUCKET ?? "sixb-ducklake"
+  return {
+    dataPath: `s3://${bucket}/branches-${id}/`,
+    secrets: [
+      {
+        type: "s3",
+        keyId: process.env.SIXB_DUCKLAKE_S3_KEY_ID ?? "sixb",
+        secret: process.env.SIXB_DUCKLAKE_S3_SECRET ?? "sixb-secret",
+        region: "us-east-1",
+        endpoint: process.env.SIXB_DUCKLAKE_S3_ENDPOINT ?? "127.0.0.1:19000",
+        urlStyle: "path",
+        useSsl: false,
+        scope: `s3://${bucket}`,
+      },
+    ],
   }
 }

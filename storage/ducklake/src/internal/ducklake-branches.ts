@@ -192,7 +192,11 @@ export class DuckLakeBranches<TLake> implements Branches<TLake> {
     const mainDataPath = await this.connections.withAttachedRuntime((runtime) =>
       catalogDataPath(this.options, runtime)
     )
-    await deleteFilesUnder(this.options, branchDataPath(mainDataPath, name))
+    await deleteFilesUnder(
+      this.options,
+      await this.connections.runtime(),
+      branchDataPath(mainDataPath, name)
+    )
   }
 
   /** See `BranchCatalogs.hold`. Main's maintenance calls it before deleting any file. */

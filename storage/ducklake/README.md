@@ -899,8 +899,12 @@ an in-memory DuckDB. Snapshot ids, so version ids, continue main's: a version ma
 
 **Drop** removes the catalog first, so main stops keeping files for the branch, and ends the
 sessions that hold a lock on it past 2 seconds. Then it deletes
-every file under the branch's data path (local, or S3, R2 and GCS with the lake's secrets). Run
-again, it finishes a drop that stopped midway.
+every file under the branch's data path: local, or on S3, R2, GCS or Azure with the lake's secrets,
+whose login must be allowed to delete. Run again, it finishes a drop that stopped midway.
+
+On Azure, DuckLake deletes them itself (`ducklake_delete_orphaned_files` on an empty catalog over
+the branch's data path), so a drop reaches them with any credential the lake runs with. It deletes
+Parquet and Puffin files, all a lake writes.
 
 ## Blob Storage
 
@@ -923,8 +927,8 @@ Local DuckLake e2e tests:
 bun --filter @sixb/ducklake test:e2e:local
 ```
 
-Docker-backed PostgreSQL and SeaweedFS (S3-compatible) e2e tests, branches of a PostgreSQL catalog
-included:
+Docker-backed PostgreSQL, SeaweedFS (S3-compatible) and Azurite (Azure Blob) e2e tests, branches of
+a PostgreSQL catalog included:
 
 ```bash
 bun --filter @sixb/ducklake test:e2e:remote
