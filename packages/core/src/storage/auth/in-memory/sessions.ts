@@ -71,6 +71,24 @@ export class InMemoryAuthSessionStore implements AuthSessionStore {
     }
   }
 
+  async lastActiveByUserIds(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<ReadonlyMap<string, Date>> {
+    const userIds = new Set(params.userIds)
+    const lastActive = new Map<string, Date>()
+
+    for (const session of this.state.sessions.values()) {
+      if (session.projectId !== params.projectId || !userIds.has(session.userId)) continue
+
+      const usedAt = session.lastSeenAt ?? session.createdAt
+      const latest = lastActive.get(session.userId)
+      if (!latest || usedAt > latest) lastActive.set(session.userId, cloneDate(usedAt))
+    }
+
+    return lastActive
+  }
+
   async findValidByTokenHash(params: {
     readonly projectId: string
     readonly id: string

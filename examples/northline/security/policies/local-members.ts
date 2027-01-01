@@ -5,5 +5,5 @@ import { localAdmins } from "../groups/local-admins"
 export const localMembers = defineMembershipPolicy("local-members", {
   grantedTo: [localAdmins],
   scope: [localAdmins],
-  can: ["invite", "assignGroups", "suspend", "serviceAccounts"],
+  can: ["invite", "editProfiles", "assignGroups", "suspend", "serviceAccounts"],
 })

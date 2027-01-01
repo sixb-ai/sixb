@@ -284,7 +284,12 @@ describe("objects().query()", () => {
       ],
       links: [link("account", Account, { cardinality: "one" })],
     })
-    const ava = { id: "usr_ava", email: "ava@acme.com", status: "active" as const }
+    const ava = {
+      id: "usr_ava",
+      email: "ava@acme.com",
+      status: "active" as const,
+      attributes: {},
+    }
     const dates = { createdAt: "2026-01-02T03:04:05.000Z", updatedAt: "2026-01-02T03:04:05.000Z" }
     const { client, calls } = createTestClient(() =>
       Response.json({

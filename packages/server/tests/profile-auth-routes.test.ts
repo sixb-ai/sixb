@@ -131,7 +131,13 @@ describe("profile auth routes", () => {
     const initial = await getProfile(app, cookie)
     expect(initial.status).toBe(200)
     expect(await initial.json()).toEqual({
-      profile: { id: "usr_ava", email: "ava@acme.com", displayName: "Ava", status: "active" },
+      profile: {
+        id: "usr_ava",
+        email: "ava@acme.com",
+        displayName: "Ava",
+        status: "active",
+        attributes: {},
+      },
       managedFields: [],
     })
 
@@ -150,6 +156,7 @@ describe("profile auth routes", () => {
         displayName: "Ava Lovelace",
         avatarUrl: "https://images.acme.com/ava.png",
         status: "active",
+        attributes: {},
       },
       managedFields: [],
     })
@@ -166,6 +173,7 @@ describe("profile auth routes", () => {
         email: "ava@acme.com",
         displayName: "Ava Lovelace",
         status: "active",
+        attributes: {},
       },
       managedFields: [],
     })

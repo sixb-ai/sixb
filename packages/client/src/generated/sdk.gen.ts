@@ -756,9 +756,12 @@ import type {
   UpdateArtifactData,
   UpdateArtifactErrors,
   UpdateArtifactResponses,
+  UpdateAuthMemberData,
+  UpdateAuthMemberErrors,
   UpdateAuthMemberGroupsData,
   UpdateAuthMemberGroupsErrors,
   UpdateAuthMemberGroupsResponses,
+  UpdateAuthMemberResponses,
   UpdateAuthProfileData,
   UpdateAuthProfileErrors,
   UpdateAuthProfileResponses,
@@ -1289,6 +1292,27 @@ export const listAuthMembers = <ThrowOnError extends boolean = false>(
     url: "/api/auth/members",
     ...options,
   })
+
+/**
+ * Update an auth member's profile
+ */
+export const updateAuthMember = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateAuthMemberData, ThrowOnError>
+) =>
+  (options.client ?? client).patch<UpdateAuthMemberResponses, UpdateAuthMemberErrors, ThrowOnError>(
+    {
+      security: [
+        { name: "x-sixb-csrf", type: "apiKey" },
+        { scheme: "bearer", type: "http" },
+      ],
+      url: "/api/auth/members/{userId}",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    }
+  )
 
 /**
  * Update an auth member's groups

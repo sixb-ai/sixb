@@ -5,15 +5,9 @@ import {
   type AgentKeyedChildQuestion,
   type AgentRunSession,
   createAgentMessageId,
-  type PausableModelLoopResult,
   toModelMessages,
 } from "@sixb/core/internal/agents"
-import {
-  isJsonObject,
-  type ModelAssistantPart,
-  type ModelMessage,
-  type ModelStep,
-} from "@sixb/core/models"
+import { isJsonObject, type ModelAssistantPart, type ModelMessage } from "@sixb/core/models"
 import type {
   AgentInboxItemRecord,
   AgentMessageRecord,
@@ -23,11 +17,7 @@ import type {
 } from "@sixb/core/storage"
 import { renderCurrentTime, type SentSettings } from "./agent-prompt"
 import { conversationAuthors, type ConversationReaders } from "./message-authors"
-import {
-  type AgentToolOutputFileOf,
-  agentTraceFromModelSteps,
-  agentTraceFromPartialModelLoop,
-} from "./model-adapters"
+import { type AgentToolOutputFileOf, agentTraceFromStepContent } from "./model-adapters"
 import type { TurnChildren } from "./run-agent-turn"
 
 /** What the turn read at one of its step boundaries: which step, and what it read, in order. */
@@ -97,15 +87,14 @@ export class TurnInbox {
     afterSteps: number,
     options: { readonly afterAnswer?: boolean } = {}
   ): Promise<readonly ModelMessage[]> {
-    const items = await this.session.inbox.takeSteers({
-      stepIndex: afterSteps,
-      ...(options.afterAnswer ? { afterAnswer: true } : {}),
-    })
-    return this.#deliver(
-      afterSteps,
-      items,
-      options.afterAnswer ? await this.#unread() : await this.#paused()
-    )
+    const [items, questions] = await Promise.all([
+      this.session.inbox.takeSteers({
+        stepIndex: afterSteps,
+        ...(options.afterAnswer ? { afterAnswer: true } : {}),
+      }),
+      options.afterAnswer ? this.#unread() : this.#paused(),
+    ])
+    return this.#deliver(afterSteps, items, questions)
   }
 
   /**
@@ -236,43 +225,33 @@ function savedRecord(item: AgentInboxItemRecord): AgentMessageRecord {
 }
 
 /**
- * Slice the steps a turn completed, or the part of one it did not, around the steers it read, as
- * `agent_messages` rows: one assistant message up to each steer, the steer as its own user message,
- * then the rest. Its sub-agents' questions stay in the assistant message, between the steps they
- * were read between. What no step followed — the turn stopped before answering it — is left out:
- * finishing without a steer's message releases it back to the thread's inbox, and the next turn
- * reads a question again.
+ * What one step of a turn adds to its conversation, as `agent_messages` rows: the steers read right
+ * before it, each as its own user message, then the step, after its sub-agents' questions read
+ * there. RunWork joins the steps between two steers into one assistant message.
+ *
+ * What no step followed is in none: finishing without a steer's message releases it back to the
+ * thread's inbox, and the next turn reads a question again.
  */
-export function turnWorkMessages(input: {
-  readonly steps: readonly ModelStep[]
-  /** What an aborted step streamed: the one step `steps` does not hold whole. */
-  readonly partialContent?: readonly ModelAssistantPart[]
-  readonly aborted?: boolean
+export function turnStepMessages(input: {
+  readonly stepIndex: number
+  /** All the step produced, or what it got to. */
+  readonly content: readonly ModelAssistantPart[]
+  /** What its calls without a result say. */
+  readonly missingToolResultText?: string
   readonly run: ConversationAgentRunRecord
   readonly deliveries: readonly TurnInboxDelivery[]
   /** The first step whose request the context guard reduced: it and those after it are marked. */
   readonly reducedFromStep?: number
-  readonly stepRequests: readonly (AgentStepRequestSize | undefined)[]
+  /** What its request carried. */
+  readonly request?: AgentStepRequestSize
   readonly outputFileOf?: AgentToolOutputFileOf
   readonly authorPrincipal?: Principal
 }): readonly AppendAgentMessageInput[] {
-  const { steps, run, deliveries, reducedFromStep, stepRequests, outputFileOf } = input
-  const details = { threadId: run.threadId, runId: run.id }
+  const { stepIndex, run, outputFileOf, missingToolResultText } = input
   const messages: AppendAgentMessageInput[] = []
-
-  // The assistant message the steps go to, until a steer closes it.
   let reply: AgentMessagePart[] = []
-  const addSteps = (parts: readonly AgentMessagePart[], from: number, to: number) => {
-    const marked = recordStepRequests(
-      markReducedSteps(parts, reducedFromStep === undefined ? undefined : reducedFromStep - from),
-      stepRequests.slice(from, to)
-    )
-    reply.push(...marked)
-  }
   const pushReply = () => {
-    const parts = reply
-    reply = []
-    if (!parts.some((part) => part.type !== "step-start")) return
+    if (reply.length === 0) return
 
     messages.push({
       id: createAgentMessageId(),
@@ -280,59 +259,35 @@ export function turnWorkMessages(input: {
       threadId: run.threadId,
       runId: run.id,
       role: "assistant",
-      parts,
+      parts: reply,
       ...(input.authorPrincipal === undefined ? {} : { authorPrincipal: input.authorPrincipal }),
     })
+    reply = []
   }
 
-  // A delivery no step followed reads unread: the turn stopped before the model answered it.
-  const answered = (delivery: TurnInboxDelivery) => {
-    if (steps.length > delivery.afterSteps) return true
-    return input.aborted === true && (input.partialContent?.length ?? 0) > 0
-  }
+  for (const { afterSteps, items, questions } of input.deliveries) {
+    if (afterSteps !== stepIndex) continue
 
-  let from = 0
-  for (const delivery of deliveries) {
-    addSteps(
-      agentTraceFromModelSteps(steps.slice(from, delivery.afterSteps), details, outputFileOf),
-      from,
-      delivery.afterSteps
-    )
-    from = delivery.afterSteps
-    if (!answered(delivery)) break
-
-    if (delivery.items.length > 0) {
+    if (items.length > 0) {
       pushReply()
-      messages.push(...delivery.items.map(savedSteer))
+      messages.push(...items.map(savedSteer))
     }
-    reply.push(...delivery.questions)
+    reply.push(...questions)
   }
 
-  const rest = steps.slice(from)
-  addSteps(
-    input.aborted === true
-      ? agentTraceFromPartialModelLoop(rest, input.partialContent ?? [], details, outputFileOf)
-      : agentTraceFromModelSteps(rest, details, outputFileOf),
-    from,
-    stepRequests.length
+  const trace = agentTraceFromStepContent(input.content, {
+    errorDetails: { threadId: run.threadId, runId: run.id },
+    outputFileOf,
+    missingToolResultText,
+  })
+  reply.push(
+    ...markStepRequest(trace, {
+      reduced: input.reducedFromStep !== undefined && stepIndex >= input.reducedFromStep,
+      size: input.request,
+    })
   )
   pushReply()
   return messages
-}
-
-/** The rows a turn finishes with, for the model loop it just ran. */
-export function turnResultMessages(
-  result: PausableModelLoopResult,
-  input: Omit<Parameters<typeof turnWorkMessages>[0], "steps" | "partialContent" | "aborted">
-): readonly AppendAgentMessageInput[] {
-  return result.status === "aborted"
-    ? turnWorkMessages({
-        ...input,
-        steps: result.steps,
-        partialContent: result.partialContent,
-        aborted: true,
-      })
-    : turnWorkMessages({ ...input, steps: result.steps })
 }
 
 /**
@@ -361,38 +316,21 @@ function savedSteer(item: AgentInboxItemRecord): AppendAgentMessageInput {
 }
 
 /**
- * Mark each step from `fromStep` on as answering a request the turn reduced, for the next turn's
- * estimate not to go by what those calls read.
+ * Record on a step's start what the next turn reads of its request: that the turn reduced it, for
+ * an estimate not to go by what that call read, and what it carried, for the context meter to read
+ * the system prompt and tools the latest one sent.
  */
-export function markReducedSteps(
-  parts: readonly AgentMessagePart[],
-  fromStep: number | undefined
+export function markStepRequest(
+  step: readonly AgentMessagePart[],
+  request: { readonly reduced: boolean; readonly size?: AgentStepRequestSize }
 ): readonly AgentMessagePart[] {
-  if (fromStep === undefined) return parts
-
-  let step = -1
-  return parts.map((part) => {
-    if (part.type !== "step-start") return part
-
-    step += 1
-    return step >= fromStep ? { type: "step-start", reducedRequest: true } : part
-  })
-}
-
-/**
- * Record on each step-start what its request carried, by step: the next turn's context meter
- * reads the system prompt and tools the latest one sent.
- */
-export function recordStepRequests(
-  parts: readonly AgentMessagePart[],
-  requests: readonly (AgentStepRequestSize | undefined)[]
-): readonly AgentMessagePart[] {
-  let step = -1
-  return parts.map((part) => {
-    if (part.type !== "step-start") return part
-
-    step += 1
-    const request = requests[step]
-    return request ? { ...part, request } : part
-  })
+  return step.map((part) =>
+    part.type === "step-start"
+      ? {
+          type: "step-start",
+          ...(request.reduced ? { reducedRequest: true } : {}),
+          ...(request.size ? { request: request.size } : {}),
+        }
+      : part
+  )
 }

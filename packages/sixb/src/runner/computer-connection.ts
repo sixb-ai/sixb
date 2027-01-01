@@ -74,6 +74,10 @@ export class ComputerConnection {
           this.onEvent({ type: "error", message: errorMessage(error) })
         )
       },
+      // What was sent while the feed was down runs now, not at the next renewal.
+      onSubscribed: () => {
+        for (const runner of this.runners.values()) runner.catchUp()
+      },
       // A conversation moved to a folder here with a turn waiting runs at once, not at renewal.
       onThreadMoved: (event) => {
         void this.route(event.threadId).catch((error: unknown) =>

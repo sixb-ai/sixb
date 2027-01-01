@@ -30,6 +30,23 @@ export class PgAuthGroupMembershipStore implements AuthGroupMembershipStore {
     return listMembershipsForUser(this.sql, params)
   }
 
+  async listForUsers(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<readonly GroupMembershipRecord[]> {
+    if (params.userIds.length === 0) return []
+
+    const rows = await this.sql<PgAuthGroupMembershipRow[]>`
+      SELECT *
+      FROM auth_group_memberships
+      WHERE project_id = ${params.projectId}
+        AND user_id = ANY(${[...params.userIds]}::text[])
+      ORDER BY user_id ASC, group_id ASC
+    `
+
+    return rows.map(rowToGroupMembershipRecord)
+  }
+
   async listForGroup(params: {
     readonly projectId: string
     readonly groupId: string

@@ -3,7 +3,7 @@
  *
  * Auth storage is read once per commit, before its transaction opens: every user id
  * the operations carry is looked up, deduplicated, and the statuses travel into the synchronous
- * edit pass. There, an operation may only introduce a user that exists and is active. A value the
+ * edit pass. There, an operation may only introduce a user that exists and is not suspended. A value the
  * object already held is never re-checked, so suspending a user leaves the objects that reference
  * them writable. Users are never deleted, so a check at write time stays true for existence.
  */
@@ -59,12 +59,12 @@ export async function loadReferencedUsers(
 }
 
 /**
- * Reject user references an object operation introduces unless the user exists and is active.
+ * Reject user references an object operation introduces unless the user exists and is not suspended.
  *
  * `before` is the effective object the operation started from; ids it already held under the same
  * property are accepted as they are.
  */
-export function assertIntroducedUsersActive(
+export function assertIntroducedUserRefs(
   ontology: OntologyRegistry,
   objectTypeId: string,
   before: Readonly<Record<string, JsonValue>> | undefined,

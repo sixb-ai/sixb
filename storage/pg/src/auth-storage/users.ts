@@ -1,4 +1,6 @@
+import { changedUserProfile } from "@sixb/core/internal/storage"
 import type {
+  AddPendingAuthUserInput,
   AuthUserStore,
   CreateAuthUserInput,
   ListAuthUsersInput,
@@ -9,7 +11,12 @@ import type {
   UserRecord,
 } from "@sixb/core/storage"
 import { AuthStorageError } from "@sixb/core/storage"
-import { type PgStoreClient, runPgTransaction } from "../transactions"
+import {
+  authLockKey,
+  lockAdvisoryKeys,
+  type PgStoreClient,
+  runPgTransaction,
+} from "../transactions"
 import type { PgAuthUserRow } from "./rows"
 import { rowToUserRecord } from "./rows"
 import {
@@ -22,7 +29,12 @@ import {
   mapUniqueConstraintError,
   normalizeEmail,
   type PgValue,
+  writeUserProfile,
 } from "./shared"
+
+// The status a record shows, from the two columns that hold it.
+const USER_STATUS_SQL =
+  "CASE WHEN status = 'active' AND joined_at IS NULL THEN 'pending' ELSE status END"
 
 export class PgAuthUserStore implements AuthUserStore {
   constructor(private readonly sql: PgStoreClient) {}
@@ -57,7 +69,9 @@ export class PgAuthUserStore implements AuthUserStore {
           email,
           display_name,
           avatar_url,
+          attributes,
           status,
+          joined_at,
           suspension_source,
           created_at,
           updated_at
@@ -67,7 +81,9 @@ export class PgAuthUserStore implements AuthUserStore {
           ${email},
           ${input.displayName ?? null},
           ${input.avatarUrl ?? null},
-          ${input.status ?? "active"},
+          ${JSON.stringify(input.attributes ?? {})}::text::jsonb,
+          ${input.status === "suspended" ? "suspended" : "active"},
+          ${input.status === "pending" ? null : createdAt},
           ${input.status === "suspended" ? "manual" : null},
           ${createdAt},
           ${updatedAt}
@@ -83,6 +99,21 @@ export class PgAuthUserStore implements AuthUserStore {
         `[Sixb] User '${id}' already exists for project '${projectId}'.`
       )
     }
+  }
+
+  async addPending(input: AddPendingAuthUserInput): Promise<UserRecord> {
+    const projectId = assertNonEmpty(input.projectId, "Project id")
+    const email = normalizeEmail(input.email)
+
+    // The lock a sign-in takes, so neither creates the user the other is creating.
+    return runPgTransaction(this.sql, async (tx) => {
+      await lockAdvisoryKeys(tx, [authLockKey("users", projectId, email)])
+
+      const existing = await getUserRowByEmail(tx, { projectId, email })
+      if (existing) return rowToUserRecord(existing)
+
+      return new PgAuthUserStore(tx).create({ ...input, status: "pending" })
+    })
   }
 
   async getById(params: {
@@ -119,6 +150,8 @@ export class PgAuthUserStore implements AuthUserStore {
   }
 
   async updateProfile(input: UpdateAuthUserProfileInput): Promise<UpdateAuthUserResult> {
+    const email = input.email === undefined ? undefined : normalizeEmail(input.email)
+
     // The row stays locked until the update, so the user it returns as previous is the one it
     // changed, and an omitted field keeps whatever a concurrent update wrote to it.
     return runPgTransaction(this.sql, async (tx) => {
@@ -139,28 +172,19 @@ export class PgAuthUserStore implements AuthUserStore {
       }
 
       const previousUser = rowToUserRecord(existing)
-      if (!changesProfile(previousUser, input)) {
-        return { user: previousUser, previousUser }
+      const profile = changedUserProfile(previousUser, { ...input, email })
+      if (!profile) return { user: previousUser, previousUser }
+
+      try {
+        const user = await writeUserProfile(tx, previousUser, profile, dateOrNow(input.updatedAt))
+        return { user, previousUser }
+      } catch (error) {
+        mapUniqueConstraintError(
+          error,
+          "duplicate_user",
+          `[Sixb] User email '${profile.email}' already exists for project '${input.projectId}'.`
+        )
       }
-
-      const updatedAt = dateOrNow(input.updatedAt)
-      const [row] = await tx<PgAuthUserRow[]>`
-        UPDATE auth_users
-        SET display_name = CASE
-              WHEN ${input.displayName !== undefined}::boolean THEN ${input.displayName ?? null}::text
-              ELSE display_name
-            END,
-            avatar_url = CASE
-              WHEN ${input.avatarUrl !== undefined}::boolean THEN ${input.avatarUrl ?? null}::text
-              ELSE avatar_url
-            END,
-            updated_at = ${updatedAt}
-        WHERE project_id = ${input.projectId}
-          AND id = ${input.id}
-        RETURNING *
-      `
-
-      return { user: rowToUserRecord(row), previousUser }
     })
   }
 
@@ -187,6 +211,7 @@ export class PgAuthUserStore implements AuthUserStore {
       const [row] = await tx<PgAuthUserRow[]>`
         UPDATE auth_users
         SET status = ${input.status},
+            joined_at = COALESCE(joined_at, ${input.joinedAt ?? null}),
             suspension_source = ${input.status === "suspended" ? "manual" : null},
             updated_at = ${updatedAt}
         WHERE project_id = ${input.projectId}
@@ -208,7 +233,9 @@ export class PgAuthUserStore implements AuthUserStore {
     let nextIndex = 2
 
     if (input.statuses) {
-      whereClauses.push(`status IN (${input.statuses.map(() => `$${nextIndex++}`).join(", ")})`)
+      whereClauses.push(
+        `${USER_STATUS_SQL} IN (${input.statuses.map(() => `$${nextIndex++}`).join(", ")})`
+      )
       params.push(...input.statuses)
     }
 
@@ -256,13 +283,4 @@ export class PgAuthUserStore implements AuthUserStore {
       total,
     }
   }
-}
-
-// Omitted keeps the stored value, and `null` clears it.
-function changesProfile(user: UserRecord, input: UpdateAuthUserProfileInput): boolean {
-  const displayName =
-    input.displayName === undefined ? user.displayName : (input.displayName ?? undefined)
-  const avatarUrl = input.avatarUrl === undefined ? user.avatarUrl : (input.avatarUrl ?? undefined)
-
-  return displayName !== user.displayName || avatarUrl !== user.avatarUrl
 }

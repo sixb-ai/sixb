@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite"
+import { changedUserProfile } from "@sixb/core/internal/storage"
 import type {
+  AddPendingAuthUserInput,
   AuthUserStore,
   CreateAuthUserInput,
   ListAuthUsersInput,
@@ -26,12 +28,29 @@ import {
   normalizeEmail,
   type SqliteValue,
   toIso,
+  writeUserProfile,
 } from "./shared"
+
+// The status a record shows, from the two columns that hold it.
+const USER_STATUS_SQL =
+  "CASE WHEN status = 'active' AND joined_at IS NULL THEN 'pending' ELSE status END"
 
 export class SqliteAuthUserStore implements AuthUserStore {
   constructor(private readonly db: Database) {}
 
   async create(input: CreateAuthUserInput): Promise<UserRecord> {
+    return this.insert(input)
+  }
+
+  async addPending(input: AddPendingAuthUserInput): Promise<UserRecord> {
+    // One transaction, so two processes adding the same email add it once.
+    return runImmediateTransaction(this.db, () => {
+      const existing = getUserRowByEmail(this.db, input)
+      return existing ? rowToUserRecord(existing) : this.insert({ ...input, status: "pending" })
+    })
+  }
+
+  private insert(input: CreateAuthUserInput): UserRecord {
     const id = assertNonEmpty(input.id, "User id")
     const projectId = assertNonEmpty(input.projectId, "Project id")
     const email = normalizeEmail(input.email)
@@ -50,11 +69,12 @@ export class SqliteAuthUserStore implements AuthUserStore {
       )
     }
 
-    const createdAt = dateOrNow(input.createdAt)
-    const updatedAt = input.updatedAt ? new Date(input.updatedAt) : createdAt
+    const status = input.status ?? "active"
+    const createdAt = toIso(dateOrNow(input.createdAt))
+    const updatedAt = input.updatedAt ? toIso(input.updatedAt) : createdAt
 
     try {
-      this.db
+      const row = this.db
         .query(
           `
           INSERT INTO auth_users (
@@ -63,42 +83,37 @@ export class SqliteAuthUserStore implements AuthUserStore {
             email,
             display_name,
             avatar_url,
+            attributes,
             status,
+            joined_at,
             suspension_source,
             created_at,
             updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          RETURNING *
         `
         )
-        .run(
+        .get(
           projectId,
           id,
           email,
           input.displayName ?? null,
           input.avatarUrl ?? null,
-          input.status ?? "active",
-          suspensionSourceFor(input.status ?? "active"),
-          toIso(createdAt),
-          toIso(updatedAt)
-        )
+          JSON.stringify(input.attributes ?? {}),
+          status === "suspended" ? "suspended" : "active",
+          status === "pending" ? null : createdAt,
+          suspensionSourceFor(status),
+          createdAt,
+          updatedAt
+        ) as SqliteAuthUserRow
+
+      return rowToUserRecord(row)
     } catch (error) {
       mapUniqueConstraintError(
         error,
         "duplicate_user",
         `[Sixb] User '${id}' already exists for project '${projectId}'.`
       )
-    }
-
-    return {
-      id,
-      projectId,
-      email,
-      displayName: input.displayName,
-      avatarUrl: input.avatarUrl,
-      status: input.status ?? "active",
-      ...(input.status === "suspended" ? { suspensionSource: "manual" as const } : {}),
-      createdAt,
-      updatedAt,
     }
   }
 
@@ -135,6 +150,8 @@ export class SqliteAuthUserStore implements AuthUserStore {
   }
 
   async updateProfile(input: UpdateAuthUserProfileInput): Promise<UpdateAuthUserResult> {
+    const email = input.email === undefined ? undefined : normalizeEmail(input.email)
+
     // One transaction, so the user it returns as previous is the one it changed.
     return runImmediateTransaction(this.db, () => {
       const existing = getUserRowById(this.db, {
@@ -150,34 +167,19 @@ export class SqliteAuthUserStore implements AuthUserStore {
       }
 
       const previousUser = rowToUserRecord(existing)
-      if (!changesProfile(previousUser, input)) {
-        return { user: previousUser, previousUser }
-      }
+      const profile = changedUserProfile(previousUser, { ...input, email })
+      if (!profile) return { user: previousUser, previousUser }
 
-      const updatedAt = dateOrNow(input.updatedAt)
-      const row = this.db
-        .query(
-          `
-          UPDATE auth_users
-          SET display_name = CASE WHEN ? THEN ? ELSE display_name END,
-              avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END,
-              updated_at = ?
-          WHERE project_id = ?
-            AND id = ?
-          RETURNING *
-        `
+      try {
+        const user = writeUserProfile(this.db, previousUser, profile, dateOrNow(input.updatedAt))
+        return { user, previousUser }
+      } catch (error) {
+        mapUniqueConstraintError(
+          error,
+          "duplicate_user",
+          `[Sixb] User email '${profile.email}' already exists for project '${input.projectId}'.`
         )
-        .get(
-          input.displayName === undefined ? 0 : 1,
-          input.displayName ?? null,
-          input.avatarUrl === undefined ? 0 : 1,
-          input.avatarUrl ?? null,
-          toIso(updatedAt),
-          input.projectId,
-          input.id
-        ) as SqliteAuthUserRow
-
-      return { user: rowToUserRecord(row), previousUser }
+      }
     })
   }
 
@@ -197,11 +199,13 @@ export class SqliteAuthUserStore implements AuthUserStore {
       }
 
       const updatedAt = dateOrNow(input.updatedAt)
+      const joinedAt = input.joinedAt ? toIso(input.joinedAt) : null
       this.db
         .query(
           `
           UPDATE auth_users
           SET status = ?,
+              joined_at = COALESCE(joined_at, ?),
               suspension_source = ?,
               updated_at = ?
           WHERE project_id = ?
@@ -210,6 +214,7 @@ export class SqliteAuthUserStore implements AuthUserStore {
         )
         .run(
           input.status,
+          joinedAt,
           suspensionSourceFor(input.status),
           toIso(updatedAt),
           input.projectId,
@@ -219,6 +224,7 @@ export class SqliteAuthUserStore implements AuthUserStore {
       const user = rowToUserRecord({
         ...existing,
         status: input.status,
+        joined_at: existing.joined_at ?? joinedAt,
         suspension_source: suspensionSourceFor(input.status),
         updated_at: toIso(updatedAt),
       })
@@ -235,7 +241,7 @@ export class SqliteAuthUserStore implements AuthUserStore {
     const args: SqliteValue[] = [input.projectId]
 
     if (input.statuses) {
-      whereClauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`)
+      whereClauses.push(`${USER_STATUS_SQL} IN (${input.statuses.map(() => "?").join(", ")})`)
       args.push(...input.statuses)
     }
 
@@ -280,15 +286,6 @@ export class SqliteAuthUserStore implements AuthUserStore {
       total: totalRow.count,
     }
   }
-}
-
-// Omitted keeps the stored value, and `null` clears it.
-function changesProfile(user: UserRecord, input: UpdateAuthUserProfileInput): boolean {
-  const displayName =
-    input.displayName === undefined ? user.displayName : (input.displayName ?? undefined)
-  const avatarUrl = input.avatarUrl === undefined ? user.avatarUrl : (input.avatarUrl ?? undefined)
-
-  return displayName !== user.displayName || avatarUrl !== user.avatarUrl
 }
 
 // A user suspended through the user store was suspended by hand.

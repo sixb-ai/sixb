@@ -66,6 +66,12 @@ export {
   turnUndoable,
 } from "./artifacts/record"
 export {
+  applyUserAttributeChanges,
+  changedUserProfile,
+  type UserProfileChanges,
+  type UserProfileFields,
+} from "./auth/user-profile"
+export {
   branchCopyHolderKey,
   parseBranchCopyRow,
   parseBranchRow,

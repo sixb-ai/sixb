@@ -3,20 +3,18 @@ import { join, relative, sep } from "node:path"
 import type { Sandbox, SandboxRequestCredential } from "@sixb/core"
 import {
   AgentExecutionLostError,
-  AgentRunRefusedError,
   type AgentRunSession,
-  claimAgentRunChildOverHttp,
   claimAgentRunOverHttp,
   type HttpAgentRunSessionInput,
 } from "@sixb/core/internal/agents"
 import type { ConversationAgentRunRecord } from "@sixb/core/storage"
-import { delay } from "./abort"
 import {
   BACKGROUND_DIRECTORY,
   BackgroundCommands,
   type BackgroundCommandStatus,
   stopLeftRunning,
 } from "./background-commands"
+import { claimChildOverHttp } from "./child-claim"
 import { ChildRunner, holdChildLeases } from "./run-child"
 import { runConversationTurn } from "./run-conversation-turn"
 import { runApiCredential, runnerTokenFor, runTokenFor } from "./run-credential"
@@ -103,7 +101,6 @@ const REPORTED_COMMAND_CHARS = 1_000
 /** How far ahead a lease is held, and how often it is renewed: a renewal also hears a cancel. */
 const LEASE_MS = 60_000
 const RENEW_MS = 10_000
-const CHILD_CLAIM_RETRIES = 5
 
 export class ComputerRunner {
   private readonly teardowns = new Set<Promise<void>>()
@@ -157,7 +154,7 @@ export class ComputerRunner {
     this.renewals.set(run.id, renewing.now)
     const turnSignal = AbortSignal.any([signal, lost.signal])
     const settings = computerSettings(run.projectId, apiUrl)
-    const children = this.childRunner(turn, settings)
+    const children = this.childRunner(session, turn, settings, (error) => lost.abort(error))
 
     try {
       await runConversationTurn({
@@ -286,25 +283,27 @@ export class ComputerRunner {
   }
 
   private childRunner(
+    session: AgentRunSession<ConversationAgentRunRecord>,
     turn: HttpAgentRunSessionInput<ConversationAgentRunRecord>,
-    settings: AgentRunSettings
+    settings: AgentRunSettings,
+    /** Ends the turn, keeping its work: it waits for a child that neither starts nor ends. */
+    stopTurn: (error: unknown) => void
   ): ChildRunner {
     return new ChildRunner({
       settings,
       capacity: this.options.childCapacity ?? 4,
-      claim: async (run, { leaseExpiresAt, stop }) => {
-        for (let retry = 0; ; retry += 1) {
-          try {
-            return await claimAgentRunChildOverHttp(turn, { childRunId: run.id, leaseExpiresAt })
-          } catch (error) {
-            if (error instanceof AgentRunRefusedError || error instanceof AgentExecutionLostError) {
-              return null
-            }
-            if (retry >= CHILD_CLAIM_RETRIES) throw error
-          }
-          if (stop.aborted) return null
-          await delay(1_000 * 2 ** retry, stop).catch(() => {})
-          if (stop.aborted) return null
+      claim: async (run, claim) => {
+        try {
+          return await claimChildOverHttp({
+            ...claim,
+            session,
+            turn,
+            run,
+            onFailure: (error) => this.options.onFailure?.(error),
+          })
+        } catch (error) {
+          stopTurn(error)
+          throw error
         }
       },
       // A turn always lends its children its folder: this opens one of their own only for a child

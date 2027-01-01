@@ -41,6 +41,7 @@ export interface DefineMembershipPolicyOptions {
 
 const MEMBERSHIP_OPERATIONS = new Set<MembershipOperation>([
   "invite",
+  "editProfiles",
   "assignGroups",
   "suspend",
   "serviceAccounts",
@@ -70,7 +71,7 @@ function membershipOperationsFrom(
   return operations.map((operation) => {
     if (!MEMBERSHIP_OPERATIONS.has(operation)) {
       throw new SecurityValidationError(
-        `[Sixb] ${field} must contain only membership operations: invite, assignGroups, suspend, serviceAccounts.`
+        `[Sixb] ${field} must contain only membership operations: invite, editProfiles, assignGroups, suspend, serviceAccounts.`
       )
     }
 

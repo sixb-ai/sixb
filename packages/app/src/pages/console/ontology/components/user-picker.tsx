@@ -6,8 +6,9 @@
  * `can.view(project.users)`; without it the picker falls back to a plain id input, so a member
  * who knows an id can still enter it.
  */
-import { type GetUserResponse, isSixbApiError } from "@sixb/client"
+import { isSixbApiError } from "@sixb/client"
 import { userQueryOptions, usersQueryOptions, useUser } from "@sixb/client/hooks"
+import type { UserProfile } from "@sixb/core"
 import { Combobox, type ComboboxOption, Input } from "@sixb/ui/components"
 import { useDebouncedValue } from "@sixb/ui/hooks"
 import { defineMessages, type MessageTree, type Translation } from "@sixb/ui/lib/i18n"
@@ -16,7 +17,7 @@ import { useMemo, useState } from "react"
 
 const SEARCH_DEBOUNCE_MS = 200
 const PAGE_SIZE = 20
-const NO_MEMBERS: readonly GetUserResponse[] = []
+const NO_MEMBERS: readonly UserProfile[] = []
 
 export const en = {
   select: "Select a member...",
@@ -40,7 +41,6 @@ export const fr: Translation<typeof en> = {
 
 const usePickerMessages = defineMessages<typeof en>({ en, fr }).useMessages
 
-type Member = GetUserResponse
 type PickerMessages = ReturnType<typeof usePickerMessages>
 
 /**
@@ -146,7 +146,7 @@ export function UserPicker({
   )
 }
 
-function memberOption(member: Member, messages: PickerMessages): ComboboxOption {
+function memberOption(member: UserProfile, messages: PickerMessages): ComboboxOption {
   const label = member.displayName ?? member.email
   const details = [
     member.displayName ? member.email : undefined,

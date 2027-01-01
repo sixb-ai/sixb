@@ -6,8 +6,8 @@ import type { SixbBranch } from "../branch-mode"
 import { branchRefusals } from "../branch-mode/refusals"
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
 import { writeWithEvents } from "../events/log-entries"
-import type { DomainEventLog } from "../events/service"
 import type { EventDraft } from "../events/types"
+import { isUserRef, userReferenceProblem } from "../ontology/user-ref"
 import {
   canPerformMembershipOperation,
   type GroupReference,
@@ -29,16 +29,25 @@ import {
   type ServiceAccountRecord,
   type SessionRecord,
   type UpdateAuthUserResult,
+  type UserAttributeChanges,
+  type UserIdentityRecord,
   type UserRecord,
 } from "../storage/auth"
+import { userAttributeValuesEqual } from "../storage/auth/user-profile"
 import { paginate } from "../storage/pagination"
+import {
+  type AddUserInput,
+  createUserProfileOf,
+  type UpdateUserInput,
+  type UserAttributeCatalog,
+  type UserProfileOf,
+} from "../users"
 import {
   AVATAR_ROUTE_PREFIX,
   avatarFileDigestHex,
   avatarUrlOf,
   uploadedAvatarPath,
 } from "../users/avatar"
-import { toUserProfile } from "../users/execution"
 import {
   createAccessTokenCredential,
   getBearerAccessTokenValue,
@@ -50,6 +59,12 @@ import { getRequestClientAddress } from "./client-address"
 import { getCookie, type ResolvedAuthCookieOptions } from "./cookies"
 import { type DirectorySchedule, directorySchedule, planDirectoryPass } from "./directory"
 import { AuthRuntimeError } from "./errors"
+import {
+  acceptedUserAttributes,
+  applyMemberChanges,
+  normalizeMemberChanges,
+  normalizeNewMember,
+} from "./member-changes"
 import { invitedEvents, profileUpdatedEvents, statusChangedEvents } from "./member-events"
 import { normalizeProfileChanges, signInDisplayName } from "./profile"
 import { SessionCache } from "./session-cache"
@@ -122,6 +137,8 @@ import type {
   UnauthenticatedAuthSession,
   UpdateMemberGroupsInput,
   UpdateMemberGroupsResult,
+  UpdateMemberInput,
+  UpdateMemberResult,
   UpdateOwnProfileInput,
 } from "./types"
 import {
@@ -161,9 +178,8 @@ export interface AuthRuntimeOptions {
   readonly projectId: string
   readonly storage: Storage
   readonly security: SecurityDefinitionCatalog
+  readonly userAttributes: UserAttributeCatalog
   readonly config?: SixbAuthConfig
-  /** Where member events go: joined, suspended, reactivated, invited, profile updated. */
-  readonly events: DomainEventLog
   /** Where uploaded pictures are kept. */
   readonly blobStorage: BlobStorage
   /** Where the URLs of uploaded pictures start; undefined until the server or CLI records it. */
@@ -182,9 +198,11 @@ export class AuthRuntime {
   private readonly projectId: string
   private readonly storage: Storage
   private readonly security: SecurityDefinitionCatalog
+  private readonly userAttributes: UserAttributeCatalog
+  /** The profile everyone reads of a stored user. */
+  readonly profileOf: UserProfileOf
   private readonly config: ResolvedAuthConfig
   private readonly sessionCache: SessionCache | null
-  private readonly events: DomainEventLog
   private readonly blobStorage: BlobStorage
   private readonly apiPublicOrigin: () => string | undefined
   private readonly onUserSuspended?: (userId: string) => Promise<void>
@@ -198,7 +216,11 @@ export class AuthRuntime {
     this.branch = options.branch
     this.storage = options.storage
     this.security = options.security
-    this.events = options.events
+    this.userAttributes = options.userAttributes
+    this.profileOf = createUserProfileOf({
+      attributes: options.userAttributes,
+      apiPublicOrigin: options.apiPublicOrigin,
+    })
     this.blobStorage = options.blobStorage
     this.apiPublicOrigin = options.apiPublicOrigin
     this.onUserSuspended = options.onUserSuspended
@@ -1183,6 +1205,7 @@ export class AuthRuntime {
       // The member-admin edit-groups dialog assigns from the `assignGroups` scope.
       groups: this.scopedGroupOptions(scope.operations.assignGroups.groupIds),
       serviceAccountGroups: this.scopedGroupOptions(scope.operations.serviceAccounts.groupIds),
+      userAttributes: this.userAttributes.list(),
       capabilities: membershipCapabilities(scope).holds,
     }
   }
@@ -1195,23 +1218,22 @@ export class AuthRuntime {
     const scope = this.resolveMembershipPolicyScopeForUser(caller.groupIds)
     const { limit, offset } = normalizePagination(input)
 
-    // First slice loads all users, attaches groups, then filters and paginates in
-    // memory. Adequate for expected member counts; revisit with indexed queries if
-    // projects grow large.
+    // Who the caller may see depends on everyone's groups, so all users are read, then filtered and
+    // paginated in memory. The number of queries does not depend on how many there are.
     const result = await storage.users.list({ projectId: this.projectId, order: input.order })
 
-    const members: MemberSummary[] = []
-    for (const user of result.users) {
-      const { groupIds, managedGroupIds } = memberGroups(
-        await storage.groupMemberships.listForUser({ projectId: this.projectId, userId: user.id })
-      )
+    const canChangeEmail = this.canChangeEmails(scope)
+    const members: Omit<MemberSummary, "managedAttributeIds" | "lastActiveAt">[] = []
+    for (const member of await this.withGroups(storage, result.users)) {
+      const { user, groupIds, managedGroupIds, placingGroupIds } = member
 
-      // Visibility is scope-based: a member is listed when the caller can assign
-      // groups or suspend over the member's current groups. This keeps out-of-scope
-      // users' emails, status, and group shape hidden.
-      const canAssignGroups = canPerformMembershipOperation(scope, "assignGroups", groupIds)
-      const canSuspendScope = canPerformMembershipOperation(scope, "suspend", groupIds)
-      if (!canAssignGroups && !canSuspendScope) {
+      // Visibility is scope-based: a member is listed when the caller can edit their profile,
+      // assign groups or suspend over the groups that place them. This keeps out-of-scope users'
+      // emails, status, and group shape hidden.
+      const canEditProfile = canPerformMembershipOperation(scope, "editProfiles", placingGroupIds)
+      const canAssignGroups = canPerformMembershipOperation(scope, "assignGroups", placingGroupIds)
+      const canSuspendScope = canPerformMembershipOperation(scope, "suspend", placingGroupIds)
+      if (!canEditProfile && !canAssignGroups && !canSuspendScope) {
         continue
       }
 
@@ -1221,46 +1243,149 @@ export class AuthRuntime {
         groupIds,
         managedGroupIds,
         capabilities: {
+          editProfile: canEditProfile,
+          changeEmail: canEditProfile && canChangeEmail && !user.joinedAt,
           assignGroups: canAssignGroups,
           // A caller cannot suspend themselves; reactivation only applies to a
           // suspended member and never restores sessions.
-          suspend: canSuspendScope && !isSelf && user.status === "active",
+          suspend: canSuspendScope && !isSelf && user.status !== "suspended",
           reactivate: canSuspendScope && user.status === "suspended",
         },
       })
     }
 
     const page = paginate(members, { limit, offset })
-    // Read for the page only: each is a session lookup.
-    const now = new Date()
-    const listed = await Promise.all(
-      page.page.map(async (member) => {
-        const lastActiveAt = await this.lastActiveAt(storage, member.user.id, now)
-        return lastActiveAt ? { ...member, lastActiveAt } : member
-      })
-    )
+    // Read for the page only.
+    const userIds = page.page.map((member) => member.user.id)
+    const [lastActive, managedAttributes] = await Promise.all([
+      storage.sessions.lastActiveByUserIds({ projectId: this.projectId, userIds }),
+      this.managedAttributeIds(storage, userIds),
+    ])
+    const listed = page.page.map((member) => {
+      const lastActiveAt = lastActive.get(member.user.id)
+      return {
+        ...member,
+        managedAttributeIds: managedAttributes.get(member.user.id) ?? [],
+        ...(lastActiveAt ? { lastActiveAt } : {}),
+      }
+    })
+
     return { members: listed, hasMore: page.hasMore, total: page.total }
   }
 
-  /** A member's latest activity: their most recently used session, live or ended. */
-  private async lastActiveAt(
-    storage: AuthStorage,
+  /**
+   * Edits a member for an administrator: see `updateUser` for what can change. Only one who manages
+   * every group changes an email.
+   */
+  async updateMember(
+    caller: AuthenticatedUserRequestSession,
+    input: UpdateMemberInput
+  ): Promise<UpdateMemberResult> {
+    const { userId, ...changes } = input
+    const storage = this.requireAuthStorage()
+    const scope = this.resolveMembershipPolicyScopeForUser(caller.groupIds)
+    const { user, groupIds, managedGroupIds } = await this.requireManageableMember(
+      storage,
+      scope,
+      "editProfiles",
+      assertNonEmpty(userId, "User id")
+    )
+
+    // Before anything is written, so the answer never tells whether another member has the address.
+    if (changes.email !== undefined && !this.canChangeEmails(scope)) {
+      throw new AuthRuntimeError(
+        "authorization_denied",
+        "[Sixb] An email says who signs in as this member, so only an administrator who manages " +
+          "every group can change it."
+      )
+    }
+
+    const updated = await this.writeMemberChanges(user.id, changes, caller)
+    return { user: updated, groupIds, managedGroupIds }
+  }
+
+  /**
+   * Adds someone who has not signed in, for server code. The email of a member returns them
+   * unchanged.
+   */
+  async addUser(input: AddUserInput): Promise<UserRecord> {
+    const storage = this.requireAuthStorage()
+    const user = normalizeNewMember(this.userAttributes, input)
+    await this.assertReferenceableUsers(storage, user.attributes)
+
+    return storage.users.addPending({ ...user, id: newUserId(), projectId: this.projectId })
+  }
+
+  /**
+   * Changes a member for server code: their attributes, and their name and email until they sign
+   * in. An attribute their identity provider sets is refused, because the next sign-in would
+   * overwrite it.
+   */
+  async updateUser(userId: string, changes: UpdateUserInput): Promise<UserRecord> {
+    return this.writeMemberChanges(assertNonEmpty(userId, "User id"), changes)
+  }
+
+  private async writeMemberChanges(
     userId: string,
-    now: Date
-  ): Promise<Date | undefined> {
-    const [live] = await storage.sessions.listActiveByUserId({
-      projectId: this.projectId,
-      userId,
-      now,
-    })
-    if (live) return live.lastSeenAt ?? live.createdAt
-    const { sessions } = await storage.sessions.listByUserId({
-      projectId: this.projectId,
-      userId,
-      limit: 1,
-    })
-    const latest = sessions[0]
-    return latest ? (latest.lastSeenAt ?? latest.createdAt) : undefined
+    input: UpdateUserInput,
+    caller?: AuthenticatedUserRequestSession
+  ): Promise<UserRecord> {
+    const storage = this.requireAuthStorage()
+    const changes = normalizeMemberChanges(this.userAttributes, input)
+
+    const current = await storage.users.getById({ projectId: this.projectId, id: userId })
+    const managedIds = (await this.managedAttributeIds(storage, [userId])).get(userId) ?? []
+    const managedChanges = Object.entries(changes.attributes)
+      .filter(([id, value]) => {
+        const unchanged = userAttributeValuesEqual(current?.attributes[id], value ?? undefined)
+        return managedIds.includes(id) && !unchanged
+      })
+      .map(([id]) => id)
+    if (managedChanges.length > 0) {
+      throw new AuthRuntimeError(
+        "authorization_denied",
+        `[Sixb] The identity provider manages ${managedChanges.join(" and ")}. Change it there.`
+      )
+    }
+
+    await this.assertReferenceableUsers(storage, changes.attributes, current?.attributes)
+
+    const { user } = await this.writeMember(
+      (auth) => applyMemberChanges(auth, { projectId: this.projectId, id: userId, changes }),
+      (updated) => profileUpdatedEvents(updated.previousUser, updated.user, this.profileOf, caller)
+    )
+
+    // Every session of this person caches their profile.
+    this.sessionCache?.invalidateUser(user.id)
+    return user
+  }
+
+  /**
+   * Whoever holds a pending member's address signs in as them, and gets the work already assigned
+   * to them. Their groups cannot say who may change it: inviting them again moves them to others,
+   * and someone added by code has none. So it takes an administrator who manages every group.
+   */
+  private canChangeEmails(scope: MembershipPolicyScope): boolean {
+    const everyGroupId = this.security.listGroups().map((group) => group.id)
+    return canPerformMembershipOperation(scope, "editProfiles", everyGroupId)
+  }
+
+  /**
+   * Refuses attributes that name a user who does not exist or is suspended. One already `held` is
+   * kept, as an object keeps its references.
+   */
+  private async assertReferenceableUsers(
+    storage: AuthStorage,
+    attributes: UserAttributeChanges,
+    held: UserRecord["attributes"] = {}
+  ): Promise<void> {
+    for (const [id, value] of Object.entries(attributes)) {
+      if (!isUserRef(value) || userAttributeValuesEqual(held[id], value)) continue
+
+      const user = await storage.users.getById({ projectId: this.projectId, id: value.id })
+      const problem = userReferenceProblem(`User attribute '${id}'`, value.id, user?.status ?? null)
+      if (problem) throw new AuthRuntimeError("invalid_auth_input", problem)
+    }
   }
 
   async updateMemberGroups(
@@ -1464,7 +1589,7 @@ export class AuthRuntime {
     caller?: AuthenticatedUserRequestSession
   ): Promise<UserRecord> {
     const { previousUser, user } = await this.writeMember(change, (changed) =>
-      statusChangedEvents(changed.previousUser, changed.user, this.apiPublicOrigin(), caller)
+      statusChangedEvents(changed.previousUser, changed.user, this.profileOf, caller)
     )
 
     this.sessionCache?.invalidateUser(user.id)
@@ -1512,7 +1637,7 @@ export class AuthRuntime {
     }
 
     return {
-      profile: toUserProfile(user, this.apiPublicOrigin()),
+      profile: this.profileOf(user),
       managedFields: await this.managedProfileFields(storage, user.id),
     }
   }
@@ -1624,8 +1749,7 @@ export class AuthRuntime {
           ...changes,
           updatedAt: new Date(),
         }),
-      (updated) =>
-        profileUpdatedEvents(caller, updated.previousUser, updated.user, this.apiPublicOrigin())
+      (updated) => profileUpdatedEvents(updated.previousUser, updated.user, this.profileOf, caller)
     )
 
     // Every session of this person caches their profile; drop them so all show the change.
@@ -1635,32 +1759,66 @@ export class AuthRuntime {
       this.sessionCache?.invalidateUser(user.id)
     }
 
-    return { profile: toUserProfile(user, this.apiPublicOrigin()), managedFields }
+    return { profile: this.profileOf(user), managedFields }
   }
 
-  // The fields the active strategy's provider sets at sign-in, through any of the person's
-  // identities with it. Identities from a strategy the project no longer uses manage nothing.
+  // The fields the active strategy's provider sets at sign-in.
   private async managedProfileFields(
     storage: AuthStorage,
     userId: string
   ): Promise<readonly ProfileField[]> {
     const strategy = this.getStrategy()
-    if (!strategy?.providerProfileFields) {
-      return []
-    }
+    if (!strategy?.providerProfileFields) return []
 
-    const identities = await storage.identities.listForUser({ projectId: this.projectId, userId })
-    const managed = new Set<ProfileField>()
-    for (const identity of identities) {
-      if (identity.strategyId !== strategy.id) {
-        continue
-      }
-      for (const field of strategy.providerProfileFields(identity)) {
-        managed.add(field)
-      }
-    }
+    const identities = await this.strategyIdentities(storage, strategy, [userId])
+    const managed = new Set(
+      identities.flatMap((identity) => strategy.providerProfileFields?.(identity) ?? [])
+    )
 
     return PROFILE_FIELDS.filter((field) => managed.has(field))
+  }
+
+  // The ids of the attributes the active strategy's provider sets at sign-in, by user id.
+  private async managedAttributeIds(
+    storage: AuthStorage,
+    userIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
+    const managed = new Map<string, readonly string[]>()
+    const strategy = this.getStrategy()
+    if (!strategy?.providerUserAttributes || this.userAttributes.list().length === 0) return managed
+
+    for (const identity of await this.strategyIdentities(storage, strategy, userIds)) {
+      const ids = Object.keys(this.providerAttributes(identity.claims ?? {}))
+      const known = managed.get(identity.userId) ?? []
+      managed.set(identity.userId, [...new Set([...known, ...ids])])
+    }
+
+    return managed
+  }
+
+  /** What the active strategy's provider fills with these claims, held to the project's attributes. */
+  private providerAttributes(
+    claims: Readonly<Record<string, unknown>>,
+    onRefused?: (reason: string) => void
+  ): UserAttributeChanges {
+    try {
+      const sent = this.getStrategy()?.providerUserAttributes?.(claims) ?? {}
+      return acceptedUserAttributes(this.userAttributes, sent, onRefused)
+    } catch (error) {
+      onRefused?.(`[Sixb] Reading user attributes from the claims failed: ${String(error)}.`)
+      return {}
+    }
+  }
+
+  // These people's identities with the active strategy. One from a strategy the project no longer
+  // uses manages nothing.
+  private async strategyIdentities(
+    storage: AuthStorage,
+    strategy: AuthStrategy,
+    userIds: readonly string[]
+  ): Promise<readonly UserIdentityRecord[]> {
+    const identities = await storage.identities.listForUsers({ projectId: this.projectId, userIds })
+    return identities.filter((identity) => identity.strategyId === strategy.id)
   }
 
   /** The caller's active sessions, most recently active first. */
@@ -1724,7 +1882,8 @@ export class AuthRuntime {
    *
    * A member is manageable only when every group they currently hold is within
    * the caller's scope for that operation (a group-less member is manageable by
-   * any holder of the operation). Missing and out-of-scope members raise the same
+   * any holder of the operation), and one who has not joined yet only when the groups
+   * their latest invitation names are too. Missing and out-of-scope members raise the same
    * error so callers cannot probe which users exist or how they are grouped.
    */
   private async requireManageableMember(
@@ -1732,24 +1891,52 @@ export class AuthRuntime {
     scope: MembershipPolicyScope,
     operation: MembershipOperation,
     userId: string
-  ): Promise<{
-    readonly user: UserRecord
-    readonly groupIds: readonly string[]
-    readonly managedGroupIds: readonly string[]
-  }> {
+  ): Promise<MemberWithGroups> {
     const user = await storage.users.getById({ projectId: this.projectId, id: userId })
-    const { groupIds, managedGroupIds } = memberGroups(
-      user ? await storage.groupMemberships.listForUser({ projectId: this.projectId, userId }) : []
-    )
+    const [member] = await this.withGroups(storage, user ? [user] : [])
 
-    if (!user || !canPerformMembershipOperation(scope, operation, groupIds)) {
+    if (!member || !canPerformMembershipOperation(scope, operation, member.placingGroupIds)) {
       throw new AuthStorageError(
         "missing_user",
         `[Sixb] User '${userId}' not found for project '${this.projectId}'.`
       )
     }
 
-    return { user, groupIds, managedGroupIds }
+    return member
+  }
+
+  // These people with their groups, in their order. `placingGroupIds` decide who manages someone:
+  // the groups they hold and, until they join, those their latest invitation names. Expired or
+  // revoked, it still says whose they are.
+  private async withGroups(
+    storage: AuthStorage,
+    users: readonly UserRecord[]
+  ): Promise<readonly MemberWithGroups[]> {
+    const { projectId } = this
+    const [memberships, invitations] = await Promise.all([
+      storage.groupMemberships.listForUsers({ projectId, userIds: users.map((user) => user.id) }),
+      storage.invitations.listLatestByEmails({
+        projectId,
+        emails: users.filter((user) => !user.joinedAt).map((user) => user.email),
+      }),
+    ])
+
+    const membershipsByUser = new Map<string, GroupMembershipRecord[]>()
+    for (const membership of memberships) {
+      const held = membershipsByUser.get(membership.userId)
+      if (held) held.push(membership)
+      else membershipsByUser.set(membership.userId, [membership])
+    }
+    const invitedGroupIds = new Map(
+      invitations.map((invitation) => [invitation.email, invitation.groupIds])
+    )
+
+    return users.map((user) => {
+      const { groupIds, managedGroupIds } = memberGroups(membershipsByUser.get(user.id) ?? [])
+      const invited = user.joinedAt ? undefined : invitedGroupIds.get(user.email)
+      const placingGroupIds = invited ? [...new Set([...groupIds, ...invited])] : groupIds
+      return { user, groupIds, managedGroupIds, placingGroupIds }
+    })
   }
 
   private resolveMemberGroupIds(input: readonly string[]): readonly string[] {
@@ -1825,8 +2012,17 @@ export class AuthRuntime {
       throw this.createInvitationDeliveryError(delivery.status)
     }
 
-    // No write goes with it: the person is invited once the message is on its way.
-    await this.events.emit({ events: invitedEvents(caller, invitation) })
+    // Once the message is on its way: someone it never reached was not invited. Someone who is
+    // already a member, or who just signed in with it, stays as they are.
+    await this.writeMember(
+      (auth) =>
+        auth.users.addPending({
+          id: newUserId(),
+          projectId: this.projectId,
+          email: invitation.email,
+        }),
+      () => invitedEvents(caller, invitation)
+    )
 
     return { invitation, delivery }
   }
@@ -1908,8 +2104,16 @@ export class AuthRuntime {
   }
 
   private signInStorage(): AuthStorage {
-    const { projectId, storage, apiPublicOrigin } = this
-    return signInAuthStorage({ projectId, storage, apiPublicOrigin }, this.requireAuthStorage())
+    const { projectId, storage, profileOf } = this
+    const providerAttributes = (claims: Readonly<Record<string, unknown>>) =>
+      this.providerAttributes(claims, (reason) => {
+        console.warn(`${reason} The sign-in went on without it.`)
+      })
+
+    return signInAuthStorage(
+      { projectId, storage, providerAttributes, profileOf },
+      this.requireAuthStorage()
+    )
   }
 
   private requireAuthStorage() {
@@ -2066,6 +2270,18 @@ export class AuthRuntime {
   }
 }
 
+function newUserId(): string {
+  return `usr_${randomUUID()}`
+}
+
+interface MemberWithGroups {
+  readonly user: UserRecord
+  readonly groupIds: readonly string[]
+  readonly managedGroupIds: readonly string[]
+  /** The groups that decide who manages them. */
+  readonly placingGroupIds: readonly string[]
+}
+
 function memberGroups(memberships: readonly GroupMembershipRecord[]): {
   readonly groupIds: readonly string[]
   readonly managedGroupIds: readonly string[]
@@ -2212,6 +2428,7 @@ function membershipCapabilities(scope: MembershipPolicyScope): MembershipCapabil
   return {
     holds: {
       invite: scope.operations.invite.policyIds.length > 0,
+      editProfiles: scope.operations.editProfiles.policyIds.length > 0,
       assignGroups: scope.operations.assignGroups.policyIds.length > 0,
       suspend: scope.operations.suspend.policyIds.length > 0,
       serviceAccounts: scope.operations.serviceAccounts.policyIds.length > 0,

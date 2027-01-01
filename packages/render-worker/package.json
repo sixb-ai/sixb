@@ -1,6 +1,6 @@
 {
   "name": "@sixb/render-worker",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "description": "Worker that renders Sixb artifacts in a browser, in a sandbox",
   "keywords": [
     "sixb",

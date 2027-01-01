@@ -141,6 +141,8 @@ export type {
   UnauthenticatedAuthSession,
   UpdateMemberGroupsInput,
   UpdateMemberGroupsResult,
+  UpdateMemberInput,
+  UpdateMemberResult,
   UpdateOwnProfileInput,
   UserPrincipal,
 } from "./types"

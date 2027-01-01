@@ -33,8 +33,9 @@ export function usePeopleSuggestions(input: {
     staleTime: 5 * 60_000,
   })
   const canSearch = directory.isSuccess
+  // Only people who have signed in can join a conversation.
   const matches = useQuery({
-    ...listUsersOptions({ query: { search: query, limit: SUGGESTIONS } }),
+    ...listUsersOptions({ query: { status: "active", search: query, limit: SUGGESTIONS } }),
     enabled: canSearch && query.length > 0,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
@@ -69,7 +70,6 @@ export function usePeopleSuggestions(input: {
     }
     if (query && canSearch) {
       for (const user of matches.data?.users ?? []) {
-        if (user.status !== "active") continue
         const earlier = picked.get(user.id)
         // Someone from a thread keeps their place, and gains the email the directory knows.
         if (earlier) picked.set(user.id, { ...earlier, email: user.email })

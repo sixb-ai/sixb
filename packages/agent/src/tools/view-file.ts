@@ -5,7 +5,7 @@ import { inferFileMediaType } from "@sixb/core/internal/blob-storage"
 import type { PreparedAgentAttachmentContext } from "../attachments"
 import type { AgentSandboxFileRegistry } from "../sandbox-file-registry"
 import { readSandboxFile, resolveSandboxPath, SandboxFileError } from "../sandbox-files"
-import type { AgentSandboxHandle } from "../sandbox-handle"
+import { type AgentSandboxHandle, contextPath } from "../sandbox-handle"
 import type { AgentToolModelOutput } from "./result-output"
 import { AGENT_FILE_MAX_BYTES } from "./tool-files"
 
@@ -47,7 +47,7 @@ export async function viewSandboxFile(
   try {
     absolutePath = resolveSandboxPath(handle, input.path)
   } catch (error) {
-    throw toViewError(error)
+    throw toViewError(handle, error)
   }
   const knownFileRef =
     viewer.registry.get(absolutePath) ??
@@ -63,7 +63,7 @@ export async function viewSandboxFile(
       signal: input.signal,
       timeoutMs: VIEW_FILE_TIMEOUT_MS,
     }).catch((error: unknown) => {
-      throw toViewError(error)
+      throw toViewError(handle, error)
     })
     const fileName = safePublishedFileName(posix.basename(absolutePath))
     const file = await viewer
@@ -146,8 +146,14 @@ function safePublishedFileName(value: string): string {
 }
 
 /** A sandbox file refusal becomes the message the Agent sees; anything else passes through. */
-function toViewError(error: unknown): unknown {
-  return error instanceof SandboxFileError
-    ? new AgentToolPublicError(`[SixbAgent] read ${error.message}.`)
-    : error
+function toViewError(handle: AgentSandboxHandle, error: unknown): unknown {
+  if (!(error instanceof SandboxFileError)) return error
+
+  const remedy = error.reason === "outside_root" ? ` ${outsideRemedy(handle)}` : ""
+  return new AgentToolPublicError(`[SixbAgent] read ${error.message}.${remedy}`)
+}
+
+/** How the Agent still sees a file `read` does not open, such as a screenshot left in `/tmp`. */
+export function outsideRemedy(handle: AgentSandboxHandle): string {
+  return `Copy it into ${contextPath(handle)} with bash to read it.`
 }

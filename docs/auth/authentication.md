@@ -106,7 +106,7 @@ The API changes them too:
 
 An uploaded picture is kept in your [blob storage](../infrastructure/overview.md), at most 512 pixels a side and without its metadata, such as where a photo was taken. Its `avatarUrl` starts with the [public origin](../deployment/overview.md#configure-public-origin). Anyone who has that URL can load the picture, without signing in, until the person replaces or removes it.
 
-With OIDC, the identity provider owns the ones it sends: every sign-in updates them from the `name` and `picture` claims, and people cannot change them in Sixb. A field the provider does not send stays editable, such as the picture with Microsoft Entra. `GET /api/auth/profile` lists the fields the provider owns in `managedFields`.
+With OIDC, the identity provider owns the ones it sends: every sign-in updates them from the `name` and `picture` claims, and people cannot change them in Sixb. A field the provider does not send stays editable, such as the picture with Microsoft Entra. `GET /api/auth/profile` lists the fields the provider owns in `managedFields`. It can also fill in your [user attributes](members.md#add-what-your-project-knows), such as a job title.
 
 Changing the profile needs a signed-in session: a browser session sending its CSRF token, or a CLI session. Access tokens are refused. A name has at most 100 characters, and a picture is an `https` URL of at most 2048 characters. A provider value that breaks these rules is ignored and the stored one is kept.
 

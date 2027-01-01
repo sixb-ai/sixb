@@ -88,11 +88,12 @@ export const calendarEventProjection = defineProjection("calendar-events", Calen
 
 - The column must be a `string` column, and the property a single `ref.user()` property that is not
   required.
-- Emails match regardless of case. A suspended member still matches.
+- Emails match regardless of case. A suspended member still matches, and so does one who
+  [has not signed in yet](../auth/members.md#name-someone-before-they-sign-in).
 - A row whose email no member has leaves the property empty. Map the column to a string property
   as well, like `organizerEmail` here, to keep the address.
-- A row is matched when a run projects it. Someone who joins later is matched the next time a
-  dataset version changes their row.
+- A row is matched when a run projects it. Someone added later is matched the next time a dataset
+  version changes their row.
 
 When the column holds member user ids instead, such as the owner of a
 [personal connection](../connectors/authentication.md#bring-each-persons-data-in), map it with

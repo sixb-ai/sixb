@@ -33,6 +33,7 @@ import {
   type ConversationAgentRunRecord,
   type CreateAgentContextCheckpointInput,
   type FinishAgentRunInput,
+  type SaveAgentRunStepWork,
   type StartAgentRunInput,
   type SubagentRunFile,
   type SubagentRunRecord,
@@ -90,6 +91,7 @@ import {
   readAgentRunContext,
   readAgentTurnHistory,
 } from "./run-turn"
+import { joinRunWork } from "./run-work"
 import type { AgentInboxReadMessage } from "./streams"
 import { subscribeAgentRunCancel } from "./streams/protocol"
 import { subagentSandboxFiles } from "./subagent-runs"
@@ -142,6 +144,11 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
    * reads a recorded cancel aborts `cancelled`.
    */
   renewLease(leaseExpiresAt: string): Promise<void>
+  /**
+   * Keep steps of the run, one that ended in place of what was kept of it before. Should its
+   * runner disappear, whoever ends the run finishes it with them (see endInterruptedAgentRun).
+   */
+  saveWork(steps: readonly SaveAgentRunStepWork[]): Promise<void>
   /**
    * End the run, with what it did appended first in the same transaction. Absorbs a transient
    * storage failure with a few short retries; see {@link AgentExecutionLostError} and
@@ -320,6 +327,8 @@ export interface ClaimAgentRunInput<TRun extends AgentRunRecord> {
   readonly modelId?: string
   /** When the claim's lease ends unless its runner renews it. */
   readonly leaseExpiresAt: string
+  /** The execution token to claim it under; a fresh one when absent. */
+  readonly executionToken?: string
   /** Other runs whose cancellation cancels this one: a child's parent. */
   readonly cancelWith?: readonly string[]
   /** Start it only as a computer's turn: see `StartAgentRunInput.onComputer`. */
@@ -615,6 +624,8 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         throw error
       }
     },
+    saveWork: (steps) =>
+      fenced(run.id, () => agents.runs.saveWork({ ...fence, steps }), { ended: true }),
     async finish(outcome, messages) {
       const finished = await finishWithRetries(
         host.storage,
@@ -823,6 +834,65 @@ async function openModelCalls(
   })
 }
 
+/**
+ * End a run, and say so live, its answer first: for whoever ends it without the runner that would
+ * announce it.
+ */
+export async function finishAndAnnounce(
+  session: AgentRunSession,
+  outcome: AgentRunOutcome,
+  messages: readonly AppendAgentMessageInput[] = []
+): Promise<AgentRunRecord> {
+  const finished = await session.finish(outcome, messages)
+  const answer = [...messages].reverse().find((message) => message.role === "assistant")
+  if (finished.kind === "conversation" && answer) {
+    await session.events.publishMessageFinalized({ run: finished, messageId: answer.id })
+  }
+  await session.events.publishRunFinished(finished)
+  return finished
+}
+
+/**
+ * How many times whoever ends a run in its runner's place claims it to try with the work it saved,
+ * while storage fails: a few minutes, as each claim lapses before the next.
+ */
+const SAVED_WORK_ATTEMPTS = 5
+
+/**
+ * End a run in its runner's place, with the work the runner saved. While storage fails, it throws
+ * and keeps that work for the next attempt. Work that is refused, or that fails at every attempt, is
+ * left out: it must not keep the run, and its conversation, from ever ending.
+ */
+export async function finishWithSavedWork(
+  host: Pick<AgentRunSessionHost, "projectId" | "storage">,
+  session: AgentRunSession,
+  outcome: AgentRunOutcome
+): Promise<AgentRunRecord> {
+  const { id, attempt } = session.run
+  let work: readonly AppendAgentMessageInput[] | undefined
+  try {
+    work = joinRunWork(await host.storage.agents.runs.getWork({ projectId: host.projectId, id }))
+    return await finishAndAnnounce(session, outcome, work)
+  } catch (failure) {
+    if (failure instanceof AgentExecutionLostError || work?.length === 0) throw failure
+
+    // The run's first claim was its runner's: each one since took it over to end it.
+    const attempts = attempt - 1
+    if (!isRefusedWork(failure) && attempts < SAVED_WORK_ATTEMPTS) throw failure
+
+    console.error(`[Sixb] Agent run '${id}' ends without the work it saved.`, failure)
+    return finishAndAnnounce(session, outcome)
+  }
+}
+
+/** Whether storage read the work and would not have it, as it would not at any later attempt. */
+function isRefusedWork(failure: unknown): boolean {
+  return (
+    failure instanceof AgentRunRefusedError ||
+    (failure instanceof AgentFinalizationError && failure.cause instanceof AgentStorageError)
+  )
+}
+
 /** A project's members and a run's authority, as the in-process session reads them. */
 export function agentRunPeople(
   host: Pick<AgentRunSessionHost, "projectId" | "security"> & {
@@ -926,7 +996,7 @@ async function startOrReclaim<TRun extends AgentRunRecord>(
 ): Promise<TRun | null> {
   const { run } = input
   const execution = {
-    token: createAgentRunExecutionToken(),
+    token: input.executionToken ?? createAgentRunExecutionToken(),
     leaseExpiresAt: new Date(input.leaseExpiresAt),
   }
   if (run.status !== "queued" && run.status !== "running") return null

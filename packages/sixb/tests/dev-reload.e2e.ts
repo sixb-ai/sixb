@@ -196,6 +196,8 @@ test.concurrent(
 
       await edit("ontology/nested/Added.ts", objectSource("Added"))
       expect((await request(`${api}/api/object-types/Added`)).status).toBe(200)
+      const userTypes = join(fixture.root, ".sixb/types/users.d.ts")
+      expect(await readFile(userTypes, "utf8")).toContain('"jobTitle": "string"')
       const manifest = join(fixture.root, ".sixb/types/ontology.d.ts")
       expect(await readFile(manifest, "utf8")).toContain("Added")
       let count = readyCount()

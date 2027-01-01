@@ -127,17 +127,20 @@ export function assertNonEmpty(value: string, label: string): string {
   return normalized
 }
 
-/** The user with this status. Only a suspended user carries a suspension source. */
+/**
+ * The user suspended, or active again: pending when they never signed in. Only a suspended user
+ * carries a suspension source.
+ */
 export function withUserStatus(
   user: UserRecord,
-  status: UserStatus,
+  status: Exclude<UserStatus, "pending">,
   suspensionSource: UserSuspensionSource,
   updatedAt: Date
 ): UserRecord {
   const { suspensionSource: _previous, ...rest } = user
   return status === "suspended"
     ? { ...rest, status, suspensionSource, updatedAt: cloneDate(updatedAt) }
-    : { ...rest, status, updatedAt: cloneDate(updatedAt) }
+    : { ...rest, status: user.joinedAt ? "active" : "pending", updatedAt: cloneDate(updatedAt) }
 }
 
 export function normalizeEmail(email: string): string {

@@ -33,6 +33,19 @@ export class InMemoryAuthGroupMembershipStore implements AuthGroupMembershipStor
       .map(cloneRecord)
   }
 
+  async listForUsers(params: {
+    readonly projectId: string
+    readonly userIds: readonly string[]
+  }): Promise<readonly GroupMembershipRecord[]> {
+    const userIds = new Set(params.userIds)
+
+    return [...this.state.groupMemberships.values()]
+      .filter((membership) => membership.projectId === params.projectId)
+      .filter((membership) => userIds.has(membership.userId))
+      .sort((a, b) => a.userId.localeCompare(b.userId) || a.groupId.localeCompare(b.groupId))
+      .map(cloneRecord)
+  }
+
   async listForGroup(params: {
     readonly projectId: string
     readonly groupId: string

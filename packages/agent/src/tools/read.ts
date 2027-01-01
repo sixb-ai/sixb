@@ -4,9 +4,14 @@ import { isAgentToolResult } from "@sixb/core/internal/agents"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
 import { AgentToolExecutionError } from "../errors"
 import { agentToolErrorText } from "../model-adapters"
-import { type AgentSandboxHandle, contextPath } from "../sandbox-handle"
+import { agentPath, type AgentSandboxHandle, contextPath } from "../sandbox-handle"
 import { FINGERPRINT_FUNCTIONS, isFingerprint, type SeenFiles } from "./file-writes"
-import { isKnownSandboxFile, type SandboxFileViewer, viewSandboxFile } from "./view-file"
+import {
+  isKnownSandboxFile,
+  outsideRemedy,
+  type SandboxFileViewer,
+  viewSandboxFile,
+} from "./view-file"
 
 const DEFAULT_LIMIT = 2_000
 const MAX_BYTES = 50 * 1024
@@ -76,7 +81,7 @@ export function createReadTool(
     readOnly: true,
     parseInput: parseReadToolInput,
     async execute(input, { signal, callId, toolCallId }): Promise<JsonValue> {
-      const path = normalizePath(input.path)
+      let path = normalizePath(input.path)
       const offset = positiveInteger(input.offset, 1, "offset")
       const limit = Math.min(positiveInteger(input.limit, DEFAULT_LIMIT, "limit"), DEFAULT_LIMIT)
 
@@ -84,6 +89,7 @@ export function createReadTool(
       let result: CommandResult
       try {
         handle = await resolveSandbox()
+        path = agentPath(handle, path)
         if (viewer && (VIEWED_FILE.test(path) || isKnownSandboxFile(viewer, handle, path))) {
           return await viewSandboxFile(viewer, handle, { path, toolCallId, signal })
         }
@@ -115,7 +121,7 @@ export function createReadTool(
       }
 
       signal.throwIfAborted()
-      if (result.exitCode !== 0) throwReadError(path, result.exitCode, result.stderr)
+      if (result.exitCode !== 0) throwReadError(handle, path, result.exitCode, result.stderr)
 
       const [first = "", second = "", ...rest] = result.stdout.split("\n")
       if (first === "directory") return directoryListing(path, [second, ...rest])
@@ -268,11 +274,16 @@ function paginate(
   return { content, lineCount, truncated }
 }
 
-function throwReadError(path: string, exitCode: number, stderr: string): never {
+function throwReadError(
+  handle: AgentSandboxHandle,
+  path: string,
+  exitCode: number,
+  stderr: string
+): never {
   if (exitCode === 10) throw publicError(`'${path}' does not exist or cannot be resolved.`)
   if (exitCode === 11)
     throw publicError(
-      `'${path}' resolves outside the working directory and the run's context directory.`
+      `'${path}' resolves outside the working directory and the run's context directory. ${outsideRemedy(handle)}`
     )
   if (exitCode === 12) throw publicError(`'${path}' is a directory, not a file.`)
   if (exitCode === 13) throw publicError(`'${path}' is not a regular file.`)

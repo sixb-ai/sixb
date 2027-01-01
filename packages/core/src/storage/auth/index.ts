@@ -3,6 +3,7 @@ export { AuthStorageError } from "./errors"
 export { InMemoryAuthStorage } from "./in-memory"
 export type {
   AccessTokenRecord,
+  AddPendingAuthUserInput,
   ApplyDirectoryVerdictInput,
   AuthAccessTokenStore,
   AuthDeviceAuthorizationStore,
@@ -64,6 +65,8 @@ export type {
   UpsertAuthGroupMembershipInput,
   UpsertAuthServiceAccountGroupMembershipInput,
   UpsertAuthUserIdentityInput,
+  UserAttributeChanges,
+  UserAttributeValue,
   UserIdentityRecord,
   UserRecord,
   UserStatus,

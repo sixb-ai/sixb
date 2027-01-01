@@ -31,7 +31,7 @@ export function parseAgentRunSessionPath(
 
 const TAG = "$sixb"
 
-/** JSON that keeps dates, bytes and maps. */
+/** JSON that keeps dates, bytes and maps. A URL crosses as its text, for its reader to parse. */
 export function encodeWireValue(value: unknown): string {
   return JSON.stringify(value, function (key, current: unknown) {
     // `toJSON` already turned a date into a string: read it from the holder.

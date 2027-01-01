@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import type { LanguageModel } from "@sixb/core"
 import {
   agent,
@@ -240,6 +240,10 @@ async function setup() {
 }
 
 describe("a runner outside the worker", () => {
+  afterEach(() => {
+    setSystemTime()
+  })
+
   // Removal proof: drop the requester check from the claim route; Bob runs Ava's turn, with her
   // authority.
   test("claims a turn only as the person who asked for it", async () => {
@@ -337,13 +341,31 @@ describe("a runner outside the worker", () => {
 
   // Removal proof: answer a body past AGENT_RUN_SESSION_BODY_MAX_BYTES as any session error
   // (drop failTooLarge in serveOperation); the turn then stays running until the sweep cancels it,
-  // with no reason given.
-  test("fails its turn, saying why, when it sends its session more than the session reads", async () => {
+  // with no reason given. End it with finishAndAnnounce there; the steps it had saved are lost.
+  test("fails its turn, saying why and keeping its saved steps, when it sends more than the session reads", async () => {
     const { person, ask, claim, reached, storage } = await setup()
     const ava = await person("ava")
     const runId = await ask(ava, "Read every report in this folder.")
     const session = await claim(ava, runId)
     if (!session) throw new Error("Expected the claimed turn's session.")
+
+    const { threadId } = session.run
+    await session.saveWork([
+      {
+        step: 0,
+        ended: true,
+        messages: [
+          {
+            id: "msg_work",
+            projectId,
+            threadId,
+            runId,
+            role: "assistant",
+            parts: [{ type: "text", text: "The first report is in order." }],
+          },
+        ],
+      },
+    ])
 
     const refused = await callModel(session, AGENT_RUN_SESSION_BODY_MAX_BYTES + 1).catch(
       (error: unknown) => error
@@ -354,6 +376,8 @@ describe("a runner outside the worker", () => {
     const run = await storage.agents.runs.getById({ projectId, id: runId })
     expect(run).toMatchObject({ status: "failed", error: { code: "agent.execution_failed" } })
     expect(run?.error?.message).toContain("Start a new conversation")
+    const { messages } = await storage.agents.messages.list({ projectId, threadId })
+    expect(messages.map((message) => message.id)).toContain("msg_work")
     await session.close()
   })
 
@@ -1244,7 +1268,7 @@ describe("a runner outside the worker", () => {
     })
     const child = await claimAgentRunChildOverHttp(
       { apiUrl: API, runnerToken: runnerTokens.get(runId) ?? "", run: turn.run, fetch: send },
-      { childRunId: spawned.id, leaseExpiresAt: LEASE() }
+      { childRunId: spawned.id, leaseExpiresAt: LEASE(), claimId: "claim-payer" }
     )
     if (!child) throw new Error("Expected the child to be claimed.")
 
@@ -1275,10 +1299,11 @@ describe("a runner outside the worker", () => {
     expect(await claim(ava, live.run.id)).toBeNull()
     await live.assertOwned()
 
-    // Its runner stopped: the lease it took has lapsed, and nothing renews it.
+    // Its runner stopped: nothing renews the lease it took, and it lapses.
     const runId = await ask(ava, "Run until I stop.")
-    const stopped = await claim(ava, runId, new Date(Date.now() - 1_000).toISOString())
+    const stopped = await claim(ava, runId)
     if (!stopped) throw new Error("Expected the turn to be claimed.")
+    setSystemTime(Date.now() + 3 * 60_000)
 
     const refused = await claim(ava, runId).catch((error: unknown) => error)
 

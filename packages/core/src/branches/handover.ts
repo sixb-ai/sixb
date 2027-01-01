@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import type { SessionCredential } from "../auth/sessions"
 import type { SixbAuthConfig } from "../auth/types"
 import type { SixbHostView } from "../runtime/host"
+import type { AuthStorage, UserRecord } from "../storage/auth"
 
 /**
  * How a person signs into a branch production runs: production checks the grant, and asks the
@@ -88,13 +89,13 @@ export class BranchHandover {
   async prepare(
     person: BranchHandoverPerson
   ): Promise<{ readonly code: string; readonly expiresAt: Date }> {
-    await this.ensureMember(person)
+    const userId = await this.ensureMember(person)
 
     const now = Date.now()
     this.sweep(now)
     const code = randomBytes(32).toString("base64url")
     const expiresAt = now + BRANCH_HANDOVER_CODE_TTL_MS
-    this.codes.set(hashCode(code), { userId: person.id, expiresAt })
+    this.codes.set(hashCode(code), { userId, expiresAt })
     return { code, expiresAt: new Date(expiresAt) }
   }
 
@@ -137,43 +138,60 @@ export class BranchHandover {
     return entry.userId
   }
 
-  private async ensureMember(person: BranchHandoverPerson): Promise<void> {
+  /** The branch's member for this person, let in, in the groups production has them in. */
+  private async ensureMember(person: BranchHandoverPerson): Promise<string> {
     const auth = this.host.storage.auth
     if (!auth) throw new Error("[Sixb] A branch signs people in through storage.auth.")
     const projectId = this.host.projectId
 
     // Production let them in as an active member: the copy, taken earlier, may say otherwise.
-    const existing = await auth.users.getById({ projectId, id: person.id })
+    const existing = await this.findMember(auth, person)
+    const userId = existing?.id ?? person.id
     if (!existing) {
       await auth.users.create({
         projectId,
-        id: person.id,
+        id: userId,
         email: person.email,
         ...(person.displayName ? { displayName: person.displayName } : {}),
       })
     } else if (existing.status !== "active") {
-      await auth.users.updateStatus({ projectId, id: person.id, status: "active" })
+      await auth.users.updateStatus({
+        projectId,
+        id: userId,
+        status: "active",
+        joinedAt: new Date(),
+      })
+    }
+    if (existing && !existing.displayName && person.displayName) {
+      await auth.users.updateProfile({ projectId, id: userId, displayName: person.displayName })
     }
 
     // Their groups as production has them now: none the copy kept, none it lacks.
     const wanted = new Set(person.groupIds)
-    const held = await auth.groupMemberships.listForUser({ projectId, userId: person.id })
-    for (const membership of held) {
-      if (wanted.has(membership.groupId)) continue
-      await auth.groupMemberships.remove({
-        projectId,
-        userId: person.id,
-        groupId: membership.groupId,
-      })
+    const held = await auth.groupMemberships.listForUser({ projectId, userId })
+    for (const { groupId } of held) {
+      if (wanted.has(groupId)) continue
+      await auth.groupMemberships.remove({ projectId, userId, groupId })
     }
     for (const groupId of wanted) {
-      await auth.groupMemberships.upsert({
-        projectId,
-        userId: person.id,
-        groupId,
-        source: "manual",
-      })
+      await auth.groupMemberships.upsert({ projectId, userId, groupId, source: "manual" })
     }
+
+    return userId
+  }
+
+  // Code that adds a member runs here too, so the branch may hold them under an id of its own: the
+  // email production vouches for finds them.
+  private async findMember(
+    auth: AuthStorage,
+    person: BranchHandoverPerson
+  ): Promise<UserRecord | null> {
+    const { projectId } = this.host
+
+    return (
+      (await auth.users.getById({ projectId, id: person.id })) ??
+      (await auth.users.getByEmail({ projectId, email: person.email }))
+    )
   }
 
   private sweep(now: number): void {

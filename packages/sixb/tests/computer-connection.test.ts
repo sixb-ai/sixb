@@ -140,6 +140,45 @@ describe("a connected computer", () => {
     }
   })
 
+  // Guard proof: drop onSubscribed from start; a message sent while the computer slept waits for the
+  // session's next renewal, though the connection is back.
+  test("asks what waits for it whenever its feed comes back", async () => {
+    const asked = spyOn(LocalRunner.prototype, "catchUp")
+    const feeds: { close(): void }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (request, serving) =>
+        serving.upgrade(request) ? undefined : new Response(null, { status: 426 }),
+      websocket: {
+        message(socket) {
+          feeds.push(socket)
+          socket.send(JSON.stringify({ type: "subscribed.activity" }))
+        },
+      },
+    })
+    const askedAtLeast = async (times: number) => {
+      for (let turn = 0; turn < 800 && asked.mock.calls.length < times; turn += 1) {
+        await Bun.sleep(5)
+      }
+      expect(asked.mock.calls.length).toBeGreaterThanOrEqual(times)
+    }
+    try {
+      await setFoldersAllowed(THIS_PROJECT, [await folder("a")], true)
+      const { computer, held } = connected(undefined, `http://127.0.0.1:${server.port}`)
+      await computer.start()
+      await holding(held, [join(home, "a")])
+
+      feeds.at(-1)?.close()
+      const before = asked.mock.calls.length
+      await askedAtLeast(before + 1)
+      await computer.stop()
+    } finally {
+      asked.mockRestore()
+      server.stop(true)
+    }
+  })
+
   // Guard proof: open a session for every folder a conversation names, or leave reconcile out of
   // start; the computer reads as online where nobody chose, or nowhere.
   test("holds a session for each allowed folder, and for no other", async () => {

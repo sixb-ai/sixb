@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { type GroupDefinition, requireInProduction } from "@sixb/core"
+import { type GroupDefinition, requireInProduction, type UserAttributes } from "@sixb/core"
 import type {
   AuthDirectoryCheckInput,
   AuthStrategyDirectory,
@@ -34,6 +34,9 @@ const DEFAULT_SCOPE = "openid email profile"
 
 export type OidcGroupRef = string | GroupDefinition
 
+/** Values by user attribute id, as claims carry them. Sixb checks each against its attribute. */
+export type OidcUserAttributes = { readonly [TId in keyof UserAttributes]?: unknown }
+
 export interface OidcOptions {
   readonly id?: string
   readonly issuer: string | URL
@@ -56,6 +59,12 @@ export interface OidcOptions {
    * user granted at least one may sign in without an invitation.
    */
   readonly groups?: (claims: OidcClaims) => readonly GroupDefinition[]
+  /**
+   * Returns the user attributes the provider knows, by attribute id: each one it returns is set on
+   * every sign-in, and nobody edits it in Sixb. `undefined` leaves the attribute alone, and `null`
+   * clears it.
+   */
+  readonly attributes?: (claims: OidcClaims) => OidcUserAttributes
   /**
    * The provider's directory, checked on a schedule so someone who leaves is suspended without
    * waiting for an administrator. See `entraDirectory` in `@sixb/auth-oidc/entra`.
@@ -86,6 +95,7 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
   private readonly authorizationParams: Readonly<Record<string, string>>
   private readonly trustedEmail: (claims: OidcClaims) => string | undefined
   private readonly groups?: (claims: OidcClaims) => readonly GroupDefinition[]
+  private readonly attributes?: (claims: OidcClaims) => OidcUserAttributes
   private readonly sendInvitation?: (message: SendOidcInvitationInput) => Promise<void>
   private readonly from?: string
   private readonly subject: string
@@ -106,6 +116,7 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
     this.authorizationParams = options.authorizationParams ?? {}
     this.trustedEmail = options.trustedEmail ?? verifiedEmail
     this.groups = options.groups
+    this.attributes = options.attributes
     this.sendInvitation = options.sendInvitation
     this.from = options.from
     this.subject = options.subject ?? "You are invited to Sixb"
@@ -325,6 +336,10 @@ class OidcAuthStrategyImpl implements OidcAuthStrategy {
     }
 
     return fields
+  }
+
+  providerUserAttributes(claims: Readonly<Record<string, unknown>>): OidcUserAttributes {
+    return this.attributes?.(toOidcClaims(claims)) ?? {}
   }
 
   async validateInvitationRecipient(

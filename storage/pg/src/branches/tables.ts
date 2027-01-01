@@ -146,6 +146,7 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "agent_messages",
   "agent_turn_vectors",
   "agent_runs",
+  "agent_run_work",
   "agent_approvals",
   "agent_context_checkpoints",
   "agent_computer_sessions",

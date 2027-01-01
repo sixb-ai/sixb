@@ -184,6 +184,11 @@ export class LocalRunner {
     renew()
   }
 
+  /** Renew the session now: its answer lists the turns waiting for this folder. */
+  catchUp(): void {
+    this.session?.renew()
+  }
+
   /**
    * Stop a background command, and everything it started, as the agent's `stop` does. False
    * when it ended already, or is not this `sixb`'s.

@@ -16,6 +16,11 @@ import type {
   UserIdentityRecord,
   UserRecord,
 } from "../types"
+import {
+  applyUserAttributeChanges,
+  changedUserProfile,
+  type UserProfileChanges,
+} from "../user-profile"
 import { InMemoryAuthAccessTokenStore } from "./access-tokens"
 import { InMemoryAuthDeviceAuthorizationStore } from "./device-authorizations"
 import { InMemoryAuthGroupMembershipStore } from "./group-memberships"
@@ -196,6 +201,7 @@ export class InMemoryAuthStorage implements AuthStorage {
       completedAt
     )
     const shouldCreateUser = !existingUser
+    const isFirstSignIn = !existingUser?.joinedAt
     const manualGroupIds = normalizeGroupIds(input.manualGroupIds)
 
     if (existingUser?.status === "suspended") {
@@ -211,7 +217,7 @@ export class InMemoryAuthStorage implements AuthStorage {
       )
     }
 
-    if (shouldCreateUser && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
+    if (isFirstSignIn && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
       consumeMagicLinkRecord(this.state, {
         projectId,
         id: input.magicLinkId,
@@ -253,11 +259,22 @@ export class InMemoryAuthStorage implements AuthStorage {
         email: magicLink.email,
         displayName: input.newUserDisplayName,
         avatarUrl: input.newUserAvatarUrl,
+        attributes: {},
         status: "active",
+        joinedAt: completedAt,
         createdAt: completedAt,
         updatedAt: completedAt,
       }
       this.state.users.set(userKey(projectId, user.id), cloneRecord(user))
+    } else if (isFirstSignIn) {
+      user = this.recordSignIn(
+        user,
+        {
+          displayName: user.displayName ?? input.newUserDisplayName,
+          avatarUrl: user.avatarUrl ?? input.newUserAvatarUrl,
+        },
+        completedAt
+      )
     }
 
     const invitation = this.acceptInvitationAndApplyGroups({
@@ -330,6 +347,7 @@ export class InMemoryAuthStorage implements AuthStorage {
       ? (this.state.users.get(userKey(projectId, identity.userId)) ?? null)
       : getUserByEmail(this.state, projectId, email)
     const shouldCreateUser = !identity && !user
+    const isFirstSignIn = !user?.joinedAt
     const manualGroupIds = normalizeGroupIds(input.manualGroupIds)
 
     if (identity && !user) {
@@ -348,7 +366,7 @@ export class InMemoryAuthStorage implements AuthStorage {
       )
     }
 
-    if (shouldCreateUser && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
+    if (isFirstSignIn && !activeInvitation && !input.allowUserCreationWithoutInvitation) {
       this.consumeOidcAttempt(input, completedAt, projectId)
       throw new AuthStorageError(
         "user_creation_not_allowed",
@@ -379,13 +397,16 @@ export class InMemoryAuthStorage implements AuthStorage {
         email,
         displayName: input.displayName,
         avatarUrl: input.avatarUrl,
+        attributes: applyUserAttributeChanges({}, input.attributes),
         status: "active",
+        joinedAt: completedAt,
         createdAt: completedAt,
         updatedAt: completedAt,
       }
       this.state.users.set(userKey(projectId, user.id), cloneRecord(user))
     } else {
-      user = this.refreshProviderProfile(user, input, completedAt)
+      const { displayName, avatarUrl, attributes } = input
+      user = this.recordSignIn(user, { displayName, avatarUrl, attributes }, completedAt)
     }
 
     const invitation = this.acceptInvitationAndApplyGroups({
@@ -499,20 +520,22 @@ export class InMemoryAuthStorage implements AuthStorage {
     return { user: cloneRecord(user), previousUser }
   }
 
-  // The identity provider owns the name and picture it sends: every sign-in overwrites them, and
-  // one it leaves out keeps the stored value.
-  private refreshProviderProfile(
+  // What a sign-in leaves on a user who already exists: they joined, with the profile it supplies.
+  // The identity provider owns the fields it sends, so every sign-in overwrites them.
+  private recordSignIn(
     user: UserRecord,
-    input: CompleteOidcSignInInput,
-    updatedAt: Date
+    profile: Omit<UserProfileChanges, "signedInAt">,
+    signedInAt: Date
   ): UserRecord {
-    const displayName = input.displayName ?? user.displayName
-    const avatarUrl = input.avatarUrl ?? user.avatarUrl
-    if (displayName === user.displayName && avatarUrl === user.avatarUrl) {
-      return user
-    }
+    const changed = changedUserProfile(user, { ...profile, signedInAt: cloneDate(signedInAt) })
+    if (!changed) return user
 
-    const next: UserRecord = { ...user, displayName, avatarUrl, updatedAt: cloneDate(updatedAt) }
+    const next: UserRecord = {
+      ...user,
+      ...changed,
+      status: "active",
+      updatedAt: cloneDate(signedInAt),
+    }
     this.state.users.set(userKey(user.projectId, user.id), cloneRecord(next))
     return next
   }

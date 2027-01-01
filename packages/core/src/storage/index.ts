@@ -141,6 +141,7 @@ export type {
   AgentRunKind,
   AgentRunRecord,
   AgentRunStatus,
+  AgentRunStepWork,
   AgentRunStore,
   AgentStorage,
   AgentStorageErrorCode,
@@ -223,6 +224,8 @@ export type {
   RewindAgentApprovalsResult,
   SaveAgentMemoryInput,
   SaveAgentMemoryResult,
+  SaveAgentRunStepWork,
+  SaveAgentRunWorkInput,
   SearchAgentTurnVectorsInput,
   SearchAgentTurnVectorsResult,
   SettleAgentApprovalsInput,
@@ -434,6 +437,7 @@ export type {
 } from "./artifacts"
 export type {
   AccessTokenRecord,
+  AddPendingAuthUserInput,
   ApplyDirectoryVerdictInput,
   AuthAccessTokenStore,
   AuthDeviceAuthorizationStore,
@@ -496,6 +500,8 @@ export type {
   UpsertAuthGroupMembershipInput,
   UpsertAuthServiceAccountGroupMembershipInput,
   UpsertAuthUserIdentityInput,
+  UserAttributeChanges,
+  UserAttributeValue,
   UserIdentityRecord,
   UserRecord,
   UserStatus,

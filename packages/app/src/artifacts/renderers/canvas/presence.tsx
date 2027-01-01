@@ -131,6 +131,31 @@ export const PresenceLayer = memo(function PresenceLayer({
   )
 })
 
+/**
+ * What the reader has selected, framed where nothing arranges it: on a canvas they only read, or
+ * with the hand. Where they arrange it, each item's own frame resizes it instead.
+ */
+export function SelectedFrames({ ids }: { readonly ids: ReadonlySet<string> }) {
+  const boxes = useBoxes([...ids])
+  if (boxes.size === 0) return null
+
+  return (
+    <ViewportPortal>
+      {[...boxes].map(([id, box]) => (
+        <div
+          key={id}
+          data-selected-frame={id}
+          className="pointer-events-none absolute rounded-[2px]"
+          style={{
+            ...place(box, 0),
+            boxShadow: `0 0 0 calc(1.5px * ${NAME_SCALE_VALUE}) var(--primary)`,
+          }}
+        />
+      ))}
+    </ViewportPortal>
+  )
+}
+
 /** A box drawn `margin` pixels around an item. */
 function place(box: Box, margin: number) {
   return {

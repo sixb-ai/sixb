@@ -119,7 +119,7 @@ interface LimitSubjectChoice {
 export function limitSubjectChoices(
   options: GetAiLimitSubjectOptionsResponse | undefined,
   type: LimitSubjectType,
-  statusLabels: { readonly active: string; readonly suspended: string }
+  statusLabels: Readonly<Record<"pending" | "active" | "suspended", string>>
 ): readonly LimitSubjectChoice[] {
   if (!options) return []
   if (type === "group") {

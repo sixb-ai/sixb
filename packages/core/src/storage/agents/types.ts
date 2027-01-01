@@ -677,6 +677,27 @@ export interface ConfirmAgentRunExecutionOwnershipInput {
   readonly leaseExpiresAt: Date
 }
 
+/** What one step of a run adds to its conversation: the messages read right before it, and it. */
+export interface AgentRunStepWork {
+  readonly step: number
+  readonly messages: readonly AppendAgentMessageInput[]
+}
+
+export interface SaveAgentRunStepWork extends AgentRunStepWork {
+  /**
+   * Whether the step ended. What was kept of it before its tools ran never replaces anything: a
+   * save that arrives late is older than what is there.
+   */
+  readonly ended: boolean
+}
+
+export interface SaveAgentRunWorkInput {
+  readonly id: string
+  readonly projectId: string
+  readonly executionToken: string
+  readonly steps: readonly SaveAgentRunStepWork[]
+}
+
 export interface RequestAgentRunCancelInput {
   readonly id: string
   readonly projectId: string
@@ -951,6 +972,14 @@ export interface AgentRunStore {
    * Implementations must fence by token and must never move the expiration backwards.
    */
   confirmExecutionOwnership(input: ConfirmAgentRunExecutionOwnershipInput): Promise<AgentRunRecord>
+  /**
+   * Keep steps of a running run, for whoever ends it when its runner no longer can: one that ended
+   * in place of what was kept of it before. Fenced by token. No thread reads them, and `finish`
+   * drops them.
+   */
+  saveWork(input: SaveAgentRunWorkInput): Promise<void>
+  /** The steps a running run kept, in order, whichever execution saved them. */
+  getWork(params: { projectId: string; id: string }): Promise<readonly AgentRunStepWork[]>
   /**
    * Record that a running run was asked to stop, keeping the first time it was. A run in any other
    * state is returned as it is: a queued one is cancelled with `finishQueued`.
@@ -1699,10 +1728,14 @@ export interface AgentInboxStore {
   /**
    * Fenced by `(runId, executionToken)`: claim the non-immediate steers `authorPrincipal` sent, in
    * FIFO order. The thread's running turn holds it, so a claim any other execution left behind (one
-   * this run replaced, or a turn whose release failed) was never written, and is taken over.
+   * this run replaced, or a turn whose release failed) was never written, and is taken over. A read
+   * asked again, with the same step and `afterAnswer`, answers what it claimed the first time.
    */
   takeSteers(input: TakeAgentInboxSteersInput): Promise<readonly AgentInboxItemRecord[]>
-  /** Consume persisted claims of `(runId, executionToken)` and release any unwritten ones. */
+  /**
+   * Fenced by `(runId, executionToken)`: consume the run's persisted claims, those of an execution
+   * it replaced included, and release any unwritten ones.
+   */
   consumeClaimed(input: ConsumeClaimedAgentInboxInput): Promise<readonly AgentInboxItemRecord[]>
   /** Release remaining claims held by `runId` after an interrupted, failed, or cancelled turn. */
   releaseClaimed(input: { projectId: string; runId: string }): Promise<number>

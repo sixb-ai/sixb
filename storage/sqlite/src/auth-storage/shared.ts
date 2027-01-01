@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite"
+import type { UserProfileFields } from "@sixb/core/internal/storage"
 import type {
   CompleteAuthSessionInput,
   CreateAuthSessionInput,
@@ -7,6 +8,7 @@ import type {
   MagicLinkRecord,
   OidcAuthorizationAttemptRecord,
   UpsertAuthGroupMembershipInput,
+  UserRecord,
 } from "@sixb/core/storage"
 import { AuthStorageError } from "@sixb/core/storage"
 import { isUniqueConstraintError } from "../storage-errors"
@@ -25,6 +27,7 @@ import {
   rowToMagicLinkRecord,
   rowToOidcAuthorizationAttemptRecord,
   rowToSessionRecord,
+  rowToUserRecord,
 } from "./rows"
 
 export type SqliteValue = string | number | null
@@ -95,6 +98,42 @@ export function getUserRowByEmail(
     .get(params.projectId, normalizeEmail(params.email)) as SqliteAuthUserRow | null
 }
 
+/** Writes every field a profile update or a sign-in may change, in the caller's transaction. */
+export function writeUserProfile(
+  db: Database,
+  user: UserRecord,
+  profile: UserProfileFields,
+  updatedAt: Date
+): UserRecord {
+  const row = db
+    .query(
+      `
+      UPDATE auth_users
+      SET email = ?,
+          display_name = ?,
+          avatar_url = ?,
+          attributes = ?,
+          joined_at = ?,
+          updated_at = ?
+      WHERE project_id = ?
+        AND id = ?
+      RETURNING *
+    `
+    )
+    .get(
+      profile.email,
+      profile.displayName ?? null,
+      profile.avatarUrl ?? null,
+      JSON.stringify(profile.attributes),
+      profile.joinedAt ? toIso(profile.joinedAt) : null,
+      toIso(updatedAt),
+      user.projectId,
+      user.id
+    ) as SqliteAuthUserRow
+
+  return rowToUserRecord(row)
+}
+
 export function getIdentityRowBySubject(
   db: Database,
   params: {
@@ -147,23 +186,30 @@ export function requireSessionById(
   return session
 }
 
-export function getInvitationGroupIds(
+/** The invitations of these rows, in their order. Their groups are read in one query. */
+export function invitationRowsToRecords(
   db: Database,
-  params: { readonly projectId: string; readonly invitationId: string }
-): readonly string[] {
-  const rows = db
+  projectId: string,
+  rows: readonly SqliteAuthInvitationRow[]
+): readonly InvitationRecord[] {
+  const groups = db
     .query(
       `
-      SELECT group_id
+      SELECT invitation_id, group_id
       FROM auth_invitation_groups
       WHERE project_id = ?
-        AND invitation_id = ?
-      ORDER BY position ASC, group_id ASC
+        AND invitation_id IN (SELECT value FROM json_each(?))
+      ORDER BY invitation_id ASC, position ASC, group_id ASC
     `
     )
-    .all(params.projectId, params.invitationId) as Array<{ readonly group_id: string }>
+    .all(projectId, JSON.stringify(rows.map((row) => row.id))) as {
+    readonly invitation_id: string
+    readonly group_id: string
+  }[]
+  const groupIds = new Map<string, string[]>(rows.map((row) => [row.id, []]))
+  for (const group of groups) groupIds.get(group.invitation_id)?.push(group.group_id)
 
-  return rows.map((row) => row.group_id)
+  return rows.map((row) => rowToInvitationRecord(row, groupIds.get(row.id) ?? []))
 }
 
 export function getInvitationById(
@@ -665,11 +711,6 @@ export function mapUniqueConstraintError(
 }
 
 function invitationRowToRecord(db: Database, row: SqliteAuthInvitationRow): InvitationRecord {
-  return rowToInvitationRecord(
-    row,
-    getInvitationGroupIds(db, {
-      projectId: row.project_id,
-      invitationId: row.id,
-    })
-  )
+  const [invitation] = invitationRowsToRecords(db, row.project_id, [row])
+  return invitation
 }

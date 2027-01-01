@@ -26,6 +26,7 @@ import {
   createModelCatalog,
   type EmbeddingModel,
   type LanguageModel,
+  type LanguageModelRequest,
   type ModelMessage,
   ModelProviderError,
   type WebSearchModel,
@@ -114,6 +115,17 @@ const droppingModel = new MockLanguageModel({
   },
 })
 
+/** A model that keeps each request as it reached it. */
+const receivedRequests: LanguageModelRequest[] = []
+const receivingModel = new MockLanguageModel({
+  providerId: "test",
+  modelId: "receiving-model",
+  stream: async (request) => {
+    receivedRequests.push(request)
+    return streamFromArray([{ type: "finish", finishReason: "stop", usage: {} }])
+  },
+})
+
 /** One call of `model` with one user message, read to its end as a runner reads it. */
 async function streamAll(
   model: LanguageModel,
@@ -184,7 +196,7 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
     id: PROJECT_ID,
     ontology: [],
     models: {
-      language: [answeringModel, countingModel, droppingModel],
+      language: [answeringModel, countingModel, droppingModel, receivingModel],
       webSearch: [searchingModel],
     },
     tools: [chartTool, readTool, otherTool],
@@ -197,14 +209,22 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
 }
 
 /** A queued turn, with the host a session works against. */
-export async function seedAgentRun(id = "run-1", storage = new InMemoryStorage()) {
+export async function seedAgentRun(
+  id = "run-1",
+  storage = new InMemoryStorage(),
+  requestedBy?: UserPrincipal
+) {
   const broker = new InMemoryBroker()
   await storage.agents.threads.create({
     id: `thread-${id}`,
     projectId: PROJECT_ID,
     ownerPrincipal: { type: "system", id: "system" },
   })
-  const executionId = await createTestAgentExecution(storage, { projectId: PROJECT_ID, runId: id })
+  const executionId = await createTestAgentExecution(storage, {
+    projectId: PROJECT_ID,
+    runId: id,
+    ...(requestedBy ? { requestedBy } : {}),
+  })
   const run = await storage.agents.runs.create({
     id,
     projectId: PROJECT_ID,
@@ -537,6 +557,44 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       session.close()
     })
 
+    // Guard proof: drop the execution token from the store's saveWork; the runner that lost the run
+    // writes over what the one holding it saved.
+    test("keeps its work as it goes, until another runner holds the run", async () => {
+      const { host, storage, run } = await seedAgentRun()
+      const session = await claim(host, { run, leaseExpiresAt: LAPSED })
+      if (!session) throw new Error("Expected the run to be claimed.")
+      const step = (index: number) => ({
+        step: index,
+        ended: true,
+        messages: [
+          {
+            id: `message-step-${index}`,
+            projectId: PROJECT_ID,
+            threadId: run.threadId,
+            runId: run.id,
+            role: "assistant" as const,
+            parts: [{ type: "text" as const, text: `Step ${index}.` }],
+          },
+        ],
+      })
+      const kept = async () =>
+        (await storage.agents.runs.getWork({ projectId: PROJECT_ID, id: run.id })).flatMap(
+          ({ messages }) => messages.map((message) => message.id)
+        )
+
+      await session.saveWork([step(0)])
+      await session.saveWork([step(1)])
+      expect(await kept()).toEqual(["message-step-0", "message-step-1"])
+
+      const next = await claim(host, { run: session.run, leaseExpiresAt: LEASE })
+      expect(await session.saveWork([step(2)]).catch((error) => error)).toBeInstanceOf(
+        AgentExecutionLostError
+      )
+      expect(await kept()).toEqual(["message-step-0", "message-step-1"])
+      session.close()
+      next?.close()
+    })
+
     // Guard proof: return the recorded model from AgentRunSession.models without
     // measuringAgentContextTokenRates; the next run on the model starts from the default again.
     test("records what each call measured of its model, for the next run's plan", async () => {
@@ -579,6 +637,28 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       if (!nextSession) throw new Error("Expected the next run to be claimed.")
       expect((await nextSession.plan()).tokenRates).toEqual([{ bytes: 36_000, tokens: 15_000 }])
       nextSession.close()
+    })
+
+    // Guard proof: pass `call.messages` as they are in streamModelCall; over HTTP each file then
+    // reaches the model as a string, which its binding takes for a link.
+    test("hands the model a call's files as URLs, inline or linked", async () => {
+      const { host, run } = await seedAgentRun()
+      const session = await claim(host, { run, leaseExpiresAt: LEASE })
+      if (!session) throw new Error("Expected the run to be claimed.")
+      const model = await session.models.language({ provider: "test", modelId: "receiving-model" })
+      const content = [
+        { type: "text", text: "What do these show?" },
+        { type: "file", mediaType: "image/png", data: new URL("data:image/png;base64,AAAA") },
+        { type: "file", mediaType: "application/pdf", data: new URL("https://example.com/a.pdf") },
+      ] as const
+
+      receivedRequests.length = 0
+      await streamAll(model, content)
+
+      expect(receivedRequests.map((request) => request.messages)).toEqual([
+        [{ role: "user", content }],
+      ])
+      session.close()
     })
 
     // Guard proof: drop `conversationSearch` from the session's plan; the Agent is never told its
@@ -996,6 +1076,47 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       // Ended already: returned as it is.
       expect((await otherTurn.children.cancel(queued.id)).status).toBe("cancelled")
       otherTurn.close()
+    })
+
+    // Removal proof: rethrow invalid_state from endQueuedRun; failing a child that started meanwhile
+    // throws. Drop the parent check in agentRunChildren.fail; a turn fails itself.
+    test("fails a queued child nothing could start, and leaves one that started alone", async () => {
+      const { host, storage, run } = await seedAgentRun()
+      const turn = await claim(host, { run, leaseExpiresAt: LEASE })
+      if (!turn) throw new Error("Expected the run to be claimed.")
+      const error = {
+        code: "agent.execution_failed",
+        message: "The subagent could not start.",
+        retryable: false,
+        at: "2026-12-31T09:00:00.000Z",
+      } as const
+
+      expect(
+        await turn.children.fail(run.id, error).catch((error: Error) => error.message)
+      ).toMatch(/stops only its own children/)
+      const spawned = await spawnChild(storage, turn)
+      expect(await turn.children.fail(spawned.id, error)).toMatchObject({
+        id: spawned.id,
+        status: "failed",
+        error: { message: "The subagent could not start." },
+      })
+      expect(await turn.children.activeCount()).toBe(0)
+      turn.close()
+
+      const started = await seedAgentRun()
+      const other = await claim(started.host, { run: started.run, leaseExpiresAt: LEASE })
+      if (!other) throw new Error("Expected the run to be claimed.")
+      const queued = await spawnChild(started.storage, other)
+      const child = await claim(started.host, {
+        run: queued,
+        leaseExpiresAt: LEASE,
+        cancelWith: [started.run.id],
+      })
+      if (!child) throw new Error("Expected the child to be claimed.")
+      expect((await other.children.fail(queued.id, error)).status).toBe("running")
+      await child.assertOwned()
+      other.close()
+      child.close()
     })
   })
 
@@ -1599,7 +1720,7 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
     })
 
     // Removal proof: drop publishInboxRead from the in-process takeSteers, and the read never
-    // reaches the stream; drop the flush from the HTTP session's takeSteers, and over HTTP it lands
+    // reaches the stream; send takeSteers without `live.take()` over HTTP, and there it lands
     // before the chunk the runner streamed first.
     test("tells the stream what a step read, after what streamed before it, from what was stored", async () => {
       const { thread, say, turn, open, storage, published } = await seedConversation(claim)

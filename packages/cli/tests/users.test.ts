@@ -46,23 +46,23 @@ async function run(args: readonly string[]) {
 }
 
 describe("sixb users", () => {
-  test("lists active members by default, with the CLI's page size", async () => {
+  test("lists members by default, with the CLI's page size", async () => {
     const { requests, output } = await run(["list"])
 
-    expect(requests).toEqual(["/api/users?status=active&limit=20"])
+    expect(requests).toEqual(["/api/users?limit=20"])
     expect(JSON.parse(output)).toEqual({ users: [], hasMore: false, total: 0 })
   })
 
   test("searches by name or email with the list options", async () => {
     const { requests } = await run(["search", "Ava M", "--status", "all", "--limit", "5"])
 
-    expect(requests).toEqual(["/api/users?status=all&limit=5&search=Ava+M"])
+    expect(requests).toEqual(["/api/users?limit=5&status=all&search=Ava+M"])
   })
 
   test("keeps the members of one group", async () => {
     const { requests } = await run(["list", "--group", "support"])
 
-    expect(requests).toEqual(["/api/users?status=active&limit=20&group=support"])
+    expect(requests).toEqual(["/api/users?limit=20&group=support"])
   })
 
   test("lists the project's groups", async () => {

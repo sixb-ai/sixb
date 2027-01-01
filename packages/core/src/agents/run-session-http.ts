@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { FileRef } from "../blob-storage/types"
 import type { LanguageModel, LanguageModelStreamEvent } from "../models"
 import type {
@@ -6,8 +7,18 @@ import type {
   ConversationAgentRunRecord,
   SubagentRunRecord,
 } from "../storage/agents"
+import { AgentToolPublicError } from "./errors"
 import { AgentExecutionLostError } from "./run-fence"
 import type { AgentRunSession } from "./run-session"
+import {
+  requestBytes,
+  requestResult,
+  requestStream,
+  type SendRequest,
+  ServerConnectionLostError,
+  type ServerRequest,
+} from "./run-session-request"
+import type { ClaimedAgentRun } from "./run-session-serve"
 import {
   AGENT_RUN_STOPPED_HEADER,
   agentRunSessionPath,
@@ -22,9 +33,22 @@ import type { StreamSink } from "./run-stream"
 // each one request with the runner token its claim returned (see serveAgentRunSession). The runner
 // holds no storage, broker or project: a cancel reaches it at its lease renewals, which it makes
 // itself. Its sandbox gets the run token instead, which never reaches this session.
+//
+// A request whose connection is lost is made again (run-session-request.ts), so every operation is
+// safe to repeat on the server, but for the few that act: those are made again only when nothing
+// of them arrived.
 
 /** How live records go up: gathered for this long, then sent together. */
 const EVENT_BATCH_MS = 100
+
+/** Heartbeats a connection may miss before it counts as lost. */
+const MISSED_HEARTBEATS = 3
+
+/** How long a claim, whose server has not said how often it beats, waits for its answer. */
+const CLAIM_SILENCE_MS = 30_000
+
+/** How long a lease renewal waits: the next one tries again, on a connection of its own. */
+const RENEWAL_SILENCE_MS = 10_000
 
 export interface HttpAgentRunSessionInput<TRun extends AgentRunRecord> {
   /** The API's origin, such as `https://api.example.com`. */
@@ -33,8 +57,10 @@ export interface HttpAgentRunSessionInput<TRun extends AgentRunRecord> {
   readonly runnerToken: string
   /** The run as its claim left it. */
   readonly run: TRun
+  /** How often the server says a connection is alive, as its claim answered; never when absent. */
+  readonly heartbeatMs?: number
   /** Sends a request; defaults to `fetch`. */
-  readonly fetch?: (request: Request) => Promise<Response>
+  readonly fetch?: SendRequest
 }
 
 export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
@@ -45,54 +71,71 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
   if (!executionToken) {
     throw new Error(`[Sixb] Agent run '${run.id}' has no execution token, so it was never claimed.`)
   }
-  const send = input.fetch ?? ((request: Request) => fetch(request))
   const cancelled = new AbortController()
   // A cancel recorded before the claim: the run stops before it starts.
   if (run.cancelRequestedAt) cancelled.abort()
 
-  const request = async (
-    operation: string,
-    init: RequestInit & { readonly query?: string } = {}
-  ) => {
-    const url = new URL(
-      `${agentRunSessionPath(run.id, operation)}${init.query ?? ""}`,
-      input.apiUrl
-    )
-    const response = await send(
-      new Request(url, {
-        ...init,
-        headers: { authorization: `Bearer ${input.runnerToken}`, ...(init.headers ?? {}) },
-      })
-    )
-
+  const send: SendRequest = async (request) => {
+    const response = await (input.fetch ?? fetch)(request)
     // The run was stopped: this runner hears it now rather than at its next renewal.
     if (response.headers.has(AGENT_RUN_STOPPED_HEADER)) cancelled.abort()
     return response
   }
-  const call = async <T>(
-    operation: string,
+  const silenceMs =
+    input.heartbeatMs === undefined ? undefined : input.heartbeatMs * MISSED_HEARTBEATS
+  const operation = (
+    name: string,
+    request: Partial<ServerRequest> & { readonly query?: URLSearchParams } = {}
+  ): ServerRequest => {
+    const { query, ...rest } = request
+    const url = new URL(agentRunSessionPath(run.id, name), input.apiUrl)
+    if (query) url.search = query.toString()
+    return {
+      url,
+      method: "POST",
+      ...(silenceMs === undefined ? {} : { silenceMs }),
+      ...rest,
+      headers: {
+        authorization: `Bearer ${input.runnerToken}`,
+        ...(typeof rest.body === "string" ? { "content-type": "application/json" } : {}),
+      },
+    }
+  }
+  const call = <T>(
+    name: string,
     args: readonly unknown[] = [],
+    options: Pick<ServerRequest, "signal" | "repeat" | "silenceMs"> & {
+      /** Live records that go before it. */
+      readonly events?: readonly LiveRecord[]
+    } = {}
+  ): Promise<T> => {
+    const { events, ...request } = options
+    const body = encodeWireValue({ args, ...(events?.length ? { events } : {}) })
+    return requestResult<T>(send, operation(name, { body, ...request }))
+  }
+
+  /** What must not run twice: a lost answer is told, for whoever called to see what it did. */
+  const callOnce = async <T>(
+    name: string,
+    args: readonly unknown[],
+    what: string,
     signal?: AbortSignal
-  ): Promise<T> =>
-    result<T>(
-      await request(operation, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: encodeWireValue({ args }),
-        ...(signal === undefined ? {} : { signal }),
-      })
-    )
+  ): Promise<T> => {
+    try {
+      return await call<T>(name, args, { repeat: "unopened", ...(signal ? { signal } : {}) })
+    } catch (error) {
+      if (!(error instanceof ServerConnectionLostError)) throw error
+      throw new AgentToolPublicError(
+        `[Sixb] The connection was lost before ${what} answered: it may have gone through. Check before doing it again.`,
+        { cause: error }
+      )
+    }
+  }
 
   const models = new Map<string, Promise<Omit<LanguageModel, "stream">>>()
-  const sink = batchedEvents(async (batch) => {
+  const live = batchedEvents(async (events) => {
     try {
-      await result(
-        await request("events", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: encodeWireValue({ events: batch }),
-        })
-      )
+      await call("events", [], { events })
     } catch (error) {
       // A stopped run's live records are refused: its end is the record.
       if (cancelled.signal.aborted) return
@@ -114,22 +157,31 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
           models.set(key, described)
         }
 
-        return httpModel(await described, ref, request, options?.measures !== false)
+        return {
+          ...(await described),
+          async stream({ signal, ...modelCall }) {
+            const body = encodeWireValue({
+              ref,
+              call: modelCall,
+              // A tool's own call: the server keeps no measure of the tokenizer from it.
+              ...(options?.measures === false ? { measures: false } : {}),
+            })
+            const stream = await requestStream(send, operation("models.stream", { body, signal }))
+            return { events: modelEvents(stream) }
+          },
+        }
       },
       // The server searches, with the project's key, and records the call against the run.
-      webSearch: (request, signal) => call("models.webSearch", [request], signal),
+      webSearch: (request, signal) => call("models.webSearch", [request], { signal }),
     },
-    events: sink.sink,
+    events: live.sink,
     heldCalls: {
       holdsRun: () => call("heldCalls.holdsRun"),
       pausesAfterStep: () => call("heldCalls.pausesAfterStep"),
     },
     inbox: {
       // What streamed before the step reaches the server first: the read lands after it.
-      takeSteers: async (input) => {
-        await sink.flush()
-        return call("inbox.takeSteers", [input])
-      },
+      takeSteers: (step) => live.before((events) => call("inbox.takeSteers", [step], { events })),
     },
     children: {
       get: (runId) => call("children.get", [runId]),
@@ -143,10 +195,15 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
       spawn: (draft) => call("children.spawn", [draft]),
       clearAttempt: (attempt) => call("children.clearAttempt", [attempt]),
       cancel: (runId) => call("children.cancel", [runId]),
+      fail: (runId, error) => call("children.fail", [runId, error]),
     },
     async renewLease(leaseExpiresAt) {
       try {
-        const renewed = await call<{ readonly cancelled: boolean }>("renewLease", [leaseExpiresAt])
+        const renewed = await call<{ readonly cancelled: boolean }>(
+          "renewLease",
+          [leaseExpiresAt],
+          { repeat: "never", silenceMs: RENEWAL_SILENCE_MS }
+        )
         if (renewed.cancelled) cancelled.abort()
       } catch (error) {
         // Ended or taken over: this runner stops now, as an in-process one does.
@@ -154,11 +211,13 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
         throw error
       }
     },
+    saveWork: (steps) => call("saveWork", [steps]),
     async finish(outcome, messages) {
       // What it streamed goes first; the server announces the end it records.
-      await sink.flush()
-      const finished = await call<AgentRunRecord>("finish", [outcome, messages])
-      sink.end()
+      const finished = await live.before((events) =>
+        call<AgentRunRecord>("finish", [outcome, messages], { events })
+      )
+      live.end()
       return finished
     },
     assertOwned: () => call("assertOwned"),
@@ -177,7 +236,8 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
       message: (messageId) => call("threads.message", [messageId]),
       messages: (query) => call("threads.messages", [query]),
     },
-    callTool: (toolCall, { signal, ...options }) => call("callTool", [toolCall, options], signal),
+    callTool: (toolCall, { signal, ...options }) =>
+      callOnce("callTool", [toolCall, options], `'${toolCall.toolName}'`, signal),
     files: {
       async put(file) {
         const body = new Uint8Array(await new Response(file.body as BodyInit).arrayBuffer())
@@ -186,22 +246,19 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
         if (file.mediaType !== undefined) query.set("mediaType", file.mediaType)
         if (file.logicalPath !== undefined) query.set("logicalPath", file.logicalPath)
         if (file.expectedSizeBytes !== undefined) query.set("size", String(file.expectedSizeBytes))
-        return result<FileRef>(
-          await request("files.put", {
-            method: "POST",
+        return requestResult<FileRef>(
+          send,
+          operation("files.put", {
             body,
-            query: `?${query}`,
+            query,
             ...(file.signal === undefined ? {} : { signal: file.signal }),
           })
         )
       },
       async open(blobId) {
-        const response = await request("files.open", {
-          method: "GET",
-          query: `?${new URLSearchParams({ blobId })}`,
-        })
-        if (!response.ok || !response.body) await result(response)
-        return response.body as ReadableStream<Uint8Array>
+        const query = new URLSearchParams({ blobId })
+        const bytes = await requestBytes(send, operation("files.open", { method: "GET", query }))
+        return new Blob([bytes]).stream()
       },
       stat: (blobId) => call("files.stat", [blobId]),
     },
@@ -211,16 +268,10 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
       )
     },
     async close() {
-      await sink.flush()
+      await live.flush()
     },
   }
   return session as AgentRunSession<TRun>
-}
-
-/** What a claim answers: the claimed run, and the runner token its session's requests carry. */
-interface ClaimedRun<TRun extends AgentRunRecord> {
-  readonly run: TRun
-  readonly runnerToken: string
 }
 
 /**
@@ -239,20 +290,22 @@ export async function claimAgentRunOverHttp(input: {
    * runs.
    */
   readonly computer?: AgentThreadComputer
-  readonly fetch?: (request: Request) => Promise<Response>
+  readonly fetch?: SendRequest
 }): Promise<AgentRunSession<ConversationAgentRunRecord> | null> {
-  const send = input.fetch ?? ((request: Request) => fetch(request))
-  const response = await send(
-    new Request(new URL(`/api/agent-runs/${encodeURIComponent(input.runId)}/claim`, input.apiUrl), {
+  const claimed = await requestResult<ClaimedAgentRun<ConversationAgentRunRecord> | null>(
+    input.fetch ?? fetch,
+    {
+      url: new URL(`/api/agent-runs/${encodeURIComponent(input.runId)}/claim`, input.apiUrl),
       method: "POST",
       headers: { authorization: input.authorization, "content-type": "application/json" },
       body: encodeWireValue({
+        claimId: randomUUID(),
         leaseExpiresAt: input.leaseExpiresAt,
         ...(input.computer === undefined ? {} : { computer: input.computer }),
       }),
-    })
+      silenceMs: CLAIM_SILENCE_MS,
+    }
   )
-  const claimed = await result<ClaimedRun<ConversationAgentRunRecord> | null>(response)
   return claimed && createHttpAgentRunSession({ ...input, ...claimed })
 }
 
@@ -262,20 +315,29 @@ export async function claimAgentRunOverHttp(input: {
  */
 export async function claimAgentRunChildOverHttp(
   turn: HttpAgentRunSessionInput<ConversationAgentRunRecord>,
-  input: { readonly childRunId: string; readonly leaseExpiresAt: string }
+  input: {
+    readonly childRunId: string
+    readonly leaseExpiresAt: string
+    /** Names the claim, the same each time it is made again: an answer lost is then heard. */
+    readonly claimId: string
+    /** Stops asking: the turn ended meanwhile. */
+    readonly signal?: AbortSignal
+  }
 ): Promise<AgentRunSession<SubagentRunRecord> | null> {
-  const send = turn.fetch ?? ((request: Request) => fetch(request))
-  const response = await send(
-    new Request(new URL(agentRunSessionPath(turn.run.id, "children.claim"), turn.apiUrl), {
+  const claimed = await requestResult<ClaimedAgentRun<SubagentRunRecord> | null>(
+    turn.fetch ?? fetch,
+    {
+      url: new URL(agentRunSessionPath(turn.run.id, "children.claim"), turn.apiUrl),
       method: "POST",
       headers: {
         authorization: `Bearer ${turn.runnerToken}`,
         "content-type": "application/json",
       },
-      body: encodeWireValue({ args: [input.childRunId, input.leaseExpiresAt] }),
-    })
+      body: encodeWireValue({ args: [input.childRunId, input.leaseExpiresAt, input.claimId] }),
+      silenceMs: CLAIM_SILENCE_MS,
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    }
   )
-  const claimed = await result<ClaimedRun<SubagentRunRecord> | null>(response)
   return (
     claimed &&
     createHttpAgentRunSession({
@@ -284,42 +346,6 @@ export async function claimAgentRunChildOverHttp(
       ...(turn.fetch === undefined ? {} : { fetch: turn.fetch }),
     })
   )
-}
-
-/** Read an operation's answer: its result, or the error it crossed as. */
-async function result<T>(response: Response): Promise<T> {
-  const text = await response.text()
-  let body: { readonly result?: unknown; readonly error?: WireError }
-  try {
-    body = decodeWireValue(text) as typeof body
-  } catch {
-    throw new Error(`[Sixb] The run session answered ${response.status} without a session body.`)
-  }
-  if (body.error) throw decodeWireError(body.error)
-  return body.result as T
-}
-
-/** A model the server serves: its description here, each call admitted and recorded there. */
-function httpModel(
-  described: Omit<LanguageModel, "stream">,
-  ref: Parameters<AgentRunSession["models"]["language"]>[0],
-  request: (operation: string, init: RequestInit) => Promise<Response>,
-  /** False for a tool's own call: the server then keeps no measure of the tokenizer from it. */
-  measures: boolean
-): LanguageModel {
-  return {
-    ...described,
-    async stream({ signal, ...call }) {
-      const response = await request("models.stream", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: encodeWireValue({ ref, call, ...(measures ? {} : { measures: false }) }),
-        signal,
-      })
-      if (!response.ok || !response.body) await result(response)
-      return { events: modelEvents(response.body as ReadableStream<Uint8Array>) }
-    },
-  }
 }
 
 /** The provider's events, as the server streams them: one JSON line each. */
@@ -355,25 +381,45 @@ async function* modelEvents(
   }
 }
 
+/** A live record as it crosses: the sink's method, and its input. */
+interface LiveRecord {
+  readonly method: string
+  readonly input: unknown
+}
+
 /**
  * A sink that sends its records in batches: each method returns once its record is queued, as
- * live records are best effort. A run's end is sent at once, with what came before it.
+ * live records are best effort. `before` makes a request that carries those still queued, for what
+ * it does to come after them. One goes up at a time, so none overtakes another.
  */
-function batchedEvents(
-  deliver: (batch: readonly { readonly method: string; readonly input: unknown }[]) => Promise<void>
-): { readonly sink: StreamSink; flush(): Promise<void>; end(): void } {
-  let queued: { readonly method: string; readonly input: unknown }[] = []
+function batchedEvents(deliver: (batch: readonly LiveRecord[]) => Promise<void>): {
+  readonly sink: StreamSink
+  flush(): Promise<void>
+  before<T>(request: (batch: readonly LiveRecord[]) => Promise<T>): Promise<T>
+  end(): void
+} {
+  let queued: LiveRecord[] = []
   // Once the run ended, its token reaches nothing: the server announced the end.
   let ended = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let sending = Promise.resolve()
-  const flush = () => {
+  let sending: Promise<unknown> = Promise.resolve()
+  const unqueue = () => {
     clearTimeout(timer)
     timer = undefined
     const batch = queued
     queued = []
-    if (batch.length > 0) sending = sending.then(() => deliver(batch))
-    return sending
+    return batch
+  }
+  const before = <T>(request: (batch: readonly LiveRecord[]) => Promise<T>): Promise<T> => {
+    const batch = unqueue()
+    const answered = sending.then(() => request(batch))
+    // Its caller hears it fail; what comes after still goes.
+    sending = answered.catch(() => {})
+    return answered
+  }
+  const flush = async () => {
+    if (queued.length > 0) await before(deliver)
+    else await sending
   }
   const enqueue = (method: string) => async (record: unknown) => {
     if (ended) return
@@ -396,10 +442,10 @@ function batchedEvents(
       },
     },
     flush,
+    before,
     end() {
       ended = true
-      clearTimeout(timer)
-      queued = []
+      unqueue()
     },
   }
 }

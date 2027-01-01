@@ -1,20 +1,33 @@
+import { randomUUID } from "node:crypto"
 import { captureSixbFailure, createSixbError, withFailureMessage } from "../errors/internal"
 import type { LanguageModelRequest } from "../models/language-model"
+import type { ModelMessage } from "../models/messages"
 import {
   AGENT_RUN_FAILURE_CODES,
   type AgentRunRecord,
   type AgentThreadPlace,
+  type AppendAgentMessageInput,
+  type SaveAgentRunStepWork,
 } from "../storage/agents"
+import { RUN_LEASE_MS } from "../storage/run-claim"
+import { agentRunClaimExecutionToken, createAgentRunExecutionToken } from "./ids"
 import { AGENT_INLINE_IMAGE_LIMITS } from "./inline-images"
 import type { AgentMessagePart } from "./message"
-import { AgentExecutionLostError, AgentRunRefusedError } from "./run-fence"
+import {
+  AgentExecutionLostError,
+  AgentRunRefusedError,
+  isTerminalOrExecutionGone,
+} from "./run-fence"
 import { agentRunLeaseLapsed, endInterruptedAgentRun } from "./run-liveness"
 import {
   type AgentRunSession,
   type AgentRunSessionHost,
   claimAgentRun,
+  finishAndAnnounce,
+  finishWithSavedWork,
   openAgentRunSession,
 } from "./run-session"
+import { JSON_LINES, SESSION_HEARTBEAT_MS, withHeartbeats } from "./run-session-heartbeat"
 import {
   AGENT_RUN_STOPPED_HEADER,
   decodeWireValue,
@@ -45,6 +58,16 @@ import { isAgentToolOutputFile } from "./tool-files"
 export const AGENT_RUN_SESSION_BODY_MAX_BYTES =
   AGENT_INLINE_IMAGE_LIMITS.maxBytes + 24 * 1024 * 1024
 
+/** A session request, its body read. */
+interface SessionRequest {
+  readonly operation: string
+  readonly method: string
+  readonly url: URL
+  readonly body: Uint8Array<ArrayBuffer>
+  /** Aborts once the runner leaves. */
+  readonly signal: AbortSignal
+}
+
 type Operation = (
   session: AgentRunSession,
   args: readonly unknown[],
@@ -62,14 +85,23 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   context: (session) => session.context(),
   checkpoint: (session, [input]) =>
     session.checkpoint(input as Parameters<AgentRunSession["checkpoint"]>[0]),
+  saveWork: (session, [steps]) =>
+    session.saveWork(
+      (steps as readonly SaveAgentRunStepWork[]).map(({ step, messages, ended }) => ({
+        step,
+        ended,
+        messages: ownMessages(session.run, messages),
+      }))
+    ),
+  // Its runner token reaches nothing once the run ended: the server announces the end.
   finish: (session, [outcome, messages]) =>
-    finish(
+    finishAndAnnounce(
       session,
       outcome as Parameters<AgentRunSession["finish"]>[0],
-      ownMessages(session.run, messages as Parameters<AgentRunSession["finish"]>[1])
+      ownMessages(session.run, (messages ?? []) as readonly AppendAgentMessageInput[])
     ),
   assertOwned: (session) => session.assertOwned(),
-  renewLease: (session, [leaseExpiresAt]) => renew(session, capLease(leaseExpiresAt as string)),
+  renewLease: (session, [leaseExpiresAt]) => renew(session, grantedLease(leaseExpiresAt as string)),
   "heldCalls.holdsRun": (session) => session.heldCalls.holdsRun(),
   "heldCalls.pausesAfterStep": (session) => session.heldCalls.pausesAfterStep(),
   "inbox.takeSteers": (session, [input]) =>
@@ -93,9 +125,13 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
       input as Parameters<AgentRunSession["children"]["clearAttempt"]>[0]
     ),
   "children.cancel": (session, [runId]) => session.children.cancel(runId as string),
+  "children.fail": (session, args) =>
+    session.children.fail(...(args as Parameters<AgentRunSession["children"]["fail"]>)),
   "threads.message": (session, [messageId]) => session.threads.message(messageId as string),
   "threads.messages": (session, [input]) =>
     session.threads.messages(input as Parameters<AgentRunSession["threads"]["messages"]>[0]),
+  // It only carries live records, as any operation may.
+  events: () => null,
   callTool: (session, [call, options], signal) =>
     session.callTool(call as Parameters<AgentRunSession["callTool"]>[0], {
       ...((options ?? {}) as { maxFileBytes?: number; contextDirectory?: string }),
@@ -135,22 +171,21 @@ export async function serveAgentRunSession(
   const admitted = await admitRunner(host, request, target.runId)
   if (admitted instanceof Response) return admitted
   options.admitted?.()
-  if (!(await stopRecorded(host, admitted))) {
-    return serveOperation(host, admitted, target.operation, request)
-  }
+  const { operation } = target
+  const stopping = await stopRecorded(host, admitted)
 
   // Once a Stop is recorded, its runner only ends the run, keeping what it wrote: nothing more
   // runs, writes or bills. Its lease is not renewed either, so the sweep ends a runner that ignores
   // the Stop. Every answer says so, for the runner to stop at once.
   let response: Response
-  if (target.operation === "renewLease") {
+  if (stopping && operation === "renewLease") {
     response = json({ result: { cancelled: true } })
-  } else if (STOPPING_OPERATIONS.has(target.operation)) {
-    response = await serveOperation(host, admitted, target.operation, request)
-  } else {
+  } else if (stopping && !STOPPING_OPERATIONS.has(operation)) {
     response = stopped(admitted)
+  } else {
+    response = await serveOperation(host, admitted, operation, request)
   }
-  response.headers.set(AGENT_RUN_STOPPED_HEADER, "true")
+  if (stopping) response.headers.set(AGENT_RUN_STOPPED_HEADER, "true")
   return response
 }
 
@@ -166,13 +201,43 @@ const STOPPING_OPERATIONS = new Set([
   "finish",
 ])
 
-/** One operation of the run's session, in a session opened for it. */
+/**
+ * One operation of the run's session. The answer starts, with its heartbeats, once the body is
+ * read: a proxy may drop the rest of a body its server already answers.
+ */
 async function serveOperation(
   host: AgentRunSessionHost,
   admitted: AgentRunRecord,
   operation: string,
   request: Request
 ): Promise<Response> {
+  let body: Uint8Array<ArrayBuffer>
+  try {
+    body = await readBody(request)
+  } catch (error) {
+    if (error instanceof SessionBodyTooLargeError) return failTooLarge(host, admitted, operation)
+    throw error
+  }
+
+  const left = new AbortController()
+  const answer = runOperation(host, admitted, {
+    operation,
+    method: request.method,
+    url: new URL(request.url),
+    body,
+    signal: AbortSignal.any([request.signal, left.signal]),
+  })
+  // A file's bytes have no room for one.
+  if (operation === "files.open") return answer
+  return withHeartbeats(answer, (reason) => left.abort(reason))
+}
+
+async function runOperation(
+  host: AgentRunSessionHost,
+  admitted: AgentRunRecord,
+  request: SessionRequest
+): Promise<Response> {
+  const { operation } = request
   // A child's session hears its parent's cancel too, as the runner's own claim does.
   const session = await openAgentRunSession(
     host,
@@ -185,7 +250,6 @@ async function serveOperation(
       streaming = true
       return await streamModelCall(session, request)
     }
-    if (operation === "events") return await publishEvents(session, request)
     if (operation === "files.put") return await putFile(session, request)
     if (operation === "files.open") return await openFile(session, request)
     if (operation === "children.claim") return await claimChild(host, session, request)
@@ -197,20 +261,30 @@ async function serveOperation(
         404
       )
     }
-    const { args } = decodeWireValue(await readBodyText(request)) as {
+    const { args, events } = decodeBody(request) as {
       args?: readonly unknown[]
+      events?: readonly SessionEvent[]
     }
+    // What streamed before the operation reaches whoever watches first.
+    if (events) await publishEvents(session, events)
     return json({ result: await run(session, args ?? [], request.signal) })
   } catch (error) {
     // No stream was returned to close the session when it ends.
     streaming = false
-    if (error instanceof SessionBodyTooLargeError) return await failTooLarge(session, operation)
-
     const wire = encodeWireError(error)
     return json({ error: wire }, wireErrorStatus(wire))
   } finally {
     if (!streaming) await session.close()
   }
+}
+
+/** What a claim answers its runner. */
+export interface ClaimedAgentRun<TRun extends AgentRunRecord = AgentRunRecord> {
+  readonly run: TRun
+  /** What each of its session's requests carries. */
+  readonly runnerToken: string
+  /** How often the session says its connection is alive while it works on an answer. */
+  readonly heartbeatMs: number
 }
 
 /**
@@ -219,7 +293,8 @@ async function serveOperation(
  * the run ended or another runner holds it. The run token its commands get comes from the run's
  * execution token, as the worker's does.
  *
- * A running run is never taken over: it already streamed and billed what it did. Once its lease
+ * A claim asked again, as its runner lost the answer, answers the same execution (`claimId`). Any
+ * other running run is never taken over: it already streamed and billed what it did. Once its lease
  * lapsed, it ends interrupted here, as the lapsed-run sweep would end it, and the claim is refused.
  */
 export async function claimAgentRunForRunner(
@@ -227,10 +302,48 @@ export async function claimAgentRunForRunner(
   input: {
     readonly run: AgentRunRecord
     readonly leaseExpiresAt: string
+    /** Names the claim, the same each time its runner asks. */
+    readonly claimId?: string
     /** A computer's turn, which a move keeps from starting: the place it claims to run in. */
     readonly onComputer?: AgentThreadPlace
   }
-): Promise<{ readonly run: AgentRunRecord; readonly runnerToken: string } | null> {
+): Promise<ClaimedAgentRun | null> {
+  const executionToken =
+    input.claimId === undefined
+      ? createAgentRunExecutionToken()
+      : agentRunClaimExecutionToken(input.run.id, input.claimId)
+  const claimed = (run: AgentRunRecord | null): ClaimedAgentRun | null =>
+    run?.status === "running" && run.execution?.token === executionToken
+      ? {
+          run,
+          runnerToken: createAgentRunnerToken({
+            projectId: host.projectId,
+            runId: run.id,
+            executionToken,
+          }),
+          heartbeatMs: SESSION_HEARTBEAT_MS,
+        }
+      : null
+
+  // A claim that went through already, asked again as its answer was lost: its lease starts over, as
+  // it ran while its runner did not hear of it.
+  const holdAgain = async (run: AgentRunRecord): Promise<ClaimedAgentRun | null> => {
+    try {
+      return claimed(
+        await host.storage.agents.runs.confirmExecutionOwnership({
+          projectId: host.projectId,
+          id: run.id,
+          executionToken,
+          leaseExpiresAt: new Date(grantedLease(input.leaseExpiresAt)),
+        })
+      )
+    } catch (error) {
+      if (isTerminalOrExecutionGone(error)) return null
+      throw error
+    }
+  }
+
+  if (claimed(input.run)) return holdAgain(input.run)
   if (input.run.status === "running") {
     const ended =
       agentRunLeaseLapsed(input.run) &&
@@ -246,20 +359,19 @@ export async function claimAgentRunForRunner(
 
   const session = await claimAgentRun(host, {
     run: input.run,
-    leaseExpiresAt: capLease(input.leaseExpiresAt),
+    leaseExpiresAt: grantedLease(input.leaseExpiresAt),
+    executionToken,
     ...(input.onComputer ? { onComputer: input.onComputer } : {}),
     ...(input.run.kind === "subagent" ? { cancelWith: [input.run.parentRunId] } : {}),
   })
-  if (!session) return null
-  await session.close()
-  return {
-    run: session.run,
-    runnerToken: createAgentRunnerToken({
-      projectId: host.projectId,
-      runId: session.run.id,
-      executionToken: session.executionToken,
-    }),
+  if (session) {
+    await session.close()
+    return claimed(session.run)
   }
+  // The first try of this claim may have started it since the run was read.
+  return claimed(
+    await host.storage.agents.runs.getById({ projectId: host.projectId, id: input.run.id })
+  )
 }
 
 /**
@@ -268,10 +380,19 @@ export async function claimAgentRunForRunner(
  */
 const MAX_RUNNER_LEASE_MS = 2 * 60_000
 
-function capLease(leaseExpiresAt: string): string {
-  const latest = Date.now() + MAX_RUNNER_LEASE_MS
+/**
+ * The lease a runner gets for the one it asked for: at least a whole one from now, by the server's
+ * clock. A request made again after its connection was lost names a time that nears, or passed, and a
+ * computer's clock may be behind.
+ */
+function grantedLease(leaseExpiresAt: string): string {
+  const now = Date.now()
+  const latest = now + MAX_RUNNER_LEASE_MS
   const requested = new Date(leaseExpiresAt).getTime()
-  return new Date(Number.isFinite(requested) ? Math.min(requested, latest) : latest).toISOString()
+  const granted = Number.isFinite(requested)
+    ? Math.min(Math.max(requested, now + RUN_LEASE_MS), latest)
+    : latest
+  return new Date(granted).toISOString()
 }
 
 /**
@@ -281,10 +402,10 @@ function capLease(leaseExpiresAt: string): string {
 async function claimChild(
   host: AgentRunSessionHost,
   session: AgentRunSession,
-  request: Request
+  request: SessionRequest
 ): Promise<Response> {
-  const { args } = decodeWireValue(await readBodyText(request)) as { args?: readonly unknown[] }
-  const [childRunId, leaseExpiresAt] = (args ?? []) as [string, string]
+  const { args } = decodeBody(request) as { args?: readonly unknown[] }
+  const [childRunId, leaseExpiresAt, claimId] = (args ?? []) as [string, string, string?]
   const child = await session.children.get(childRunId)
   if (child?.kind !== "subagent" || child.parentRunId !== session.run.id) {
     const wire = encodeWireError(
@@ -294,7 +415,13 @@ async function claimChild(
     )
     return json({ error: wire }, wireErrorStatus(wire))
   }
-  return json({ result: await claimAgentRunForRunner(host, { run: child, leaseExpiresAt }) })
+  return json({
+    result: await claimAgentRunForRunner(host, {
+      run: child,
+      leaseExpiresAt,
+      ...(claimId === undefined ? {} : { claimId }),
+    }),
+  })
 }
 
 /**
@@ -370,32 +497,14 @@ async function renew(
 }
 
 /**
- * End the run, and say so live: once it ended, its runner token no longer reaches its session,
- * so the server that recorded the end announces it, its answer first.
- */
-async function finish(
-  session: AgentRunSession,
-  outcome: Parameters<AgentRunSession["finish"]>[0],
-  messages: Parameters<AgentRunSession["finish"]>[1]
-): Promise<AgentRunRecord> {
-  const finished = await session.finish(outcome, messages)
-  const answer = [...(messages ?? [])].reverse().find((message) => message.role === "assistant")
-  if (finished.kind === "conversation" && answer) {
-    await session.events.publishMessageFinalized({ run: finished, messageId: answer.id })
-  }
-  await session.events.publishRunFinished(finished)
-  return finished
-}
-
-/**
  * A runner's work, as its run's: in its run's thread, and authored by no one. Turns and children
  * never name an author: only a workflow step, which runs in the cloud, writes as its agent.
  */
 function ownMessages(
   run: AgentRunRecord,
-  messages: Parameters<AgentRunSession["finish"]>[1]
-): Parameters<AgentRunSession["finish"]>[1] {
-  return messages?.map(({ authorPrincipal: _author, ...message }) => ({
+  messages: readonly AppendAgentMessageInput[]
+): readonly AppendAgentMessageInput[] {
+  return messages.map(({ authorPrincipal: _author, ...message }) => ({
     ...message,
     parts: message.parts.map(withSavedOutputChecked),
     projectId: run.projectId,
@@ -419,9 +528,28 @@ function withSavedOutputChecked(part: AgentMessagePart): AgentMessagePart {
   return rest
 }
 
+/**
+ * A call's messages, each file's URL parsed again: JSON carries it as text, and a provider's binding
+ * reads its protocol to tell inline bytes from a link. The wire does not tag it, as it tags a date,
+ * because a computer's app updates apart from the server, and every version of it sends the text.
+ */
+function withFileUrls(messages: readonly ModelMessage[]): readonly ModelMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "user") return message
+
+    const content = message.content.map((part) =>
+      part.type === "file" ? { ...part, data: new URL(part.data) } : part
+    )
+    return { ...message, content }
+  })
+}
+
 /** One model call, its events streamed back as lines of JSON as the provider sends them. */
-async function streamModelCall(session: AgentRunSession, request: Request): Promise<Response> {
-  const { ref, call, measures } = decodeWireValue(await readBodyText(request)) as {
+async function streamModelCall(
+  session: AgentRunSession,
+  request: SessionRequest
+): Promise<Response> {
+  const { ref, call, measures } = decodeBody(request) as {
     ref: Parameters<AgentRunSession["models"]["language"]>[0]
     call: Omit<LanguageModelRequest, "signal">
     measures?: unknown
@@ -430,7 +558,14 @@ async function streamModelCall(session: AgentRunSession, request: Request): Prom
 
   let opened: Awaited<ReturnType<typeof model.stream>>
   try {
-    opened = await model.stream({ ...call, signal: request.signal })
+    opened = await model.stream({
+      ...call,
+      // Each request is a call of its own: one made again, as its answer was lost, is admitted and
+      // recorded apart from the first, which may have been billed.
+      callId: `model_call_${randomUUID()}`,
+      messages: withFileUrls(call.messages),
+      signal: request.signal,
+    })
   } catch (error) {
     // The call failed before it answered: it crosses as a call that fails while it streams does.
     // No stream will close the session, so this does.
@@ -472,14 +607,24 @@ async function streamModelCall(session: AgentRunSession, request: Request): Prom
       await session.close()
     },
   })
-  return new Response(body, { headers: { "content-type": "application/x-ndjson" } })
+  return new Response(body, { headers: { "content-type": JSON_LINES } })
 }
 
-/** Live records, in the order the runner sent them. Best effort, as in process. */
-async function publishEvents(session: AgentRunSession, request: Request): Promise<Response> {
-  const { events } = decodeWireValue(await readBodyText(request)) as {
-    events: readonly { readonly method: string; readonly input: unknown }[]
-  }
+interface SessionEvent {
+  readonly method: string
+  readonly input: unknown
+}
+
+/**
+ * Live records, in the order the runner sent them. Best effort, as in process; a stopped run
+ * streams no more.
+ */
+async function publishEvents(
+  session: AgentRunSession,
+  events: readonly SessionEvent[]
+): Promise<void> {
+  if (session.cancelled.aborted) return
+
   const sink = session.events as unknown as Record<string, (input: unknown) => Promise<void>>
   for (const { method, input } of events) {
     if (!EVENT_METHODS.has(method)) continue
@@ -487,7 +632,6 @@ async function publishEvents(session: AgentRunSession, request: Request): Promis
     if (!aboutRun(session.run, method, input)) continue
     await sink[method]?.(input)
   }
-  return json({ result: null })
 }
 
 const EVENT_METHODS = new Set([
@@ -508,11 +652,11 @@ function aboutRun(run: AgentRunRecord, method: string, input: unknown): boolean 
   return named?.id === run.id
 }
 
-async function putFile(session: AgentRunSession, request: Request): Promise<Response> {
-  const url = new URL(request.url)
+async function putFile(session: AgentRunSession, request: SessionRequest): Promise<Response> {
+  const { url } = request
   const size = url.searchParams.get("size")
   const fileRef = await session.files.put({
-    body: await readBody(request),
+    body: request.body,
     ...(size === null ? {} : { expectedSizeBytes: Number(size) }),
     ...optionalParam(url, "fileName"),
     ...optionalParam(url, "mediaType"),
@@ -523,8 +667,8 @@ async function putFile(session: AgentRunSession, request: Request): Promise<Resp
 }
 
 /** A file's bytes. Its id is its content's digest: a runner names only files it read of. */
-async function openFile(session: AgentRunSession, request: Request): Promise<Response> {
-  const blobId = new URL(request.url).searchParams.get("blobId") ?? ""
+async function openFile(session: AgentRunSession, request: SessionRequest): Promise<Response> {
+  const blobId = request.url.searchParams.get("blobId") ?? ""
   return new Response(await session.files.open(blobId), {
     headers: { "content-type": "application/octet-stream" },
   })
@@ -564,17 +708,20 @@ async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer>> {
   return body
 }
 
-async function readBodyText(request: Request): Promise<string> {
-  return new TextDecoder().decode(await readBody(request))
+function decodeBody(request: SessionRequest): unknown {
+  return decodeWireValue(new TextDecoder().decode(request.body))
 }
 
 /**
- * Fail the run whose runner sent its session more than it reads: the runner could not record
- * that end itself, as the end it would send carries the same work, and the run would wait for the
- * sweep with no reason given. The runner learns its run is no longer its own.
+ * Fail the run whose runner sent its session more than it reads, with the work it saved before: the
+ * runner could not record that end itself, as the end it would send carries the same work, and the
+ * run would wait for the sweep with no reason given. The runner learns its run is no longer its own.
  */
-async function failTooLarge(session: AgentRunSession, operation: string): Promise<Response> {
-  const { run } = session
+async function failTooLarge(
+  host: AgentRunSessionHost,
+  run: AgentRunRecord,
+  operation: string
+): Promise<Response> {
   const megabytes = AGENT_RUN_SESSION_BODY_MAX_BYTES / (1024 * 1024)
   const completedAt = new Date()
   const error = captureSixbFailure(
@@ -596,11 +743,13 @@ async function failTooLarge(session: AgentRunSession, operation: string): Promis
     }
   )
 
+  const session = await openAgentRunSession(host, run)
   try {
-    const ended = await session.finish({ status: "failed", error, completedAt })
-    await session.events.publishRunFinished(ended)
+    await finishWithSavedWork(host, session, { status: "failed", error, completedAt })
   } catch (failure) {
     if (!(failure instanceof AgentExecutionLostError)) throw failure
+  } finally {
+    await session.close()
   }
 
   const wire = encodeWireError(new AgentExecutionLostError(run.id))
@@ -608,7 +757,8 @@ async function failTooLarge(session: AgentRunSession, operation: string): Promis
 }
 
 function json(body: unknown, status = 200): Response {
-  return new Response(encodeWireValue(body), {
+  // A line of its own: an answer that started with heartbeats is read by the line.
+  return new Response(`${encodeWireValue(body)}\n`, {
     status,
     headers: { "content-type": "application/json" },
   })

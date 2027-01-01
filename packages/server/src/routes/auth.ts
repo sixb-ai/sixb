@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
-import type { GroupDefinition, SixbHostView } from "@sixb/core"
+import type { GroupDefinition, SixbHostView, UserAttributeDefinition } from "@sixb/core"
 import {
   type AuthenticatedAuthSession,
   type AuthenticatedUserRequestSession,
@@ -104,8 +104,10 @@ import {
   RevokeAuthSessionResponseSchema,
   SignOutAllResponseSchema,
   SuspendAuthMemberResponseSchema,
+  UpdateAuthMemberBodySchema,
   UpdateAuthMemberGroupsBodySchema,
   UpdateAuthMemberGroupsResponseSchema,
+  UpdateAuthMemberResponseSchema,
   UpdateAuthProfileBodySchema,
 } from "../schemas/auth"
 import { ErrorResponseSchema } from "../schemas/common"
@@ -1450,7 +1452,11 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
       async ({ ...context }) => {
         try {
           const caller = requireUserCaller(context)
-          return jsonResponse(await host.auth.getMembershipOptions(caller), 200)
+          const { userAttributes, ...membership } = await host.auth.getMembershipOptions(caller)
+          return jsonResponse(
+            { ...membership, userAttributes: userAttributes.map(serializeUserAttribute) },
+            200
+          )
         } catch (error) {
           return authRouteErrorResponse(error)
         }
@@ -1504,6 +1510,39 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
           summary: "List auth members",
           tags: [OPENAPI_TAGS.membership.name],
           operationId: "listAuthMembers",
+        },
+      }
+    )
+    .patch(
+      "/api/auth/members/:userId",
+      async ({ params, body, ...context }) => {
+        try {
+          const caller = requireUserCaller(context)
+          const { userId } = AuthMemberParamsSchema.parse(params)
+          const changes = UpdateAuthMemberBodySchema.parse(body)
+          const result = await host.auth.updateMember(caller, { ...changes, userId })
+
+          return jsonResponse({ member: serializeManagedMember(host.auth, result) }, 200)
+        } catch (error) {
+          return authRouteErrorResponse(error)
+        }
+      },
+      {
+        params: AuthMemberParamsSchema,
+        body: UpdateAuthMemberBodySchema,
+        response: {
+          200: UpdateAuthMemberResponseSchema,
+          400: ErrorResponseSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          500: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Update an auth member's profile",
+          tags: [OPENAPI_TAGS.membership.name],
+          operationId: "updateAuthMember",
+          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
       }
     )
@@ -1748,7 +1787,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
           // holds the preimage of the URL's `requester` hash, so it may sign in
           // straight from the navigation. Scanners and other browsers get the
           // confirmation page; POST /auth/callback completes the sign-in there.
-          // A link that creates the account always shows it, to ask for a name.
+          // The first sign-in of someone without a name always shows it, to ask for one.
           const requesterHash = url.searchParams.get("requester")?.trim()
           const pendingSecret = getCookie(request, MAGIC_LINK_PENDING_COOKIE_NAME)?.trim()
           if (
@@ -1860,7 +1899,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
           magicLinkId,
           token,
           displayName: body.displayName,
-          // A link that creates the account is confirmed here even in the browser that asked for it.
+          // Someone asked for their name confirms here even in the browser that asked for the link.
           clearPendingCookie: getCookie(request, MAGIC_LINK_PENDING_COOKIE_NAME) !== undefined,
           authRedirectHint,
         })
@@ -1869,7 +1908,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         body: t.Object({
           magicLinkId: t.Optional(t.String()),
           token: t.Optional(t.String()),
-          // Asked on the confirmation page when the link creates an account.
+          // Asked on the confirmation page at the first sign-in of someone without a name.
           displayName: t.Optional(t.String()),
         }),
         parse: "urlencoded",
@@ -2407,7 +2446,11 @@ function authSessionBody(
       groupIds: session.groupIds.filter((id) => host.definitions.security.getGroupById(id)),
     },
     access: {
-      members: capabilities.invite || capabilities.assignGroups || capabilities.suspend,
+      members:
+        capabilities.invite ||
+        capabilities.editProfiles ||
+        capabilities.assignGroups ||
+        capabilities.suspend,
       serviceAccounts: capabilities.serviceAccounts,
       usage: isAllowed(authorization, { kind: "aiUsage.observe" }),
       activity: isAllowed(authorization, { kind: "activity.observe" }),
@@ -2971,7 +3014,7 @@ async function magicLinkConfirmResponse(
     readonly token: string
     // Absent when the strategy doesn't support the read-only peek.
     readonly email?: string
-    // The link creates an account, so the page asks for the person's name.
+    // The first sign-in of someone without a name, so the page asks for it.
     readonly firstSignIn: boolean
     readonly authRedirect?: AuthRedirectContext
   }
@@ -3123,6 +3166,15 @@ function serializeGroupOption(group: GroupDefinition) {
   }
 }
 
+function serializeUserAttribute({ id, schema, label, description }: UserAttributeDefinition) {
+  return {
+    id,
+    schema,
+    ...(label === undefined ? {} : { label }),
+    ...(description === undefined ? {} : { description }),
+  }
+}
+
 function serializeAccessToken(
   accessToken: AccessTokenRecord,
   options: { readonly subjectLabel?: string } = {}
@@ -3249,6 +3301,7 @@ function serializeInvitationDelivery(delivery: InviteDeliveryResult) {
 function serializeMemberSummary(auth: SixbHostView["auth"], member: MemberSummary) {
   return {
     ...serializeManagedMember(auth, member),
+    managedAttributeIds: [...member.managedAttributeIds],
     capabilities: member.capabilities,
     ...(member.lastActiveAt ? { lastActiveAt: toIsoString(member.lastActiveAt) } : {}),
   }
@@ -3256,7 +3309,7 @@ function serializeMemberSummary(auth: SixbHostView["auth"], member: MemberSummar
 
 function serializeManagedMember(
   auth: SixbHostView["auth"],
-  member: Omit<MemberSummary, "capabilities">
+  member: Pick<MemberSummary, "user" | "groupIds" | "managedGroupIds">
 ) {
   return {
     user: serializeMemberUser(auth, member.user),
@@ -3271,11 +3324,8 @@ function serializeOwnProfile(own: OwnProfile) {
 
 function serializeMemberUser(auth: SixbHostView["auth"], user: UserRecord) {
   return {
-    id: user.id,
-    email: user.email,
-    displayName: user.displayName,
-    avatarUrl: auth.avatarUrlOf(user),
-    status: user.status,
+    ...auth.profileOf(user),
+    ...(user.joinedAt ? { joinedAt: toIsoString(user.joinedAt) } : {}),
     createdAt: toIsoString(user.createdAt),
     updatedAt: toIsoString(user.updatedAt),
   }

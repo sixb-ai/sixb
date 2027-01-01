@@ -1,4 +1,5 @@
 import type { Principal } from "@sixb/core"
+import type { UserProfileFields } from "@sixb/core/internal/storage"
 import type {
   CompleteAuthSessionInput,
   CreateAuthSessionInput,
@@ -128,6 +129,29 @@ export async function getUserRowByEmail(
   return row ?? null
 }
 
+/** Writes every field a profile update or a sign-in may change, for a user the caller holds locked. */
+export async function writeUserProfile(
+  sql: SQLClient,
+  user: UserRecord,
+  profile: UserProfileFields,
+  updatedAt: Date
+): Promise<UserRecord> {
+  const [row] = await sql<PgAuthUserRow[]>`
+    UPDATE auth_users
+    SET email = ${profile.email},
+        display_name = ${profile.displayName ?? null},
+        avatar_url = ${profile.avatarUrl ?? null},
+        attributes = ${JSON.stringify(profile.attributes)}::text::jsonb,
+        joined_at = ${profile.joinedAt ?? null},
+        updated_at = ${updatedAt}
+    WHERE project_id = ${user.projectId}
+      AND id = ${user.id}
+    RETURNING *
+  `
+
+  return rowToUserRecord(row)
+}
+
 export async function requireUserById(
   sql: SQLClient,
   params: { readonly projectId: string; readonly id: string }
@@ -207,19 +231,25 @@ export async function requireSessionById(
   return session
 }
 
-export async function getInvitationGroupIds(
+/** The invitations of these rows, in their order. Their groups are read in one query. */
+export async function invitationRowsToRecords(
   sql: SQLClient,
-  params: { readonly projectId: string; readonly invitationId: string }
-): Promise<readonly string[]> {
-  const rows = (await sql`
-    SELECT group_id
-    FROM auth_invitation_groups
-    WHERE project_id = ${params.projectId}
-      AND invitation_id = ${params.invitationId}
-    ORDER BY position ASC, group_id ASC
-  `) as Array<{ readonly group_id: string }>
+  projectId: string,
+  rows: readonly PgAuthInvitationRow[]
+): Promise<readonly InvitationRecord[]> {
+  if (rows.length === 0) return []
 
-  return rows.map((row) => row.group_id)
+  const groups = await sql<{ readonly invitation_id: string; readonly group_id: string }[]>`
+    SELECT invitation_id, group_id
+    FROM auth_invitation_groups
+    WHERE project_id = ${projectId}
+      AND invitation_id = ANY(${rows.map((row) => row.id)}::text[])
+    ORDER BY invitation_id ASC, position ASC, group_id ASC
+  `
+  const groupIds = new Map<string, string[]>(rows.map((row) => [row.id, []]))
+  for (const group of groups) groupIds.get(group.invitation_id)?.push(group.group_id)
+
+  return rows.map((row) => rowToInvitationRecord(row, groupIds.get(row.id) ?? []))
 }
 
 export async function getInvitationById(
@@ -756,11 +786,6 @@ async function invitationRowToRecord(
   sql: SQLClient,
   row: PgAuthInvitationRow
 ): Promise<InvitationRecord> {
-  return rowToInvitationRecord(
-    row,
-    await getInvitationGroupIds(sql, {
-      projectId: row.project_id,
-      invitationId: row.id,
-    })
-  )
+  const [invitation] = await invitationRowsToRecords(sql, row.project_id, [row])
+  return invitation
 }

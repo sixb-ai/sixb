@@ -20,7 +20,7 @@ import type { DevChildMessage } from "../lib/dev-messages"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
-import { generateProjectTypes } from "../lib/typegen"
+import { generateProjectTypes, generateUserAttributeTypes } from "../lib/typegen"
 import { resolveDevConcurrency, resolveSubagentConcurrency } from "../lib/worker-concurrency"
 import { devView, renderCliError, renderStatic, startTask } from "../ui"
 
@@ -85,6 +85,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
 
     const host: LoadedSixbHost = await loadSixbFromEntry(entry)
     sixb = host
+    await generateUserAttributeTypes(entry, host)
     abort.signal.throwIfAborted()
 
     const apiBaseUrl = devAppApiBaseUrl(topology)

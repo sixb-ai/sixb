@@ -147,8 +147,9 @@ prop("reviewers", { type: "array", items: ref.user() })
 ```
 
 The value is `{ type: "user", id }`, with the ID of a Sixb user. A write can only set a user who
-exists and is active. Values an object already holds stay valid: suspending a user does not
-block later updates of objects that reference them. The reference carries no display data and
+exists and is not suspended; one [added before they sign in](../auth/members.md#name-someone-before-they-sign-in)
+works too. Values an object already holds stay valid: suspending a user does not block later updates
+of objects that reference them. The reference carries no display data and
 grants no access by itself.
 
 Build a value with `userRef(id)`. Queries can match a user with `eq`, `neq`, `in`, and `exists`,

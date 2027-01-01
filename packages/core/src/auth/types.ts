@@ -13,7 +13,7 @@ import type {
   UserIdentityRecord,
   UserRecord,
 } from "../storage/auth"
-import type { UserProfile } from "../users"
+import type { UpdateUserInput, UserAttributeDefinition, UserProfile } from "../users"
 
 export type Principal =
   | { readonly type: "user"; readonly id: string }
@@ -51,6 +51,13 @@ export interface AuthStrategy {
    * `identity`, so people cannot edit them in Sixb. Omitted, the strategy manages none.
    */
   providerProfileFields?(identity: UserIdentityRecord): readonly ProfileField[]
+  /**
+   * The user attributes the provider's `claims` fill, by attribute id. Every sign-in sets them, so
+   * nobody edits them in Sixb. Omitted, the strategy fills none.
+   */
+  providerUserAttributes?(
+    claims: Readonly<Record<string, unknown>>
+  ): Readonly<Record<string, unknown>>
   /**
    * Checks the people this strategy signed in against the identity provider's directory on a
    * schedule, so someone who leaves is suspended without waiting for an administrator.
@@ -186,7 +193,7 @@ export interface MagicLinkCallbackInput {
   readonly magicLinkId: string
   readonly token: string
   readonly session: CompleteAuthSessionInput
-  /** The name the person gave. Used only when this sign-in creates their account. */
+  /** The name the person gave. Used only at their first sign-in, when the project knows none. */
   readonly displayName?: string
   readonly now?: Date
 }
@@ -205,7 +212,10 @@ export interface MagicLinkPeekInput {
 
 export interface MagicLinkPeekResult {
   readonly email: string
-  /** The link will create an account, so the confirmation page may ask for a name. */
+  /**
+   * The person signs in for the first time and the project does not know their name, so the
+   * confirmation page may ask for it.
+   */
   readonly firstSignIn?: true
 }
 
@@ -328,6 +338,7 @@ export interface GetInvitationOptionsResult {
  */
 export interface MembershipOperationCapabilities {
   readonly invite: boolean
+  readonly editProfiles: boolean
   readonly assignGroups: boolean
   readonly suspend: boolean
   readonly serviceAccounts: boolean
@@ -338,6 +349,8 @@ export interface GetMembershipOptionsResult {
   readonly groups: readonly InvitationGroupOption[]
   /** Groups the caller may place a service account in (the `serviceAccounts` scope). */
   readonly serviceAccountGroups: readonly InvitationGroupOption[]
+  /** What the project declares about its members, which `editProfiles` lets the caller fill in. */
+  readonly userAttributes: readonly UserAttributeDefinition[]
   readonly capabilities: MembershipOperationCapabilities
 }
 
@@ -376,6 +389,9 @@ export interface ListMembersInput {
 
 /** Per-target actions the caller may take on a member, after self-protection. */
 export interface MemberCapabilities {
+  readonly editProfile: boolean
+  /** Until they sign in, and only for a caller who manages every group. */
+  readonly changeEmail: boolean
   readonly assignGroups: boolean
   readonly suspend: boolean
   readonly reactivate: boolean
@@ -389,6 +405,8 @@ export interface MemberSummary {
    * sign-in, so they cannot be removed here.
    */
   readonly managedGroupIds: readonly string[]
+  /** The ids of the attributes their identity provider sets, which cannot be edited here. */
+  readonly managedAttributeIds: readonly string[]
   readonly capabilities: MemberCapabilities
   /**
    * When they last used the project: their most recent session's last request, refreshed about
@@ -401,6 +419,16 @@ export interface ListMembersResult {
   readonly members: readonly MemberSummary[]
   readonly hasMore: boolean
   readonly total: number
+}
+
+export interface UpdateMemberInput extends UpdateUserInput {
+  readonly userId: string
+}
+
+export interface UpdateMemberResult {
+  readonly user: UserRecord
+  readonly groupIds: readonly string[]
+  readonly managedGroupIds: readonly string[]
 }
 
 export interface UpdateMemberGroupsInput {

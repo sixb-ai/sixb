@@ -101,7 +101,7 @@ const cases: readonly [string, StoredDomainEvent, readonly OrchestratorRouteKey[
       type: "user.joined",
       topic: "users",
       partitionKey: "usr_ava",
-      payload: { user: { id: "usr_ava", email: "ava@acme.com", status: "active" } },
+      payload: { user: { id: "usr_ava", email: "ava@acme.com", status: "active", attributes: {} } },
     },
     ["event-schedule:user.joined:users"],
   ],

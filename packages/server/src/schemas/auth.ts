@@ -35,7 +35,14 @@ export const AuthInvitationGroupOptionSchema = AuthGroupOptionSchema
 export const AuthAccessTokenKindSchema = z.enum(["personal", "serviceAccount"])
 export const AuthAccessTokenStatusSchema = z.enum(["active", "expired", "revoked"])
 export const AuthServiceAccountStatusSchema = z.enum(["active", "suspended"])
-export const AuthUserStatusSchema = z.enum(["active", "suspended"])
+export const AuthUserStatusSchema = z.enum(["pending", "active", "suspended"])
+
+export const UserAttributeValueSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.object({ type: z.literal("user"), id: z.string() }),
+])
 
 /** A member as the directory shows them. */
 export const UserProfileSchema = z.object({
@@ -44,6 +51,8 @@ export const UserProfileSchema = z.object({
   displayName: z.string().optional(),
   avatarUrl: z.string().optional(),
   status: AuthUserStatusSchema,
+  /** Values of the project's user attributes, by id. One nobody filled in is absent. */
+  attributes: z.record(UserAttributeValueSchema),
 })
 
 export const AuthAccessTokenSubjectSchema = z.object({
@@ -77,12 +86,9 @@ export const AuthServiceAccountSchema = z.object({
   updatedAt: z.string(),
 })
 
-export const AuthMemberUserSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  displayName: z.string().optional(),
-  avatarUrl: z.string().optional(),
-  status: AuthUserStatusSchema,
+export const AuthMemberUserSchema = UserProfileSchema.extend({
+  /** Their first sign-in; absent until then. */
+  joinedAt: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -95,12 +101,17 @@ export const AuthManagedMemberSchema = z.object({
 })
 
 export const AuthMemberCapabilitiesSchema = z.object({
+  editProfile: z.boolean(),
+  /** Until they sign in, and only for a caller who manages every group. */
+  changeEmail: z.boolean(),
   assignGroups: z.boolean(),
   suspend: z.boolean(),
   reactivate: z.boolean(),
 })
 
 export const AuthMemberSchema = AuthManagedMemberSchema.extend({
+  /** The attributes the identity provider sets at sign-in, so they cannot be edited here. */
+  managedAttributeIds: z.array(z.string()),
   capabilities: AuthMemberCapabilitiesSchema,
   lastActiveAt: z
     .string()
@@ -202,11 +213,28 @@ export const GetAuthInvitationOptionsResponseSchema = z.object({
   }),
 })
 
+export const UserAttributeDefinitionSchema = z.object({
+  id: z.string(),
+  schema: z.union([
+    z.enum(["string", "integer", "double", "boolean", "userRef"]),
+    z.object({
+      type: z.literal("enum"),
+      valueType: z.enum(["string", "integer"]),
+      values: z.array(z.union([z.string(), z.number()])),
+    }),
+  ]),
+  label: z.string().optional(),
+  description: z.string().optional(),
+})
+
 export const GetAuthMembershipOptionsResponseSchema = z.object({
   groups: z.array(AuthGroupOptionSchema),
   serviceAccountGroups: z.array(AuthGroupOptionSchema),
+  /** What the project declares about its members. */
+  userAttributes: z.array(UserAttributeDefinitionSchema),
   capabilities: z.object({
     invite: z.boolean(),
+    editProfiles: z.boolean(),
     assignGroups: z.boolean(),
     suspend: z.boolean(),
     serviceAccounts: z.boolean(),
@@ -227,6 +255,19 @@ export const ListAuthMembersResponseSchema = z.object({
 
 export const AuthMemberParamsSchema = z.object({
   userId: z.string().min(1),
+})
+
+/** Omitted fields stay unchanged, and `null` clears one. Name and email: until they sign in. */
+export const UpdateAuthMemberBodySchema = z
+  .object({
+    email: z.string().min(1).optional(),
+    displayName: z.string().nullable().optional(),
+    attributes: z.record(UserAttributeValueSchema.nullable()).optional(),
+  })
+  .strict()
+
+export const UpdateAuthMemberResponseSchema = z.object({
+  member: AuthManagedMemberSchema,
 })
 
 export const UpdateAuthMemberGroupsBodySchema = z.object({
@@ -316,7 +357,7 @@ export const AuthSessionResponseSchema = z.union([
     access: z.object({
       members: z
         .boolean()
-        .describe("Members: a membership policy lets them invite, assign groups or suspend"),
+        .describe("Members: a membership policy lets them invite, edit, assign groups or suspend"),
       serviceAccounts: z
         .boolean()
         .describe("Service accounts: a membership policy lets them manage them"),

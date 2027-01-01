@@ -414,7 +414,7 @@ describe("oidc auth strategy", () => {
     ).rejects.toMatchObject({ reason: "no_trusted_address" })
 
     await expect(
-      authStorage.identities.listForUser({ projectId, userId: "usr_ava" })
+      authStorage.identities.listForUsers({ projectId, userIds: ["usr_ava"] })
     ).resolves.toEqual([])
     const attempt = await authStorage.oidcAuthorizationAttempts.getById({
       projectId,
@@ -551,6 +551,20 @@ describe("oidc auth strategy", () => {
       avatarUrl: "https://idp.example/avatar.png",
     })
     expect(result.identity && strategy.providerProfileFields(result.identity)).toEqual([])
+  })
+
+  test("says which user attributes the claims fill", () => {
+    const strategy = oidc({
+      issuer: "https://idp.example",
+      clientId: "client-id",
+      clientSecret: "client-secret",
+      attributes: (claims) => ({ jobTitle: claims.job_title, email: claims.email }),
+    })
+
+    // Read from claims as they were stored, so tidied up as they are at sign-in.
+    expect(
+      strategy.providerUserAttributes?.({ sub: "00u1", job_title: "Estimator", email: " a@b.c " })
+    ).toEqual({ jobTitle: "Estimator", email: "a@b.c" })
   })
 
   test("admits an uninvited user the provider maps to a group", async () => {

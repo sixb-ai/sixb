@@ -37,6 +37,7 @@ import type {
   AgentThreadSandboxParams,
   AgentThreadSandboxState,
   AgentTokenRateRecord,
+  AppendAgentMessageInput,
   ConsumeClaimedAgentInboxInput,
   ConversationAgentRunRecord,
   ConversationAgentRunSpec,
@@ -2140,4 +2141,21 @@ function normalizeInboxSpec(spec: AgentInboxSpec | undefined): AgentInboxSpec | 
   if (spec.reasoning !== undefined) out.reasoning = structuredClone(spec.reasoning)
   if (spec.approvalMode !== undefined) out.approvalMode = spec.approvalMode
   return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** What a run saved of one step, as a provider stores it. */
+export function serializeAgentRunWork(messages: readonly AppendAgentMessageInput[]): string {
+  return JSON.stringify(messages)
+}
+
+export function parseAgentRunWork(stored: string): readonly AppendAgentMessageInput[] {
+  type StoredMessage = Omit<AppendAgentMessageInput, "createdAt" | "completedAt"> & {
+    readonly createdAt?: string
+    readonly completedAt?: string
+  }
+  return (JSON.parse(stored) as StoredMessage[]).map(({ createdAt, completedAt, ...message }) => ({
+    ...message,
+    ...(createdAt !== undefined && { createdAt: new Date(createdAt) }),
+    ...(completedAt !== undefined && { completedAt: new Date(completedAt) }),
+  }))
 }

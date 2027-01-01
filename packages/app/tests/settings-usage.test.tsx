@@ -574,7 +574,7 @@ describe("AI limit amounts", () => {
   })
 
   test("name the groups, people and service accounts a limit can apply to", () => {
-    const statuses = { active: "Active", suspended: "Suspended" }
+    const statuses = { pending: "Not signed in yet", active: "Active", suspended: "Suspended" }
     const directory = {
       groups: [{ id: "customer-success", label: "Customer success" }],
       users: [

@@ -1,6 +1,7 @@
+import { SANDBOX_CONTEXT_DIRECTORY } from "@sixb/core/internal/agents"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
 import { agentToolErrorText } from "../model-adapters"
-import type { AgentSandboxHandle } from "../sandbox-handle"
+import { agentPath, type AgentSandboxHandle } from "../sandbox-handle"
 import { objectInput } from "./edit"
 import { publicError } from "./file-writes"
 import {
@@ -58,7 +59,8 @@ export function createGlobTool(
     parseInput: parseGlobInput,
     async execute(input, { signal }): Promise<JsonValue> {
       const handle = await resolveSandbox()
-      const result = await runSandboxSearch(handle, { tool: "glob", ...input }, signal)
+      const search = contextSearch(handle, input)
+      const result = await runSandboxSearch(handle, { tool: "glob", ...search }, signal)
       if (!isGlobResult(result)) {
         throw searchUnavailable(
           "glob",
@@ -80,6 +82,19 @@ export function createGlobTool(
     },
     errorText: agentToolErrorText,
   }
+}
+
+/**
+ * A pattern that itself names `.sixb/agent/…`, searched for from there on a computer, where the
+ * run's files lie outside the folder the pattern starts in (see {@link agentPath}).
+ */
+function contextSearch(handle: AgentSandboxHandle, input: GlobToolInput): GlobToolInput {
+  const path = SANDBOX_CONTEXT_DIRECTORY
+  if (input.path !== undefined || !input.pattern.startsWith(`${path}/`)) return input
+  if (agentPath(handle, path) === path) return input
+
+  // The leading / keeps it matching from the start, as a pattern with a folder does.
+  return { path, pattern: input.pattern.slice(path.length) }
 }
 
 /** One path per line, then what the list leaves out. */

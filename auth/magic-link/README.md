@@ -42,10 +42,10 @@ Delivery is yours: the strategy renders the message and expects you to send it. 
 
 ## Names
 
-When a link creates an account, the confirmation page asks the new member for their name, even in
-the browser that requested the link. They can leave it empty and set it later in Settings ›
-Personal. A link that signs in an existing member never changes their name, and opened in the
-browser that requested it, it skips the confirmation page.
+At someone's first sign-in, the confirmation page asks for their name, even in the browser that
+requested the link, unless the project already knows it. They can leave it empty and set it later in
+Settings › Personal. Any other link never changes their name, and opened in the browser that
+requested it, it skips the confirmation page.
 
 ## Rate limiting is per email
 

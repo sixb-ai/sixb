@@ -344,7 +344,7 @@ describe("directory check", () => {
       storage: project.host.storage,
       security: project.host.definitions.security,
       config: project.strategy,
-      events: project.host.events,
+      userAttributes: project.host.definitions.userAttributes,
       blobStorage: project.host.blobStorage,
       apiPublicOrigin: () => undefined,
       onUserSuspended: async (userId) => {

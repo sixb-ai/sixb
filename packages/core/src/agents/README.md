@@ -1,8 +1,8 @@
 # Run sessions
 
 A run's session is the one way its runner reads and writes shared state for it. The agent worker
-opens one per claimed run and calls nothing else on a run's path. A runner outside the worker will
-reach the same operations over HTTP, so none of them may assume they share a process with storage.
+opens one per claimed run and calls nothing else on a run's path. A runner outside the worker
+reaches the same operations over HTTP, so none of them may assume they share a process with storage.
 
 ```text
 run-session.ts             AgentRunSession: conversation turns and child agents
@@ -12,6 +12,12 @@ run-fence.ts               AgentExecutionLostError, and the writes that report i
 run-turn.ts                what a turn or child starts from: AgentRunContext
 run-stream.ts              the stream sink a session publishes live records through
 workflow-node-session.ts   WorkflowAgentNodeSession: workflow agent steps
+
+run-session-http.ts        the session over HTTP, as its runner calls it
+run-session-request.ts     how a runner's request gets through a connection that drops or goes silent
+run-session-serve.ts       the session over HTTP, as the server answers it
+run-session-heartbeat.ts   how the server says it still works on an answer
+run-session-wire.ts        paths, and values and errors as they cross
 ```
 
 ## Claiming
@@ -33,6 +39,16 @@ Held calls, inboxes and indexing are its `agent-work` pass (`repairAgentWork`), 
 because a held call runs its action and can take minutes. Both run whether or not an agent worker
 does, so none of the repairs is a worker's.
 
+A runner saves its run's work as it goes (`saveWork`), a row per step in `agent_run_work`. A step is
+saved when it ends, and once before its tools run unless they all only read: its calls then say they
+may have run, until the end of the step replaces it. A run that ends this way keeps its steps, with
+the messages it read between them, as its answer (`joinRunWork`), so the turn that continues it
+checks on a call it never heard from instead of doing it again. A runner that ends its own run joins
+the same steps and sends them with `finish`, which drops the saved ones. Saving is never waited for,
+and a save that failed is made again: a call goes unrecorded only if its runner disappears before one
+gets through. While storage fails, whoever ends a run keeps its steps for the next pass. It ends it
+without them once they are refused, or after five passes, so a conversation never stays blocked.
+
 What follows a turn's end, its children still at work stopped, its unread steers released and a turn
 paused on calls already decided resumed, is `afterAgentRunFinished` (`run-after-finish.ts`): the worker's session host and
 the API's both run it. It also asks for the conversation's turn vectors to catch up
@@ -47,7 +63,7 @@ child's end, stay in it (`FamilyMailbox` in `@sixb/agent`).
 ## Fencing
 
 Every durable write carries the session's token, and storage refuses it once another execution
-reclaimed the run: finishing, the context checkpoint, workspace transitions, spawning a child and
+reclaimed the run: finishing, saving its work, the context checkpoint, workspace transitions, spawning a child and
 clearing a child's dead attempt. `assertOwned` checks the same before a side effect storage cannot
 fence, such as a sandbox action.
 
@@ -106,6 +122,8 @@ files                                  where the run's files are stored and read
                                        its tools' and its children's files
 authorization · workspace              for a runner that binds the project in its own process: the
                                        execution's authority, and a persistent workspace's moves
+saveWork(steps)                        steps of the run, one that ended over what was saved of it
+                                       before, for whoever ends it should its runner disappear
 finish                                 messages and the run's end in one transaction, then the
                                        host's afterFinish: children stopped, a decided turn resumed
 ```
@@ -134,6 +152,8 @@ the session refuses a run token, and the rest of the API refuses a runner token.
 claim            POST /api/agent-runs/:runId/claim, as the person who asked for the turn
                  children.claim, with the turn's runner token, for a child of that turn
                  a queued run only: one whose runner stopped ends interrupted, never replayed
+children.fail    ends a queued child its runner could not claim, as nothing else would start it
+                 and its turn waits for it
 operations       JSON in, JSON out; dates, bytes and maps tagged (run-session-wire.ts)
 models.stream    the provider's events, one JSON line each; the server admits and records the call;
                  an error event crosses as an error; an interrupted call (a lost connection, a
@@ -143,6 +163,34 @@ files.*          put, open and stat; a file's id is its content's digest
 renewLease       answers whether the run, or the turn a child stops with, was cancelled: the only
                  signal a runner over HTTP hears, at most two minutes apart
 ```
+
+A connection that is lost loses no run. A request is made again for about a minute, as long as a
+lease lasts, so every operation is safe to ask twice:
+
+- A claim names itself (`claimId`), and the run's execution token comes from that name: asked again,
+  it answers the run it already holds, its lease started over.
+- A lease lasts at least a minute from the server's clock, whatever time the runner names: a request
+  that waited out an outage names one that nears or passed.
+- `takeSteers` answers a step the messages it already gave it, and the stream publishes a live record
+  once.
+- `callTool` acts, so it is made again only when the connection never opened. Otherwise the agent
+  reads that the call may have gone through, and checks.
+- `models.stream` is a new call each time, admitted and recorded on its own: the lost one may have
+  been billed.
+- `finish` asked again after it was recorded answers that the run is no longer its runner's, which a
+  runner takes for its end.
+- `renewLease` is never made again: the next one is.
+
+While the server works on an answer it sends a blank line every 10 seconds, which JSON ignores. A
+connection silent for three of them counts as lost, so a tool may run for minutes and a dead
+connection is still noticed in 30 seconds. An answer that started this way is a 200, whatever error
+its body then holds.
+
+Any operation may carry the live records that go before it (`events`), so a step waits for one
+request, not two.
+
+A computer's app updates apart from the server, so deploy the server first: it serves the runners of
+earlier versions, while a runner newer than its server finishes its turns but shows nothing live.
 
 Once a Stop is recorded on the run, or on the turn a child stops with, its session serves only its
 end: `renewLease` answers `cancelled` without extending the lease, the reads between a model step

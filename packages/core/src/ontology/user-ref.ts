@@ -172,12 +172,13 @@ export function userReferenceProblem(
 ): string | undefined {
   switch (status) {
     case "active":
+    case "pending":
       return undefined
     case null:
       return `[Sixb] ${path} references user '${id}', which does not exist.`
     case "unverifiable":
       return `[Sixb] ${path} references user '${id}', but this runtime has no auth storage to verify users. Configure storage with auth to write user references.`
     default:
-      return `[Sixb] ${path} references user '${id}', who is ${status}. Only active users can be newly referenced; existing references are kept.`
+      return `[Sixb] ${path} references user '${id}', who is ${status}. A suspended user cannot be newly referenced; existing references are kept.`
   }
 }

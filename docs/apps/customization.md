@@ -194,9 +194,10 @@ export default function SignIn({ state, actions }: AuthExperienceProps) {
 }
 ```
 
-When the link creates the person's account, the confirm state has `firstSignIn: true`, so the
-page asks for their name and passes it to `actions.confirmSignIn({ displayName })`. Sixb ignores a
-name that is not valid, or one given for an account that already exists.
+When someone signs in for the first time and the project doesn't know their name, the confirm state
+has `firstSignIn: true`, so the page asks for it and passes it to
+`actions.confirmSignIn({ displayName })`. Sixb ignores a name that is not valid, or one given for
+someone who already has one.
 
 The sign-in screen uses `app/globals.css` and your app metadata, but is not wrapped in
 `app/layout.tsx`. Sixb handles the credentials and session. See

@@ -30,6 +30,8 @@ const PLANNED_CLOSE_CODES = new Set([SERVICE_RESTART_CLOSE_CODE, GOING_AWAY_CLOS
 const SERVICE_RESTART_MIN_DELAY_MS = 50
 const SERVICE_RESTART_JITTER_MS = 100
 const SERVICE_RESTART_GRACE_MS = 1_500
+/** How many heartbeats' time a connection may stay silent. */
+const HEARTBEAT_PATIENCE = 2.5
 
 export interface ReconnectingSocketState {
   readonly connected: boolean
@@ -37,9 +39,16 @@ export interface ReconnectingSocketState {
   readonly error: string | null
 }
 
-/** Handed to `onMessage` so a stream-level error frame updates socket state + notifies the caller. */
-export interface ReconnectingSocketErrorSink {
+/** Handed to `onMessage`, for what a message says about the socket itself. */
+export interface ReconnectingSocketSink {
+  /** A stream-level error frame: updates the socket's state and notifies the caller. */
   reportError(message: string): void
+  /**
+   * The server says something at least every `everyMs`: from now on, a connection that stays silent
+   * well past it is dead, as after a computer slept, and is replaced. Nothing else tells: a dead
+   * connection has no close event for minutes.
+   */
+  expectHeartbeat(everyMs: number): void
 }
 
 export interface ReconnectingSocketOptions {
@@ -78,8 +87,8 @@ export interface ReconnectingSocketOptions {
   /** Close and reconnect when `readyWhen` does not pass within this duration. */
   readonly readyTimeoutMs?: number
   readonly readyTimeoutMessage?: string
-  /** Handle one inbound message; call `sink.reportError` for stream-level error frames. */
-  readonly onMessage: (data: unknown, sink: ReconnectingSocketErrorSink) => void
+  /** Handle one inbound message; `sink` hears what it says about the socket. */
+  readonly onMessage: (data: unknown, sink: ReconnectingSocketSink) => void
   /** Message surfaced when the socket itself errors (connection failure). */
   readonly connectionErrorMessage: string
   readonly onError?: (message: string) => void
@@ -141,11 +150,9 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
     options.onStateChange?.(next)
   }
 
-  const sink: ReconnectingSocketErrorSink = {
-    reportError(message: string) {
-      options.onError?.(message)
-      setState({ ...state, error: message })
-    },
+  const reportError = (message: string) => {
+    options.onError?.(message)
+    setState({ ...state, error: message })
   }
 
   const scheduleReconnect = (serviceRestart = false) => {
@@ -189,7 +196,7 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
     } catch (error) {
       if (stopped || generation !== connectionGeneration) return
       clearHandoff()
-      sink.reportError(error instanceof Error ? error.message : String(error))
+      reportError(error instanceof Error ? error.message : String(error))
       const retry =
         reconnect &&
         !(error instanceof SixbSessionEndedError) &&
@@ -204,12 +211,34 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
     socket = ws
     let subscribed = false
     let readyTimer: ReturnType<typeof setTimeout> | null = null
+    let silenceTimer: ReturnType<typeof setTimeout> | null = null
+    let silenceMs: number | null = null
 
     const clearReadyTimer = () => {
       if (readyTimer) {
         clearTimeout(readyTimer)
         readyTimer = null
       }
+    }
+
+    const heard = () => {
+      if (silenceTimer) clearTimeout(silenceTimer)
+      silenceTimer = silenceMs === null ? null : setTimeout(replaceSilent, silenceMs)
+    }
+
+    const sink: ReconnectingSocketSink = {
+      reportError,
+      expectHeartbeat(everyMs) {
+        silenceMs = everyMs * HEARTBEAT_PATIENCE
+        heard()
+      },
+    }
+
+    /** A dead connection answers no close either: it is left, not waited for. */
+    const replaceSilent = () => {
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
+      ws.close()
+      closed()
     }
 
     const subscribe = () => {
@@ -233,9 +262,7 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
             if (stopped || socket !== ws) return
             clearHandoff()
             try {
-              sink.reportError(
-                options.readyTimeoutMessage ?? "Websocket protocol handshake timed out."
-              )
+              reportError(options.readyTimeoutMessage ?? "Websocket protocol handshake timed out.")
             } finally {
               ws.close()
             }
@@ -247,6 +274,7 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
 
     ws.onmessage = (messageEvent) => {
       if (stopped) return
+      heard()
       if (options.subscribeWhen?.(messageEvent.data)) subscribe()
       if (options.readyWhen?.(messageEvent.data)) {
         clearReadyTimer()
@@ -259,11 +287,12 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
     ws.onerror = () => {
       if (stopped) return
       clearHandoff()
-      sink.reportError(options.connectionErrorMessage)
+      reportError(options.connectionErrorMessage)
     }
 
-    ws.onclose = (event?: { readonly code?: number }) => {
+    const closed = (event?: { readonly code?: number }) => {
       clearReadyTimer()
+      if (silenceTimer) clearTimeout(silenceTimer)
       if (socket === ws) {
         socket = null
       }
@@ -273,7 +302,7 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
       if (event?.code === SHARED_ACCESS_ENDED_CLOSE_CODE) {
         clearHandoff()
         stopped = true
-        sink.reportError(SHARED_ACCESS_ENDED)
+        reportError(SHARED_ACCESS_ENDED)
         setState({ connected: false, reconnecting: false, error: SHARED_ACCESS_ENDED })
         endClientSharedAccess(client)
         return
@@ -305,6 +334,7 @@ export function createReconnectingSocket(options: ReconnectingSocketOptions): Re
       setState({ connected: false, reconnecting: reconnect, error: state.error })
       scheduleReconnect()
     }
+    ws.onclose = closed
   }
 
   void connect()

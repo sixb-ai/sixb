@@ -229,7 +229,7 @@ class MagicLinkAuthStrategyImpl implements MagicLinkAuthStrategy {
       return null
     }
 
-    const firstSignIn = await this.wouldCreateUser({
+    const firstSignIn = await this.asksForName({
       email: magicLink.email,
       now,
       projectId: input.projectId,
@@ -287,7 +287,7 @@ class MagicLinkAuthStrategyImpl implements MagicLinkAuthStrategy {
       email: input.email,
     })
 
-    if (user) {
+    if (user && user.status !== "pending") {
       return user.status === "active"
     }
 
@@ -303,9 +303,9 @@ class MagicLinkAuthStrategyImpl implements MagicLinkAuthStrategy {
     return this.bootstrapUsers.has(input.email)
   }
 
-  // Completing the link creates an account only for an address with no user yet that holds an
-  // invitation or a bootstrap entry, the same rule storage applies at completion.
-  private async wouldCreateUser(input: {
+  // The first sign-in of someone whose name the project does not know. It takes an invitation or a
+  // bootstrap entry, the same rule storage applies at completion.
+  private async asksForName(input: {
     readonly email: string
     readonly now: Date
     readonly projectId: string
@@ -315,7 +315,7 @@ class MagicLinkAuthStrategyImpl implements MagicLinkAuthStrategy {
       projectId: input.projectId,
       email: input.email,
     })
-    if (user) {
+    if (user?.joinedAt || user?.displayName) {
       return false
     }
 

@@ -241,7 +241,10 @@ export class SqliteAgentInboxStore implements AgentInboxStore {
            WHERE project_id = ? AND thread_id = ?
              AND mode = 'steer' AND immediate = 0
              AND author_principal_type = ? AND author_principal_id = ?
-             AND (claimed_by_run_id IS NULL OR claimed_by_run_id <> ? OR claimed_by_token <> ?)
+             AND (
+               claimed_by_run_id IS NULL OR claimed_by_run_id <> ? OR claimed_by_token <> ?
+               OR (claimed_by_step = ? AND COALESCE(claimed_after_answer, 0) = ?)
+             )
            ORDER BY seq ASC`
         )
         .all(
@@ -250,7 +253,9 @@ export class SqliteAgentInboxStore implements AgentInboxStore {
           input.authorPrincipal.type,
           input.authorPrincipal.id,
           input.runId,
-          input.executionToken
+          input.executionToken,
+          input.stepIndex,
+          input.afterAnswer ? 1 : 0
         ) as AgentInboxRow[]
       if (unclaimed.length === 0) return []
 
@@ -302,10 +307,10 @@ export class SqliteAgentInboxStore implements AgentInboxStore {
         .query(
           `SELECT * FROM agent_thread_inbox
            WHERE project_id = ? AND thread_id = ?
-             AND claimed_by_run_id = ? AND claimed_by_token = ?
+             AND claimed_by_run_id = ?
            ORDER BY seq ASC`
         )
-        .all(input.projectId, input.threadId, input.runId, input.executionToken) as AgentInboxRow[]
+        .all(input.projectId, input.threadId, input.runId) as AgentInboxRow[]
       if (claimed.length === 0) return []
 
       const persisted = new Set(input.messageIds)

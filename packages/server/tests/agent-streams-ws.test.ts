@@ -41,6 +41,8 @@ import { createTestBrowserPolicy, nextWsMessage } from "./helpers"
 const projectId = "agent-ws-test-project"
 const runId = "agt_run_ws_1"
 const threadId = "thr_ws_1"
+// Guard proof: leave the heartbeat out; a computer that slept keeps listening to a dead connection.
+const CONNECTED = { type: "connected", channel: "agents", heartbeatMs: 15_000 }
 
 describe("parseAgentStreamMessage", () => {
   test("accepts the four message types and rejects invalid ones", () => {
@@ -64,13 +66,67 @@ describe("parseAgentStreamMessage", () => {
 })
 
 describe("/ws/agents", () => {
+  // Guard proof: drop the unanswered count from the heartbeat; each one keeps the socket from being
+  // idle, so a computer that vanished keeps its socket and its subscription.
+  test("closes the socket of a client that stopped answering, and no other", async () => {
+    await withAgentWsServer(async ({ baseUrl }) => {
+      const { host, hostname, port } = new URL(baseUrl)
+      jest.useFakeTimers()
+      let vanishedClosed = false
+      // It opens a socket, then answers nothing, not even a ping.
+      const vanished = await Bun.connect({
+        hostname,
+        port: Number(port),
+        socket: {
+          data() {},
+          close() {
+            vanishedClosed = true
+          },
+        },
+      })
+      const ws = new WebSocket(`ws://${host}/ws/agents`)
+      const closed: number[] = []
+      ws.onclose = (event) => closed.push(event.code)
+
+      try {
+        vanished.write(
+          [
+            "GET /ws/agents HTTP/1.1",
+            `Host: ${host}`,
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+            "\r\n",
+          ].join("\r\n")
+        )
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
+
+        for (let beat = 1; beat <= 12; beat += 1) {
+          jest.advanceTimersByTime(CONNECTED.heartbeatMs)
+          expect(await nextWsMessage(ws)).toEqual({ type: "heartbeat" })
+          // Its pong goes up before the answer to what it asks next.
+          ws.send(JSON.stringify({ type: "unsubscribe" }))
+          expect(await nextWsMessage(ws)).toMatchObject({ type: "unsubscribed" })
+          if (beat === 4) expect(vanishedClosed).toBe(false)
+        }
+        expect(vanishedClosed).toBe(true)
+        expect(closed).toEqual([])
+      } finally {
+        jest.useRealTimers()
+        ws.close()
+        vanished.end()
+      }
+    })
+  })
+
   test("streams project activity through one durable, visibility-filtered subscription", async () => {
     await withAgentWsServer(async ({ baseUrl, sixb }) => {
       await advanceDurableRun(sixb, { type: "agent.run.started", runId })
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(JSON.stringify({ type: "subscribe.activity" }))
         expect(await nextWsMessage(ws)).toEqual({ type: "subscribed.activity" })
 
@@ -101,7 +157,7 @@ describe("/ws/agents", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(JSON.stringify({ type: "subscribe.activity" }))
         expect(await nextWsMessage(ws)).toEqual({ type: "subscribed.activity" })
 
@@ -148,7 +204,7 @@ describe("/ws/agents", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(JSON.stringify({ type: "subscribe", runId }))
 
         expect(await nextWsMessage(ws)).toEqual({
@@ -207,7 +263,7 @@ describe("/ws/agents", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         jest.useFakeTimers()
         ws.send(JSON.stringify({ type: "subscribe", runId }))
         expect(await nextWsMessage(ws)).toEqual({ type: "subscribed", runId, afterCursor: null })
@@ -275,7 +331,7 @@ describe("/ws/agents", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(JSON.stringify({ type: "subscribe", runId }))
         expect(await nextWsMessage(ws)).toEqual({
           type: "subscribed",
@@ -302,7 +358,7 @@ describe("/ws/agents", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(JSON.stringify({ type: "replay", runId: "agt_run_ws_replay" }))
 
         expect(await nextWsMessage(ws)).toMatchObject({
@@ -344,7 +400,7 @@ describe("/ws/agents", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(
           JSON.stringify({
             type: "subscribe",
@@ -499,7 +555,7 @@ describe("a sub-agent's live stream", () => {
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
 
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         ws.send(JSON.stringify({ type: "subscribe", runId: childId }))
 
         expect(await nextWsMessage(ws)).toEqual({
@@ -585,7 +641,7 @@ describe("a turn opened late", () => {
 
       const ws = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
       try {
-        expect(await nextWsMessage(ws)).toEqual({ type: "connected", channel: "agents" })
+        expect(await nextWsMessage(ws)).toEqual(CONNECTED)
         // The broker hands a long backlog over in pages: read until the newest chunk arrives.
         const lastChunkIndex = chunkIndex - 1
         const messages = collectUntil(
@@ -632,7 +688,7 @@ describe("a turn opened late", () => {
         const lastCursor = (records.at(-1)?.record as { cursor: string }).cursor
         const resumed = new WebSocket(`${baseUrl.replace("http://", "ws://")}/ws/agents`)
         try {
-          expect(await nextWsMessage(resumed)).toEqual({ type: "connected", channel: "agents" })
+          expect(await nextWsMessage(resumed)).toEqual(CONNECTED)
           const resumedMessages = collectUntil(
             resumed,
             (message) => message.type === "run.snapshot"

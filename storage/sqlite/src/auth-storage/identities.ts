@@ -77,9 +77,9 @@ export class SqliteAuthUserIdentityStore implements AuthUserIdentityStore {
     return row ? rowToIdentityRecord(row) : null
   }
 
-  async listForUser(params: {
+  async listForUsers(params: {
     readonly projectId: string
-    readonly userId: string
+    readonly userIds: readonly string[]
   }): Promise<readonly UserIdentityRecord[]> {
     const rows = this.db
       .query(
@@ -87,11 +87,11 @@ export class SqliteAuthUserIdentityStore implements AuthUserIdentityStore {
         SELECT *
         FROM auth_user_identities
         WHERE project_id = ?
-          AND user_id = ?
+          AND user_id IN (SELECT value FROM json_each(?))
         ORDER BY created_at ASC, strategy_id ASC, subject ASC
       `
       )
-      .all(params.projectId, params.userId) as SqliteAuthUserIdentityRow[]
+      .all(params.projectId, JSON.stringify(params.userIds)) as SqliteAuthUserIdentityRow[]
 
     return rows.map(rowToIdentityRecord)
   }

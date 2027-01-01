@@ -1461,6 +1461,7 @@ describe("SixbHost auth member management", () => {
     ])
     expect(options.capabilities).toEqual({
       invite: true,
+      editProfiles: false,
       assignGroups: true,
       suspend: true,
       serviceAccounts: true,
@@ -1529,16 +1530,22 @@ describe("SixbHost auth member management", () => {
     )
 
     expect(capabilities.get("usr_self")).toEqual({
+      editProfile: false,
+      changeEmail: false,
       assignGroups: true,
       suspend: false,
       reactivate: false,
     })
     expect(capabilities.get("usr_active")).toEqual({
+      editProfile: false,
+      changeEmail: false,
       assignGroups: true,
       suspend: true,
       reactivate: false,
     })
     expect(capabilities.get("usr_suspended")).toEqual({
+      editProfile: false,
+      changeEmail: false,
       assignGroups: true,
       suspend: false,
       reactivate: true,
@@ -1601,6 +1608,7 @@ describe("SixbHost auth member management", () => {
     const options = await sixb.auth.getMembershipOptions(caller)
     expect(options.capabilities).toEqual({
       invite: false,
+      editProfiles: false,
       assignGroups: false,
       suspend: false,
       serviceAccounts: false,

@@ -70,3 +70,11 @@ export function createCopiedAgentContextCheckpointId(): string {
 export function createAgentRunExecutionToken(): string {
   return `agt_exec_${randomUUID()}`
 }
+
+/**
+ * The execution token a remote runner's claim starts the run under. The same claim always names
+ * the same one, so a claim asked again after its answer was lost is recognized as its own.
+ */
+export function agentRunClaimExecutionToken(runId: string, claimId: string): string {
+  return `agt_exec_${createHash("sha256").update(`${runId}\0${claimId}`).digest("hex")}`
+}

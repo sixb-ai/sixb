@@ -12,7 +12,6 @@ import type {
   AgentRunRecord,
   AgentThreadParticipantRecord,
   AgentThreadRecord,
-  AppendAgentMessageInput,
   ConversationAgentRunRecord,
   ExecutionRecord,
   SubagentRunRecord,
@@ -38,6 +37,7 @@ import {
 } from "./run-environment"
 import { recordFate } from "./run-fate"
 import { sandboxStopOf, sandboxStoppedError } from "./run-sandbox"
+import { RunWork } from "./run-work"
 import { SubagentCoordinator } from "./subagent-tools"
 import { type AgentTurnRuntime, createAgentTurnRuntime } from "./turn-runtime"
 import type { AgentExecutionContext, AgentRunSettings } from "./types"
@@ -104,8 +104,7 @@ export async function runConversationTurn(input: {
   let environment: ConversationAgentExecutionEnvironment | null = null
   let runtime: AgentTurnRuntime | null = null
   let delegation: SubagentCoordinator | undefined
-  // The answer so far: a turn that fails keeps the steps it completed.
-  let work: readonly AppendAgentMessageInput[] | undefined
+  const work = new RunWork(session)
   // A user cancel joins the turn's abort sources, so it stops the model stream as a shutdown does.
   const turnSignal = AbortSignal.any([signal, session.cancelled])
 
@@ -187,9 +186,7 @@ export async function runConversationTurn(input: {
           ? {}
           : { bytesPerToken: environment.bytesPerToken }),
       },
-      onWork: (messages) => {
-        work = messages
-      },
+      work,
     })
   } catch (caughtError) {
     let error = caughtError
@@ -234,7 +231,7 @@ export async function runConversationTurn(input: {
       session,
       aborted ? "cancelled" : "failed",
       interrupted ? new AgentTurnInterruptedError(run.id) : error,
-      !aborted && work && work.length > 0 ? work : undefined,
+      aborted ? [] : work.messages,
       environmentSaveFailed ? [WORKSPACE_NOT_SAVED_DIAGNOSTIC] : []
     )
     if (finalized) {
@@ -246,6 +243,7 @@ export async function runConversationTurn(input: {
     // Its runner stopped: it releases the run rather than calls it done.
     if (signal.aborted) throw error
   } finally {
+    work.close()
     delegation?.close()
     runtime?.dispose()
     await environment?.dispose()
@@ -258,9 +256,8 @@ async function prepareConversationTurn(
   settings: AgentRunSettings
 ) {
   const { run } = session
-  const turn = await session.context()
+  const [turn, runPlan] = await Promise.all([session.context(), session.plan()])
   const { thread, execution, participants } = turn
-  const runPlan = await session.plan()
   const plan = resolveRunPlan(runPlan, {
     model: await session.models.language(runPlan.model),
     recordedModel: await session.models.language(runPlan.model, { measures: false }),

@@ -1,6 +1,11 @@
 import { getApiPublicOrigin } from "../runtime/public-origin"
-import type { Storage, UserStatus } from "../storage"
-import { toUserProfile, type UserProfile } from "../users/execution"
+import type { Storage, UserAttributeValue, UserStatus } from "../storage"
+import {
+  createUserAttributeCatalog,
+  createUserProfileOf,
+  type UserAttributeCatalog,
+  type UserProfile,
+} from "../users"
 
 /** A member to seed, with the fields the member directory shows. */
 export interface TestUser {
@@ -8,6 +13,8 @@ export interface TestUser {
   readonly email: string
   readonly displayName?: string
   readonly avatarUrl?: string
+  /** Values of the project's user attributes, by id. */
+  readonly attributes?: Readonly<Record<string, UserAttributeValue>>
   /** Defaults to `"active"`. */
   readonly status?: UserStatus
 }
@@ -17,13 +24,22 @@ export interface TestUser {
  * `userRef(id)`. Ids and emails must be unique in the project. Returns their profiles, in order.
  */
 export async function seedTestUsers(
-  host: { readonly id: string; readonly storage: Pick<Storage, "auth"> },
+  host: {
+    readonly id: string
+    readonly storage: Pick<Storage, "auth">
+    readonly definitions?: { readonly userAttributes: UserAttributeCatalog }
+  },
   users: readonly TestUser[]
 ): Promise<UserProfile[]> {
   const store = host.storage.auth?.users
   if (!store) {
     throw new Error("[Sixb] seedTestUsers needs storage with auth, such as InMemoryStorage.")
   }
+
+  const profileOf = createUserProfileOf({
+    attributes: host.definitions?.userAttributes ?? createUserAttributeCatalog(),
+    apiPublicOrigin: () => getApiPublicOrigin(host),
+  })
 
   // A millisecond apart: the directory lists members oldest first, so it keeps the order given.
   const seededAt = Date.now()
@@ -34,7 +50,7 @@ export async function seedTestUsers(
       projectId: host.id,
       createdAt: new Date(seededAt + index),
     })
-    profiles.push(toUserProfile(record, getApiPublicOrigin(host)))
+    profiles.push(profileOf(record))
   }
   return profiles
 }

@@ -2745,6 +2745,8 @@ function withFlakyAgentFinishStorage(storage: Storage, failTimes: number): Stora
       finishQueued: (input) => agents.runs.finishQueued(input),
       reclaim: (input) => agents.runs.reclaim(input),
       confirmExecutionOwnership: (input) => agents.runs.confirmExecutionOwnership(input),
+      saveWork: (input) => agents.runs.saveWork(input),
+      getWork: (params) => agents.runs.getWork(params),
       requestCancel: (input) => agents.runs.requestCancel(input),
       getById: (params) => agents.runs.getById(params),
       getByIds: (params) => agents.runs.getByIds(params),
@@ -2798,6 +2800,8 @@ function withAlwaysFailingTransactionalFinish(storage: Storage): Storage {
       finishQueued: (input) => agents.runs.finishQueued(input),
       reclaim: (input) => agents.runs.reclaim(input),
       confirmExecutionOwnership: (input) => agents.runs.confirmExecutionOwnership(input),
+      saveWork: (input) => agents.runs.saveWork(input),
+      getWork: (params) => agents.runs.getWork(params),
       requestCancel: (input) => agents.runs.requestCancel(input),
       getById: (params) => agents.runs.getById(params),
       getByIds: (params) => agents.runs.getByIds(params),
@@ -13907,6 +13911,167 @@ describe("AgentWorker", () => {
     ).toMatchObject({ activeRunId: null })
   })
 
+  // Guard proof: drop keepStep from onStepEnd in runAgentTurn, or in runSubagent; a runner that
+  // disappears, as a computer that goes to sleep, takes every step it finished with it.
+  test("keeps each step of a turn and of a child as it finishes", async () => {
+    const steppingModel = () => {
+      let calls = 0
+      return new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async (options) => {
+          calls += 1
+          if (calls > 2) return untilAborted(options)
+          return toolCallStream(`call_${calls}`, "bash", { command: "ls" })
+        },
+      })
+    }
+    const keptSteps = async (storage: AgentStorage, id: string) =>
+      JSON.stringify(await storage.runs.getWork({ projectId: PROJECT_ID, id }))
+    const bothSteps = (storage: AgentStorage, id: string) =>
+      waitFor(async () => (await keptSteps(storage, id)).includes("call_2") || null, {
+        label: "both steps kept",
+      })
+
+    const sixb = buildSixb(steppingModel(), new InMemoryBroker(), new RecordingSandboxFactory())
+    const storage = agentStorageOf(sixb)
+    const request = await requestAgent(sixb, { text: "go" })
+    const worker = new AgentWorker(sixb, workerOptions())
+    await worker.start()
+    try {
+      await bothSteps(storage, request.run.id)
+      expect(await keptSteps(storage, request.run.id)).toContain("call_1")
+    } finally {
+      await worker.stop()
+    }
+    // Its thread has them once it ended, and nothing keeps them twice.
+    expect(await keptSteps(storage, request.run.id)).toBe("[]")
+
+    const family = buildSixb(steppingModel(), new InMemoryBroker(), new RecordingSandboxFactory())
+    const {
+      children: [spawned],
+    } = await spawnChildOfRunningTurn(family, { text: "Delegate." })
+    if (!spawned) throw new Error("Expected the child.")
+    const stop = new AbortController()
+    const ran = runChildren(family, [spawned.runId], stop.signal)
+    try {
+      await bothSteps(agentStorageOf(family), spawned.runId)
+    } finally {
+      stop.abort(new DOMException("The worker stopped.", "AbortError"))
+      await ran
+    }
+  })
+
+  // Guard proof: drop onToolCalls from runAgentTurn, or from runSubagent; whoever ends the run
+  // while its tool runs keeps no word of the call, and the next turn does it again.
+  test("keeps a call of a turn and of a child before it answers", async () => {
+    const callOnce = () => {
+      let calls = 0
+      return new WorkerTestModel({
+        modelId: "mock-model",
+        stream: async () => {
+          calls += 1
+          return calls > 1
+            ? answerStream("Sent.")
+            : toolCallStream("call_1", "send_report", { to: "Ava" })
+        },
+      })
+    }
+    const sender = () => {
+      const sent = Promise.withResolvers<void>()
+      const tool = defineAgentTool("send_report")
+        .description("Send the report.")
+        .input({ to: "string" })
+        .run(async ({ input }) => {
+          await sent.promise
+          return { sentTo: input.to }
+        })
+      return { sent, tool }
+    }
+    const keptUnanswered = (storage: AgentStorage, id: string) =>
+      waitFor(
+        async () => {
+          const steps = await storage.runs.getWork({ projectId: PROJECT_ID, id })
+          return steps.flatMap(({ messages }) => messages.flatMap(({ parts }) => parts)).at(-1)
+        },
+        { label: "the call kept" }
+      )
+    const unanswered = {
+      type: "tool-call",
+      toolName: "send_report",
+      state: "output-error",
+      errorText: expect.stringContaining("it may have run"),
+    }
+
+    const turn = sender()
+    const sixb = buildSixb(callOnce(), new InMemoryBroker(), new RecordingSandboxFactory(), {
+      agentTools: [turn.tool],
+    })
+    const request = await requestAgent(sixb, { text: "Send it." })
+    const worker = new AgentWorker(sixb, workerOptions())
+    await worker.start()
+    try {
+      expect(await keptUnanswered(agentStorageOf(sixb), request.run.id)).toMatchObject(unanswered)
+      turn.sent.resolve()
+      await waitForTerminalRun(agentStorageOf(sixb), request.run.id)
+    } finally {
+      turn.sent.resolve()
+      await worker.stop()
+    }
+    // A call that answered says what it answered.
+    const { messages } = await agentStorageOf(sixb).messages.list({
+      projectId: PROJECT_ID,
+      threadId: request.run.threadId,
+    })
+    expect(JSON.stringify(messages)).toContain('"sentTo":"Ava"')
+    expect(JSON.stringify(messages)).not.toContain("it may have run")
+
+    const child = sender()
+    const family = buildSixb(callOnce(), new InMemoryBroker(), new RecordingSandboxFactory(), {
+      agentTools: [child.tool],
+    })
+    const {
+      children: [spawned],
+    } = await spawnChildOfRunningTurn(family, { text: "Delegate." })
+    if (!spawned) throw new Error("Expected the child.")
+    const ran = runChildren(family, [spawned.runId])
+    try {
+      expect(await keptUnanswered(agentStorageOf(family), spawned.runId)).toMatchObject(unanswered)
+    } finally {
+      child.sent.resolve()
+      await ran
+    }
+  })
+
+  // Guard proof: leave out a step without content in subagentStepMessages; the steps after it are
+  // then counted, and their requests weighed, one too early.
+  test("keeps a child's step in which its model said nothing", async () => {
+    let calls = 0
+    const model = new WorkerTestModel({
+      modelId: "mock-model",
+      stream: async () => {
+        calls += 1
+        return calls > 1
+          ? answerStream("Done.")
+          : stream([{ type: "stream-start", warnings: [] }, finish("pause")])
+      },
+    })
+    const family = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory())
+    const {
+      children: [spawned],
+    } = await spawnChildOfRunningTurn(family, { text: "Delegate." })
+    if (!spawned) throw new Error("Expected the child.")
+    await runChildren(family, [spawned.runId])
+
+    const storage = agentStorageOf(family)
+    const run = await storage.runs.getById({ projectId: PROJECT_ID, id: spawned.runId })
+    const { messages } = await storage.messages.list({
+      projectId: PROJECT_ID,
+      threadId: run?.threadId ?? "",
+    })
+    const answer = messages.find((message) => message.role === "assistant")
+    expect(answer?.parts.map((part) => part.type)).toEqual(["step-start", "step-start", "text"])
+  })
+
   test("drain lets a running turn finish as succeeded without claiming new turns", async () => {
     // Regression proof: have `drain()` call `stop()` directly; the first turn ends cancelled with
     // `finishReason: "interrupted"` instead of answering.
@@ -14201,7 +14366,8 @@ describe("AgentWorker", () => {
         1_000
       )
       expect(run).toMatchObject({ status: "failed", attempt: 1 })
-      expect(reads.count).toBe(MAX_AGENT_DELIVERY_ATTEMPTS)
+      // Each preparation reads the execution twice: for the turn's context, and for its plan.
+      expect(reads.count).toBe(2 * MAX_AGENT_DELIVERY_ATTEMPTS)
       expect(
         await storage.threads.getById({ projectId: PROJECT_ID, id: request.run.threadId })
       ).toMatchObject({ activeRunId: null })
@@ -15307,6 +15473,143 @@ describe("agent tools act as the requester", () => {
     }
   })
 
+  describe("a computer whose child cannot be claimed", () => {
+    /** Runs a turn that delegates, then waits, on a computer whose storage `breaks`. */
+    async function delegateWhile(
+      breaks: (runs: AgentStorage["runs"], childRunId: string) => void,
+      answered: (request: Request, answer: Response) => Response = (_request, answer) => answer
+    ) {
+      let childRunId = ""
+      const childModel = new WorkerTestModel({
+        providerId: "gateway",
+        modelId: "child-model",
+        stream: async () => answerStream("The delegated fact is 42."),
+      })
+      const parentModel = delegatingParentModel({
+        childRunId: () => childRunId,
+        childModel: { provider: childModel.providerId, modelId: childModel.modelId },
+      })
+      const sixb = buildSixb(parentModel, new InMemoryBroker(), new RecordingSandboxFactory(), {
+        models: { language: [parentModel, childModel] },
+      })
+      const storage = agentStorageOf(sixb)
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), "sixb-computer-folder-")))
+      const runFilesRoot = realpathSync(mkdtempSync(join(tmpdir(), "sixb-computer-runs-")))
+      const request = await requestAgent(sixb, {
+        text: "Delegate this.",
+        runsOn: "computer",
+        computer: { id: "laptop", name: "Laptop", folder },
+      })
+      childRunId = createSubagentRunId(request.run.id, "research")
+      breaks(storage.runs, childRunId)
+      const api = createSixbApi(
+        new SixbServer({ host: sixb as never, quiet: true, browser: createTestBrowserPolicy() })
+      )
+      const reported: unknown[] = []
+      const runner = new ComputerRunner({
+        apiUrl: "http://api.localhost",
+        authorization: async () => "",
+        computer: async () => ({ id: "laptop", name: "Laptop" }),
+        folder,
+        runFilesRoot,
+        fetch: async (outgoing) => answered(outgoing, await api.fetch(outgoing)),
+        openSandbox: async () => new RecordingSandbox("computer"),
+        onFailure: (error) => reported.push(error),
+      })
+
+      jest.useFakeTimers()
+      const logged = spyOn(console, "error").mockImplementation(() => {})
+      try {
+        const ran = runner.runTurn(request.run.id, new AbortController().signal)
+        const turn = await underFakeTime(
+          () => terminalRun(storage, request.run.id),
+          "the computer's turn"
+        )
+        expect(await ran).toBe(true)
+        const messages = await listMessages(storage, request.run.threadId)
+        const parts = messages.flatMap((message) => message.parts)
+        const child = await storage.runs.getById({ projectId: PROJECT_ID, id: childRunId })
+        return { turn, child, parts, reported }
+      } finally {
+        logged.mockRestore()
+        jest.useRealTimers()
+        rmSync(folder, { recursive: true, force: true })
+        rmSync(runFilesRoot, { recursive: true, force: true })
+      }
+    }
+
+    const unavailable = () => Promise.reject(new Error("Connection terminated unexpectedly."))
+    /** Storage that refuses to start the child, `times` times. */
+    const failingStarts = (runs: AgentStorage["runs"], childRunId: string, times: number) => {
+      const start = runs.start.bind(runs)
+      let failures = 0
+      runs.start = (input) => {
+        if (input.id !== childRunId || failures === times) return start(input)
+        failures += 1
+        return unavailable()
+      }
+    }
+
+    // Guard proof: claim once in claimChildOverHttp; the child is never claimed again, and fails.
+    test("claims it again while storage fails, and gets its answer", async () => {
+      const { turn, child, reported } = await delegateWhile((runs, childRunId) =>
+        failingStarts(runs, childRunId, 3)
+      )
+
+      expect(child).toMatchObject({
+        status: "succeeded",
+        result: { text: "The delegated fact is 42." },
+      })
+      expect(turn).toMatchObject({ status: "succeeded" })
+      expect(reported).toEqual([])
+    })
+
+    // Guard proof: name each try's claim anew in claimChildOverHttp; the child is held by a claim no
+    // one heard of, and ends interrupted once its lease lapses.
+    test("holds the child it claimed already, when that answer was lost", async () => {
+      let claims = 0
+      const { turn, child } = await delegateWhile(
+        () => {},
+        (request, answer) => {
+          if (!request.url.endsWith("/children.claim")) return answer
+          claims += 1
+          return claims === 1 ? new Response("Internal error", { status: 500 }) : answer
+        }
+      )
+
+      expect(claims).toBe(2)
+      expect(child).toMatchObject({ status: "succeeded", attempt: 1 })
+      expect(turn).toMatchObject({ status: "succeeded" })
+    })
+
+    // Regression proof: throw the claim's error in place of children.fail; the child stays queued,
+    // and the turn waits for it until someone stops it.
+    test("fails it once claiming it keeps failing, and the turn goes on, told why", async () => {
+      const { turn, child, parts, reported } = await delegateWhile((runs, childRunId) =>
+        failingStarts(runs, childRunId, Number.POSITIVE_INFINITY)
+      )
+
+      const why = expect.stringContaining("The subagent could not start, so it did nothing.")
+      expect(child).toMatchObject({ status: "failed", error: { message: why } })
+      expect(JSON.stringify(toolOutput(parts, "wait"))).toEqual(why)
+      expect(turn).toMatchObject({ status: "succeeded" })
+      expect(reported).toHaveLength(1)
+    })
+
+    // Guard proof: drop stopTurn from the computer runner's claim; the turn waits forever.
+    test("ends the turn, with its steps, when it can neither start nor end it", async () => {
+      const { turn, parts } = await delegateWhile((runs, childRunId) => {
+        failingStarts(runs, childRunId, Number.POSITIVE_INFINITY)
+        const finishQueued = runs.finishQueued.bind(runs)
+        runs.finishQueued = (input) =>
+          input.id === childRunId && input.status === "failed" ? unavailable() : finishQueued(input)
+      })
+
+      expect(turn).toMatchObject({ status: "cancelled", finishReason: "interrupted" })
+      expect(parts).toContainEqual(expect.objectContaining({ toolCallId: "spawn-child" }))
+    })
+  })
+
   // Every sixb opened in a folder shares the computer's files directories: a thread's next turn
   // can start in one while the last turn's release, in another, still removes the directory.
   // Regression proof: resolve holdRunFiles without its lock; the next turn opens while the last
@@ -16164,8 +16467,8 @@ describe("context within a turn", () => {
 
   test("records on each step what its request sent: the prompt by section, the tools, the history", async () => {
     // Reproduce: leave systemPromptSize out of the turn context runEnvironment builds; the steps
-    // then count the whole prompt as Sixb's own, without the project's instructions. Drop the
-    // recordStepRequests calls from runAgentTurn instead, and no step records anything.
+    // then count the whole prompt as Sixb's own, without the project's instructions. Drop
+    // `request` from what runAgentTurn gives turnStepMessages, and no step records anything.
     const requests: LanguageModelRequest[] = []
     const model = chapterReadingModel({ chapters: 1, requests })
     const sixb = buildSixb(model, new InMemoryBroker(), new RecordingSandboxFactory(), {
@@ -17364,7 +17667,7 @@ describe("context of a child and of a workflow step", () => {
   )
 
   test("a child weighs its continuation by what it replays after its run cleared results", async () => {
-    // Reproduce: drop the markReducedSteps call from subagentWorkMessages; the continuation then
+    // Reproduce: drop `reduced` from subagentStepMessages; the continuation then
     // goes by the cleared call and a rate measured on it, and its first call replays every
     // chapter, past the 83,616-token limit. Drop `replaysReduced` from the summary's input limit
     // instead; its summary then reads that whole replay at once, past the limit too.
@@ -17488,7 +17791,7 @@ describe("context of a child and of a workflow step", () => {
   })
 
   // Reproduce: pass no toolOutputs to startAgentEnvironment in startSubagentEnvironment, or no
-  // outputFileOf to subagentWorkMessages; the continuation's new sandbox then lacks the file the
+  // outputFileOf to subagentStepMessages; the continuation's new sandbox then lacks the file the
   // child's preview names.
   test("a child saves a large output in its own sandbox, and its continuation's has it again", async () => {
     const ANSWERS = ["The second edition."]
@@ -17636,7 +17939,7 @@ describe("tool outputs too large for the context", () => {
   // Reproduce: return `tools` as they are from ToolOutputFiles.wrap; the model then reads the
   // whole report. Pass no toolOutputs to startAgentEnvironment in createConversationAgentEnvironment;
   // the next turn's sandbox then lacks the file its preview names. Pass no outputFileOf to
-  // agentTraceFromModelSteps in runAgentTurn; the part then names no stored file.
+  // turnStepMessages in runAgentTurn; the part then names no stored file.
   test("reach the model as a preview, in a file every later turn's sandbox has again", async () => {
     const calls: LanguageModelRequest[] = []
     const model = new WorkerTestModel({

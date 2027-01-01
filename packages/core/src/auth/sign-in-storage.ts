@@ -5,7 +5,9 @@ import {
   AuthStorageError,
   type AuthStorageErrorCode,
   type CompleteSignInResult,
+  type UserAttributeChanges,
 } from "../storage/auth"
+import type { UserProfileOf } from "../users"
 import { signInEvents } from "./member-events"
 
 /** Refusals that use up the link or the attempt they refuse, which stays used. */
@@ -16,14 +18,17 @@ const REFUSALS: ReadonlySet<AuthStorageErrorCode> = new Set([
 ])
 
 /**
- * The auth storage a strategy completes a sign-in on: what the sign-in tells the project is logged
- * in the transaction that completes it, and a strategy need not know.
+ * The auth storage a strategy completes a sign-in on. It sets the attributes the claims fill, and
+ * logs what the sign-in tells the project in the transaction that completes it: a strategy need not
+ * know of either.
  */
 export function signInAuthStorage(
   host: {
     readonly projectId: string
     readonly storage: Pick<Storage, "transaction">
-    readonly apiPublicOrigin: () => string | undefined
+    /** The attributes an identity provider's claims fill. */
+    readonly providerAttributes: (claims: Readonly<Record<string, unknown>>) => UserAttributeChanges
+    readonly profileOf: UserProfileOf
   },
   auth: AuthStorage
 ): AuthStorage {
@@ -38,7 +43,7 @@ export function signInAuthStorage(
         return signIn(tx.auth).catch(refusal)
       },
       (completed) =>
-        completed instanceof AuthStorageError ? [] : signInEvents(completed, host.apiPublicOrigin())
+        completed instanceof AuthStorageError ? [] : signInEvents(completed, host.profileOf)
     )
 
     if (result instanceof AuthStorageError) throw result
@@ -47,7 +52,10 @@ export function signInAuthStorage(
 
   const completions: Pick<AuthStorage, "completeMagicLinkSignIn" | "completeOidcSignIn"> = {
     completeMagicLinkSignIn: (input) => complete((tx) => tx.completeMagicLinkSignIn(input)),
-    completeOidcSignIn: (input) => complete((tx) => tx.completeOidcSignIn(input)),
+    completeOidcSignIn: (input) => {
+      const attributes = host.providerAttributes(input.claims ?? {})
+      return complete((tx) => tx.completeOidcSignIn({ ...input, attributes }))
+    },
   }
 
   return new Proxy(auth, {

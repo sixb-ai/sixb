@@ -52,6 +52,7 @@ function createRuntime(
     groups: [securityAdmins, commercial, finance],
     membershipPolicies: options.membershipPolicies ?? [defaultMembershipPolicy()],
     roles: options.roles,
+    users: { attributes: { jobTitle: { schema: "string", label: "Job title" } } },
     auth: magicLink({
       allowedDomains: ["acme.com"],
       async sendMagicLink() {},
@@ -294,7 +295,14 @@ describe("auth member routes", () => {
     expect(await options.json()).toEqual({
       groups: [{ id: "commercial" }],
       serviceAccountGroups: [],
-      capabilities: { invite: true, assignGroups: true, suspend: true, serviceAccounts: false },
+      userAttributes: [{ id: "jobTitle", schema: "string", label: "Job title" }],
+      capabilities: {
+        invite: true,
+        editProfiles: false,
+        assignGroups: true,
+        suspend: true,
+        serviceAccounts: false,
+      },
     })
     expect(list.status).toBe(200)
     expect(body.members.map((member) => member.user.id)).toEqual([
@@ -312,6 +320,69 @@ describe("auth member routes", () => {
     })
     expect(body.members[1]?.lastActiveAt).toBeUndefined()
     expect(body.total).toBe(2)
+  })
+
+  // Reads the member back from the list, as Settings does.
+  test("edits a pending member's profile for whoever may edit profiles", async () => {
+    const { app, storage } = createRuntime({
+      membershipPolicies: [
+        defineMembershipPolicy("profiles", {
+          grantedTo: [securityAdmins],
+          scope: [commercial],
+          can: ["editProfiles"],
+        }),
+      ],
+    })
+    const admin = await seedAdminSession(storage)
+    await storage.auth.users.addPending({ id: "usr_ava", projectId, email: "ava@acme.com" })
+    await seedUser(storage, { id: "usr_finance", groupIds: ["finance"] })
+    const patch = async (userId: string, body: Record<string, unknown>) => {
+      const response = await app.fetch(
+        jsonRequest(`/api/auth/members/${userId}`, {
+          method: "PATCH",
+          cookie: admin.cookie,
+          csrfHeader: admin.csrfHeader,
+          body,
+        })
+      )
+      return { status: response.status, body: (await response.json()) as { error?: string } }
+    }
+
+    const edited = await patch("usr_ava", {
+      displayName: "Ava Stone",
+      attributes: { jobTitle: "Estimator" },
+    })
+    const profile = {
+      id: "usr_ava",
+      email: "ava@acme.com",
+      displayName: "Ava Stone",
+      status: "pending",
+      attributes: { jobTitle: "Estimator" },
+    }
+    expect(edited).toMatchObject({ status: 200, body: { member: { user: profile } } })
+
+    const list = await app.fetch(jsonRequest("/api/auth/members", { cookie: admin.cookie }))
+    const { members } = (await list.json()) as {
+      readonly members: readonly { readonly user: { readonly id: string } }[]
+    }
+    expect(members.find((member) => member.user.id === "usr_ava")).toMatchObject({
+      user: profile,
+      managedAttributeIds: [],
+      capabilities: {
+        editProfile: true,
+        changeEmail: false,
+        assignGroups: false,
+        suspend: false,
+        reactivate: false,
+      },
+    })
+
+    expect((await patch("usr_ava", { attributes: { jobTitle: 3 } })).status).toBe(400)
+    // Refused alike whether or not another member has the address.
+    for (const email of ["usr_finance@acme.com", "nobody@acme.com"]) {
+      expect((await patch("usr_ava", { email })).status).toBe(403)
+    }
+    expect((await patch("usr_finance", { attributes: { jobTitle: "CFO" } })).status).toBe(404)
   })
 
   test("updates groups and maps out-of-scope access to the right statuses", async () => {

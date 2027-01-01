@@ -153,6 +153,7 @@ function profileOf(
       email: "morgan@example.com",
       displayName: "Morgan Reyes",
       status: "active",
+      attributes: {},
       ...(avatarUrl ? { avatarUrl } : {}),
     },
     managedFields,

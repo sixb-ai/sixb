@@ -436,6 +436,17 @@ describe("adding and removing participants", () => {
     ).rejects.toMatchObject({ code: "invalid_participant" })
     await expect(add([])).rejects.toMatchObject({ code: "invalid_participant" })
 
+    // Someone added but not signed in could not read it yet.
+    await host.storage.auth?.users.addPending({
+      projectId,
+      id: "usr_pending",
+      email: "newcomer@example.com",
+    })
+    await expect(add([{ type: "user", id: "usr_pending" }])).rejects.toMatchObject({
+      code: "invalid_participant",
+      message: "[Sixb] User 'usr_pending' has not signed in yet.",
+    })
+
     // Guard proof: drop the userCanRunAgent check in activeUsers; Dan is then added, though he
     // could never read the thread.
     await signedIn(host, "usr_dan", { "run:agent": false })
@@ -474,7 +485,7 @@ describe("adding and removing participants", () => {
     await expect(add([{ email: "gone@example.com" }])).rejects.toMatchObject({
       code: "invalid_participant",
       message:
-        "[Sixb] Agent thread participant references user 'gone@example.com', who is suspended. Only active users can be newly referenced; existing references are kept.",
+        "[Sixb] Agent thread participant references user 'gone@example.com', who is suspended. A suspended user cannot be newly referenced; existing references are kept.",
     })
     await expect(add([{ email: "usr_alice@example.com" }])).rejects.toMatchObject({
       code: "invalid_participant",

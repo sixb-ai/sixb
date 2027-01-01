@@ -1,6 +1,6 @@
 {
   "name": "@sixb/orchestrator",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "description": "Bridges Sixb runtime events to the runs that workers claim",
   "keywords": [
     "sixb",

@@ -304,19 +304,24 @@ export function buildView({ outdir, seconds }: { outdir: string; seconds?: numbe
 export function typegenView({
   path,
   objectTypes,
+  userAttributes,
   skipped,
   written,
 }: {
   path: string
   objectTypes: number
+  userAttributes: number
   skipped: boolean
   written: boolean
 }): string {
   return screen(
     headline(
       skipped ? "idle" : "ok",
-      `Ontology types ${skipped ? "skipped" : written ? "generated" : "current"}`,
-      plural(objectTypes, "object type"),
+      `Types ${skipped ? "skipped" : written ? "generated" : "current"}`,
+      [
+        plural(objectTypes, "object type"),
+        ...(userAttributes > 0 ? [plural(userAttributes, "user attribute")] : []),
+      ].join(` ${glyph.dot} `),
       relativePath(path)
     )
   )

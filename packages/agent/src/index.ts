@@ -41,7 +41,6 @@ export type {
   RunSandbox,
 } from "./run-sandbox"
 export { SANDBOX_CONTEXT_DIRECTORY, threadContextDirectory } from "./run-sandbox"
-export type { SubagentWork } from "./run-subagent"
 export { runSubagent } from "./run-subagent"
 export type { WorkflowAgentFailurePhase } from "./run-workflow-agent-node"
 export { runWorkflowAgentNode, WorkflowAgentNodeExecutionError } from "./run-workflow-agent-node"

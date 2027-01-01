@@ -130,7 +130,7 @@ describe("generated shared application bootstrap", () => {
     const connect = sharedMain.indexOf("controller = connect(grantId)", forgetSecret)
     const accept = sharedMain.indexOf("session = controller.accept(exchanged)", connect)
     const showPage = sharedMain.indexOf(
-      "if (!showPage(basenameOf(grantId) + session.destinationPath)) return",
+      "if (!showPage(basenameOf(grantId) + pageOf(session.destinationPath))) return",
       accept
     )
     const resume = sharedMain.indexOf("session = await controller.getSession()", showPage)
@@ -159,6 +159,32 @@ describe("generated shared application bootstrap", () => {
     expect(sharedMain).not.toContain('from "./routes"')
     expect(sharedMain).not.toContain("RootLayout")
     expect(sharedMain).toContain("readonly loadAppStyles?: () => Promise<void>")
+  })
+
+  test("opens an artifact at the part its link names, and keeps it in the address", async () => {
+    const fixture = await createFixture()
+    roots.push(fixture.root)
+    const { sharedMainPath } = await generateAppEntry(fixture.root, fixture.generatedDir)
+    const sharedMain = await readFile(sharedMainPath, "utf-8")
+    const source = /^function pageOf[\s\S]*?^}$/m.exec(sharedMain)?.[0]
+    if (!source) throw new Error("Expected the generated page of a link.")
+
+    const pageOf = (path: string, search: string): string =>
+      new Function(
+        "window",
+        "path",
+        `${new Bun.Transpiler({ loader: "ts" }).transformSync(source)}\nreturn pageOf(path)`
+      )({ location: { search } }, path)
+
+    // Only where it opens: the visit's UTM parameters are not part of the page.
+    expect(pageOf("/artifacts/art_1", "?utm_source=newsletter&part=price&open=1")).toBe(
+      "/artifacts/art_1?part=price&open=1"
+    )
+    expect(pageOf("/artifacts/art_1", "?part=chart%3Dsla")).toBe(
+      "/artifacts/art_1?part=chart%3Dsla"
+    )
+    expect(pageOf("/artifacts/art_1", "")).toBe("/artifacts/art_1")
+    expect(pageOf("/reports/r1", "?part=price")).toBe("/reports/r1")
   })
 
   test("hands the session the bootstrap loaded to the app instead of fetching it again", async () => {

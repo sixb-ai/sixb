@@ -29,7 +29,8 @@ import {
 } from "./run-environment"
 import { agentRunFailureDetails, recordFate } from "./run-fate"
 import { type RunSandbox, threadContextDirectory, withContextDirectory } from "./run-sandbox"
-import { runSubagent, type SubagentWork } from "./run-subagent"
+import { runSubagent } from "./run-subagent"
+import { RunWork } from "./run-work"
 import { SubagentInbox } from "./subagent-inbox"
 import { type AgentTurnRuntime, createAgentTurnRuntime } from "./turn-runtime"
 import type { AgentExecutionContext, AgentRunSettings } from "./types"
@@ -44,8 +45,8 @@ export interface ChildRunnerHost {
   /** How many children run here at once, across every turn; the rest wait their turn queued. */
   readonly capacity: number
   /**
-   * Claim a queued child, retrying while `stop` holds: nothing redelivers a child, and its parent
-   * waits on it. Null when it can't be claimed, such as once its parent ended.
+   * Claim a queued child, again when a claim fails: nothing redelivers a child, and its parent
+   * waits on it, so one that can't be claimed is ended failed. Null then, and once its parent ended.
    */
   claim(
     run: SubagentRunRecord,
@@ -227,7 +228,7 @@ export class ChildRunner {
     let environment: AgentExecutionEnvironment | null = null
     let runtime: AgentTurnRuntime | null = null
     let releaseLease: (() => void) | undefined
-    const work: SubagentWork = {}
+    const work = new RunWork(session)
 
     try {
       releaseLease = await parent.holdLease(session)
@@ -316,6 +317,7 @@ export class ChildRunner {
         await session.events.publishRunFinished(finalized.run)
       }
     } finally {
+      work.close()
       releaseLease?.()
       await session.close()
       runtime?.dispose()
@@ -358,7 +360,7 @@ export class ChildRunner {
   /** Everything a child needs before its first model call, read through its session. */
   private async prepare(session: AgentRunSession<SubagentRunRecord>) {
     const { run } = session
-    const child = await session.context()
+    const [child, runPlan] = await Promise.all([session.context(), session.plan()])
     if (child.kind !== "subagent") throw new Error(`[SixbAgent] Run '${run.id}' changed kind.`)
     const { parent, execution, thread } = child
     if (!parent || parent.kind !== "conversation" || !isActiveRun(parent)) {
@@ -384,7 +386,6 @@ export class ChildRunner {
         { details: agentRunFailureDetails(run) }
       )
     }
-    const runPlan = await session.plan()
     const configured = resolveRunPlan(runPlan, {
       model: await session.models.language(runPlan.model),
       recordedModel: await session.models.language(runPlan.model, { measures: false }),

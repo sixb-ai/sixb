@@ -17,3 +17,4 @@ export {
   discoverOntologyTypeManifest,
   generateOntologyTypeManifest,
 } from "./ontology-type-manifest"
+export { writeUserAttributeTypes } from "./user-attribute-types"

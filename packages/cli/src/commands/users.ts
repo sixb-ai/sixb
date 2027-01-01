@@ -13,7 +13,7 @@ import { GROUP_HELP } from "./metadata"
 import type { QueryOptions } from "./shared"
 import { idSegment } from "./shared"
 
-const USER_STATUSES = ["active", "suspended", "all"] as const
+const USER_STATUSES = ["pending", "active", "suspended", "all"] as const
 
 const LIST_FLAGS = {
   "--status": "string",
@@ -81,8 +81,10 @@ function listQuery(options: {
   )
 
   return {
-    status: enumValue("--status", options["--status"] ?? "active", USER_STATUSES),
     limit: String(limit),
+    ...(options["--status"] === undefined
+      ? {}
+      : { status: enumValue("--status", options["--status"], USER_STATUSES) }),
     ...(options["--group"] === undefined ? {} : { group: options["--group"] }),
     ...(options["--offset"] === undefined
       ? {}

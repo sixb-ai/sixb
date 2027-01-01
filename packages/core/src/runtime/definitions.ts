@@ -11,6 +11,7 @@ import type { ScheduleDefinition } from "../schedules"
 import type { SecurityDefinitionCatalog } from "../security"
 import type { ShareDefinition } from "../shares"
 import type { SyncDefinition } from "../syncs"
+import type { UserAttributeCatalog } from "../users"
 import type { WorkflowDefinition } from "../workflows"
 
 /** Immutable, host-owned catalog of validated project definitions. */
@@ -34,6 +35,8 @@ export interface SixbDefinitions {
   readonly projections: ProjectionDefinitionCatalog
   readonly schedules: DefinitionCatalog<ScheduleDefinition>
   readonly security: SecurityDefinitionCatalog
+  /** What the project knows about its members, beyond their name and email. */
+  readonly userAttributes: UserAttributeCatalog
   readonly shares: DefinitionCatalog<ShareDefinition>
   /** The project's ontology migrations: `sixb db migrate` decides which are pending. */
   readonly migrations: DefinitionCatalog<MigrationDefinition>
