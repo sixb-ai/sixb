@@ -1181,8 +1181,8 @@ In an agent conversation, artifacts open beside the chat, each in its own tab, a
 and artifacts they link to. **+** opens another of the conversation's artifacts. Switch tabs without
 losing your place, or changes you have not saved; closing a tab with unsaved changes asks first.
 Closing the panel keeps its tabs, when it has several, for the next time you open something, and
-reloading the page brings them back as they were. On a phone, the artifact's title opens the list of
-tabs.
+reloading the page brings them back as they were. On a phone, an artifact fills the screen: its title
+opens the list of tabs, and the back arrow returns to the chat.
 
 `/artifacts` lists every artifact you can open, most recently updated first, each with a preview
 of its latest version: a sheet's first chart, a document's title and lede, a deck's first slide,

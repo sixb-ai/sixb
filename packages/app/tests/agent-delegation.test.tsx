@@ -849,7 +849,7 @@ describe("a sub-agent in the Agent's reply", () => {
   })
 
   // Removal proof: render the thread inline on a phone too, and no dialog opens.
-  test("opens its thread in a sheet on a phone", async () => {
+  test("opens its thread full screen on a phone", async () => {
     dom.happyDOM.setViewport({ width: 375, height: 812 })
     const { view } = show([spawn("terms")], {
       children: [child("terms")],
@@ -868,7 +868,7 @@ describe("a sub-agent in the Agent's reply", () => {
     await act(async () => fireEvent.click(await lineSays(view, "Terms finished")))
     const sheet = await waitFor(() => view.getByRole("dialog"))
     expect(within(sheet).getByText("Terms")).toBeDefined()
-    expect(within(sheet).getByRole("button", { name: "Close" })).toBeDefined()
+    expect(within(sheet).getByRole("button", { name: "Back" })).toBeDefined()
     await waitFor(() => expect(within(sheet).getByText("Net 30 for both.")).toBeDefined())
   })
 

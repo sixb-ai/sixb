@@ -1,7 +1,7 @@
 /**
- * Where the artifact viewer opens beside a conversation. On a phone it is a dialog; beside the
- * full-page conversation, or wherever the host asks for a split, a resizable panel; beside the
- * dock, a canvas over the app when the host gives it room, else a dialog.
+ * Where the artifact viewer opens beside a conversation. On a phone it is a dialog that fills the
+ * screen; beside the full-page conversation, or wherever the host asks for a split, a resizable
+ * panel; beside the dock, a canvas over the app when the host gives it room, else a dialog.
  */
 export type ArtifactPanelPresentation = "panel" | "dialog" | "canvas"
 
