@@ -111,6 +111,9 @@ function applyObjectOperation(
     ...normalized,
   })
 
+  // A reset brings back what the source holds, so neither its users nor its groups are new.
+  const held = [currentEffective?.properties, working.source?.assertion.properties]
+
   // Restore brings back values the object already held; only caller-written values are new.
   const assertReferences =
     operation.kind === "object.restore"
@@ -119,7 +122,7 @@ function applyObjectOperation(
           assertIntroducedUserRefs(
             context.ontology,
             operation.ref.objectTypeId,
-            currentEffective?.properties,
+            held,
             resolved.properties,
             references.users
           )
@@ -133,7 +136,7 @@ function applyObjectOperation(
           assertIntroducedGroupsDefined(
             context.ontology,
             operation.ref.objectTypeId,
-            [currentEffective?.properties, working.source?.assertion.properties],
+            held,
             resolved.properties,
             context.groups
           )
